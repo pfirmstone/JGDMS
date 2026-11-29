@@ -316,3 +316,34 @@ not, unless the governing policy for that specific repository says otherwise. Wh
 would require writing normative standard prose (STD-012), that prose-writing itself is scoped
 separately in `SOW-JERI-Standard-Modernization.md`, which carries its own completion constraints —
 this document does not add to or relax them.
+
+## Addendum 2026-11-29: first target, a native host for system isolation
+
+Added by the ATOMICDER coordinator (session db3d4854), at the operator's request ("Yes you can update the Rusk/Haskell implementation plan."). Planning only; still no code.
+
+**Why now.** The operator has distinguished process isolation from system isolation (RL-JGDMS-0268, RL-JGDMS-0269). Untrusted library code, including untrusted native libraries, can be confined under system isolation behind a trusted local wrapper: calls go through the relay to a proxy module, and results come back as data. Java permissions cannot confine native code once it is loaded, so for native libraries this is the only real confinement. The host on the module need not be a JVM. A small Rust host that speaks ATOMIC DER and JERI directly removes the JVM from the module's attack surface, and its memory-safe decoder is the only part of the host the platform controls.
+
+**What the host needs, by layer:**
+
+| Layer | Needed by the host | State on 2026-11-29 |
+|---|---|---|
+| ATOMIC DER codec | Yes: every argument and result | STD-006 1.0 freeze edit pass under review (branch std006-edit-pass-2026-11-29) |
+| JERI server side | Yes: receive calls through the relay | STD-012 is a skeleton; G9 not met. This is the blocker. |
+| DETERMINISTIC CEL | No (needed later for lookup filters) | STD-011 near freeze (Chisel) |
+
+**Host constraints** (design input, not ruled):
+- no SVID or key on the module (RL-JGDMS-0113);
+- the relay sends fixed launcher instructions only (RL-JGDMS-0262);
+- no network beyond the relay channel; a read-only file system; a syscall filter; memory and CPU limits;
+- no pointers or shared memory cross the boundary: buffers, handles and callbacks become values or remote references;
+- calls are batched, because a round trip per call can cancel a native library's speed.
+
+**Revised order for the Rust track:**
+1. Finish the STD-006 1.0 freeze.
+2. Write STD-012 to G9.
+3. Rust ATOMIC DER codec, with the Tier A admission hook built in from day one (`investigation-readahead-filter-rust-haskell-portability.md` Question 6), tested against byte vectors produced by the Java codec.
+4. A minimal Rust JERI server and the native-library host for system isolation.
+5. A wrapper generator from a Java interface for the client side, reusing JERI's proxy generation; AtomicSerial carries version compatibility.
+6. Rust CEL evaluator, for lookup.
+
+The Haskell track is unchanged by this addendum.
