@@ -14,7 +14,7 @@
 > CEL.)*
 
 **Status:** Draft (T1 deliverable of `SOW-CEL-Filter-Format.md`); board-reviewed 2026-07-20, fix list applied this revision — see editorial note below. **Ratified by Peter 2026-07-20:** the DETERMINISTIC CEL name (title note), the closed platform function registry (§7), and §7.5 option (a) — correctly-rounded transcendentals. Remaining open items are routed to B1/T2/T5/T6/T7 (§15).
-**v0.2-DRAFT (2026-11-14) adds bounded local bindings** (new §5.5; the `cel.bind` text form in §5.3 and §5.3.4; the `REF` node in §11.1; the binding list on the wire, §11.3 item 7 and Appendix B). Direction ruled RL-JGDMS-0022 (bindings yes; `maxExprNodes` stays 1,024); text syntax ruled RL-JGDMS-0023 (option (b): `cel.bind` on the outer spine only); no backward compatibility is required before JGDMS 4.0.0 (RL-JGDMS-0024: `formatVersion` stays 1, the only accepted value, and the binding list is OPTIONAL). **The v0.2 text was ratified by Peter on 2026-11-14 (RL-JGDMS-0036, at branch tip `114bf6822`, merged to trunk as `16eceae02`). It has NOT been re-reviewed after its fix round; a cross-model review of the frozen text is owed before 1.0.** It was edited from `STD011_v0.2_LET_DELTA.md` (Chisel, claude-opus-5-5; sections A-G revision 0 and R1-R26 revision 1, where R supersedes A-G), and every changed passage ends with a provenance tag `(v0.2: let delta ...)` naming the delta item; the tags are review scaffolding (the letters after "let delta" name the DELTA's own sections; tags `review S-x` and `review F-x` name findings of `REVIEW_SPEC_SONNET.md` and `REVIEW_SPEC_FABLE.md`, and the older `review F D..`, `review S N-..` cite the delta reviews). The file name keeps `v0.1` so that existing links hold. Eight points on which the delta was ambiguous were put to the owner and answered by Chisel on 2026-11-14; each answered passage carries the tag `(v0.2: owner answer Qn, Chisel 2026-11-14)` (Q6, the module OID bump, was withdrawn by RL-JGDMS-0024), and no open editor question remains in this standard, Appendix B or the ASN.1 file.
+**v0.2-DRAFT (2026-11-14) adds bounded local bindings** (new §5.5; the `cel.bind` text form in §5.3 and §5.3.4; the `REF` node in §11.1; the binding list on the wire, §11.3 item 7 and Appendix B). Direction ruled RL-JGDMS-0022 (bindings yes; `maxExprNodes` stays 1,024); text syntax ruled RL-JGDMS-0023 (option (b): `cel.bind` on the outer spine only); no backward compatibility is required before JGDMS 4.0.0 (RL-JGDMS-0024: `formatVersion` stays 1, the only accepted value, and the binding list is OPTIONAL). **The v0.2 text was ratified by Peter on 2026-11-14 (RL-JGDMS-0036, at branch tip `114bf6822`, merged to trunk as `16eceae02`). The ruling excludes the STD-006 §3.7 change that §3.2(i) relies on for the binding list: that change is still a proposal awaiting the STD-006 owner. It has NOT been re-reviewed after its fix round; a cross-model review of the frozen text is owed before 1.0.** It was edited from `STD011_v0.2_LET_DELTA.md` (Chisel, claude-opus-5-5; sections A-G revision 0 and R1-R26 revision 1, where R supersedes A-G), and every changed passage ends with a provenance tag `(v0.2: let delta ...)` naming the delta item; the tags are review scaffolding (the letters after "let delta" name the DELTA's own sections; tags `review S-x` and `review F-x` name findings of `REVIEW_SPEC_SONNET.md` and `REVIEW_SPEC_FABLE.md`, and the older `review F D..`, `review S N-..` cite the delta reviews). The file name keeps `v0.1` so that existing links hold. Eight points on which the delta was ambiguous were put to the owner and answered by Chisel on 2026-11-14; each answered passage carries the tag `(v0.2: owner answer Qn, Chisel 2026-11-14)` (Q6, the module OID bump, was withdrawn by RL-JGDMS-0024), and no open editor question remains in this standard, Appendix B or the ASN.1 file.
 **Version:** 0.2-DRAFT
 **Date:** 2026-07-20 (v0.1); 2026-11-14 (v0.2 edit)
 **Author:** Peter Firmstone + Claude
@@ -1502,14 +1502,14 @@ review S-n6)*
 
 | Constant | Proposed value | Applies to |
 |---|---|---|
-| `maxExprNodes` **[PROPOSED]** | 1024 | AST node count (every literal, operator, call, selector step, and list element is a node), summed over all bodies, each `REF` counting 1 (§10.3.1) |
-| `maxExprDepth` **[PROPOSED]** | 32 | AST depth of each body separately, a `REF` being a leaf of depth 1 below its parent; the evaluation-stack bound is `maxEffectiveDepth` below (§3.2 ii, §10.3.1) |
-| `maxSelectorSteps` **[PROPOSED]** | 16 | maximum selector-chain length of a single `FIELD_REF` node (§11.1) — a G10 interior-fence ceiling: the chain is internal to one arity-0 node, so neither `maxExprNodes` nor `maxExprDepth` bounds it |
-| `maxScalarBytes` **[PROPOSED]** | 65536 | the per-scalar (string UTF-8 / bytes) size the cost model charges; **[OPEN → T2]** STD-006 §4.5 currently has no per-string ceiling — T2 MUST either pin this constant there or derive it from an enclosing-record bound, so that `S` in §10.2 is a real, enforced number, not an assumption. **This ceiling MUST be enforced on both candidate projected scalar fields and expression literals** (`LIT_STRING`/`LIT_BYTES`, §11.3); until it is pinned and enforced on both sides, §3.3 explicitly does not claim Claim 3 (bounded cost) holds. |
-| `maxExprCost` **[PROPOSED]** | 1 000 000 | the verification-time ceiling on `C(E)` |
-| `maxBindings` **[PROPOSED]** | 256 | `n`, the number of bindings of one expression (§5.5) |
-| `maxEffectiveDepth` **[PROPOSED]** | 64 | `effDepth` of the main body `M` (§10.3.1) |
-| `maxExpandedCost` **[PROPOSED]** | 8 388 608 (2^23) | `xCost` of the main body `M` (§10.3.1) |
+| `maxExprNodes` | 1024 **[PROPOSED]** | AST node count (every literal, operator, call, selector step, and list element is a node), summed over all bodies, each `REF` counting 1 (§10.3.1) |
+| `maxExprDepth` | 32 **[PROPOSED]** | AST depth of each body separately, a `REF` being a leaf of depth 1 below its parent; the evaluation-stack bound is `maxEffectiveDepth` below (§3.2 ii, §10.3.1) |
+| `maxSelectorSteps` | 16 **[PROPOSED]** | maximum selector-chain length of a single `FIELD_REF` node (§11.1) — a G10 interior-fence ceiling: the chain is internal to one arity-0 node, so neither `maxExprNodes` nor `maxExprDepth` bounds it |
+| `maxScalarBytes` | 65536 **[PROPOSED]** | the per-scalar (string UTF-8 / bytes) size the cost model charges; **[OPEN → T2]** STD-006 §4.5 currently has no per-string ceiling — T2 MUST either pin this constant there or derive it from an enclosing-record bound, so that `S` in §10.2 is a real, enforced number, not an assumption. **This ceiling MUST be enforced on both candidate projected scalar fields and expression literals** (`LIT_STRING`/`LIT_BYTES`, §11.3); until it is pinned and enforced on both sides, §3.3 explicitly does not claim Claim 3 (bounded cost) holds. |
+| `maxExprCost` | 1 000 000 **[PROPOSED]** | the verification-time ceiling on `C(E)` |
+| `maxBindings` | 256 **[PROPOSED]** | `n`, the number of bindings of one expression (§5.5) |
+| `maxEffectiveDepth` | 64 **[PROPOSED]** | `effDepth` of the main body `M` (§10.3.1) |
+| `maxExpandedCost` | 8 388 608 (2^23) **[PROPOSED]** | `xCost` of the main body `M` (§10.3.1) |
 
 These compose with STD-006 §4.5: an expression's wire encoding is itself an
 ATOMIC DER value subject to that section's disciplines, and the candidate-side
@@ -2211,11 +2211,13 @@ and are kept here under their numbers only so that those citations still resolve
    `LIT_DOUBLE` rejection decision. *(v0.2: let delta C.2)*
 5. **[OPEN → T6 (SOW §5.3), in part]** Whether T6's re-checks of T2's decode-time
    rejections (§12.3's belt-and-braces note) stay redundant-by-design or are
-   consolidated once T2's actual decode behaviour exists. **Already settled:** the
-   function-id allowlist re-check (§12.2) and the ceiling annotation (§12.3) are
-   genuinely redundant (SOW §5.3 T6 ruling, 2026-07-20), as long as the verifier's only
-   input is wire bytes. What stays open is any other T2 decode rejection that T6
-   re-checks. Appendix B §B.12 [OPEN] item 2 is this same question.
+   consolidated once T2's actual decode behaviour exists. **Already settled** (SOW §5.3
+   T6 ruling, 2026-07-20, as long as the verifier's only input is wire bytes): the
+   function-id allowlist re-check (§12.2) and the `maxExprNodes`, `maxExprDepth` and
+   `maxSelectorSteps` re-checks (§12.3) are genuinely redundant. `C(E) ≤ maxExprCost`, and
+   from v0.2 `xCost ≤ maxExpandedCost` (§12.3's layer split), are T6's own checks, not
+   re-checks. What stays open is whether that split holds once T2's decode behaviour is
+   final. Appendix B §B.12 [OPEN] item 2 is this same question.
 6. **[OPEN → T7]** Whether evaluation additionally gets a process/core-isolation
    boundary for side-channel and resource defense in depth (§3.3; SOW §5.1).
 7. **[OPEN — future revisions, each requiring a §3.2 theorem extension]** RE2-
@@ -2263,7 +2265,8 @@ and are kept here under their numbers only so that those citations still resolve
     2026-11-14)*
 14. **[OPEN — deferred by the owner]** Strip the provenance tags and the review
     citations from the text at ratification; they are kept now so that the reviewers
-    can trace each change. *(v0.2: owner decision 9, Chisel 2026-11-14)*
+    can trace each change. v0.2 is now ratified (RL-JGDMS-0036); the owner proposes to
+    strip them at the 1.0 freeze, and that awaits Peter's word. *(v0.2: owner decision 9, Chisel 2026-11-14)*
 
 ---
 
