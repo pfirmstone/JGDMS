@@ -347,3 +347,39 @@ Added by the ATOMICDER coordinator (session db3d4854), at the operator's request
 6. Rust CEL evaluator, for lookup.
 
 The Haskell track is unchanged by this addendum.
+
+## Addendum 2026-11-29 (2): static analysis (SCAP) for native artefacts
+
+Added by the ATOMICDER coordinator (session db3d4854) from a discussion with the operator. Design input, not ruled; planning only, no code. The operator agreed to model artefacts as a fourth class ("Yes, I think it would be useful.").
+
+**Artefact classes.** Each class is identified by digest and gets a verdict before it is placed.
+
+| Class | Example | What the verdict rests on |
+|---|---|---|
+| 1. Jar | Java proxy codebase | Bytecode analysis (BAE), as today |
+| 2. Source tree | Rust crate, Haskell package | Analysis of the source, then compiled inside the isolation |
+| 3. Binary | Prebuilt native library | Bitcode if supplied; otherwise attestation only |
+| 4. Model | Weights returned by a training service | Structural validation of a data-only format; a format that can run code on load is treated as code |
+
+**Three tiers for native code, strongest first:**
+1. **Source compiled inside the isolated environment.** Every source-level fact is available: Rust `unsafe` and FFI use, and Haskell's Safe-Haskell status. The binary that runs is the one compiled from the analysed source, so no reproducible-build attestation is needed. Build-time code (`build.rs`, procedural macros, Template Haskell) runs inside the isolation. The compiler is attack surface, so untrusted source is compiled under system isolation.
+2. **LLVM bitcode.** Analysable, but source-level facts are lost.
+3. **An attested binary.** The weakest; it is placed under system isolation.
+
+**Supported build environments.** We publish and sign a small set of build images. Each pins a toolchain (rustc or GHC), the analysis tools, and an offline dependency mirror. A submission names its environment, and the build has no network access.
+- Only a few toolchain digests exist, so caches get hits and the compiler versions to watch are few. A compiler advisory condemns the environment and every verdict built in it.
+- Third parties can run the same image to test their code before offering it, the native equivalent of the @AtomicSerial tooling.
+- Each environment has a support window. After it is retired, verdicts from it expire under the normal verdict lifetime, because nothing re-tests in it.
+- The owning party's administrators choose what goes into each mirror.
+
+**Dependencies.** Each dependency is its own artefact with its own verdict, reused across submissions.
+- A tree's verdict requires every dependency in its locked tree to be COMPLIANT. A dependency without a verdict leaves the whole tree unverified. CL-ATOMICDER-0013 is the Java form of this gap (manifest Class-Path jars).
+- Pinning: Cargo.lock checksums. For Haskell, the cabal freeze file and the Hackage metadata revision, because a revision can change dependency bounds without changing the tarball digest.
+- The verdict key is (source digest, toolchain digest, feature set or cabal flags, target).
+- Placement follows the worst dependency. Most crates and packages are third party, so an unverdicted one decides the tree's placement.
+- `-sys` crates and Haskell FFI bindings link C, which source analysis cannot see into. That part of the tree falls back to tier 2 or 3, or goes to system isolation.
+- The RustSec advisory database and the Haskell security advisories feed condemnation: an advisory against a digest condemns every tree that contains it.
+
+**Build cost.** rustc and GHC are both slow with optimisation on; neither has been measured on our code. Most of the time goes on dependencies, so compiled artefacts are cached under the full verdict key, per uid. A cache is shared only within a trust domain, as with CDS. A build that runs past its time limit is refused and reported as a DOS condemnation reason, which covers macro and Template Haskell bombs.
+
+**Models.** Training and heavy inference run as services behind proxies, in any language; no code reaches the client. Long jobs map onto leases and remote events. Bulk data and weights move as streamed artefacts identified by digest; the DER message carries only the digest and metadata, which keeps the decoder limits (maxScalarBytes, still open) tight. A client that loads returned weights for local inference, for example a Rust edge peer, treats them as class 4. Data-only formats such as safetensors are accepted after structural validation. A format that runs code on load, such as pickle, is code, and gets a verdict and placement like a jar.
