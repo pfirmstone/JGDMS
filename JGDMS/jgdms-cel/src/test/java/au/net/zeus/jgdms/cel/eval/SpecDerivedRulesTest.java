@@ -63,6 +63,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * SHARED would have passed every test. These tests compare each evaluator with the standard instead; the
  * compiled evaluator runs them through {@code CompiledSpecDerivedRulesTest}.
  * <p>
+ * MEASURED 2026-11-29 at f47a6e003 (src/main as trunk 66ab63b67), one fault at a time, these two classes only:
+ * each of the 21 mutants a test here was written for failed its test in {@code CompiledSpecDerivedRulesTest}
+ * and nothing in this class; the same 21 faults put by hand into the walker (20 edits of {@code Evaluator},
+ * whose one argument loop stands for two of them) failed the same tests in this class and nothing in the other;
+ * a lossy widening put into {@code CelSemantics.compareIntDoubleExact}, which both evaluators call, failed two
+ * tests in BOTH classes. Three more of the 28 (NaN canonicalisation after unary minus and after {@code *}, NaN
+ * on the left of an int ordering) fail tests added after the mutant pass, in {@code EvaluationOrderTest} and
+ * {@code NumericEdgeCasesTest}, so they have no test here.
+ * <p>
  * Four of the 28 have no test, because the standard pins no result that the fault changes:
  * <ul>
  * <li>{@code contains} evaluating its needle after the receiver's error: the needle MUST be a string literal
