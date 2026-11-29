@@ -12,7 +12,9 @@
 -- adds the maxBindings value, the CelFilterRecord field bindings (a SEQUENCE of
 -- ExprNode with SIZE 1..maxBindings, OPTIONAL: absent when there are no
 -- bindings, present and non-empty otherwise) and the ExprNode arm ref [27].
--- THIS EDIT HAS NOT BEEN COMPILED: no ASN.1 tool was run. The words COMPILING
+-- No ASN.1 tool was run for this edit itself. On 2026-11-20 the ATOMICDER
+-- coordinator reported that asn1tools 0.167.0 compiles both modules (75 types;
+-- relayed, no transcript recorded). The words COMPILING
 -- above and the G8 THREE-WAY CROSS-CHECK below describe the v0.1 module as of
 -- 2026-07-24 and were not re-run; at the base commit 7ccf90bb9 the merged
 -- jgdms-cel code has no REF arm, so that cross-check does NOT hold for v0.2.
