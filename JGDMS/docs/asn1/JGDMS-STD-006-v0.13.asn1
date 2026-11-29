@@ -31,6 +31,24 @@
 --      (StreamFormatVersion, SchemaChainRef, DedupMarshalledInstanceRecord,
 --      DedupNestedAtomicRecord, maxDistinctChainsPerStream, maxDedupTableBytes).
 --
+-- FREEZE EDIT PASS (2026-11-29, spec text only; RL-JGDMS-0133, 0192-0196, 0253-0256):
+--   1. New ceilings: maxNesting 16; maxAttributes 64; EntryRep-v2 maxSchemaTable 256,
+--      maxSlicePayload 1048576, maxBodyBytes 8388608.
+--   2. Section 7.4: ClassAnalysisResult is now the real record (the OCTET STRING stub
+--      is gone); RegistryVerdict.verdict is the UTF8String constant name, not an
+--      INTEGER (enums by name; RL-JGDMS-0197); codebaseUrls comments say "locations
+--      only" (RL-JGDMS-0253).
+--   3. Section 7.7.1: EntrySchemaRecord.fields is SIZE(0..maxFields) (board E2).
+--   4. Sections 7.7.2, 7.7.4, 7.7.5 moved to a PROVISIONAL block (Appendix D,
+--      RL-JGDMS-0195): hashAlgorithm INTEGER (1); attributes and attributeTemplates
+--      are SET OF; requiredInterfaces are interface name strings (RL-JGDMS-0194).
+--      ServiceID stays in the core.
+--   5. Section 7.7.7: MulticastAnnouncementRecord/Tbs signerCert became signerCertRef,
+--      a DigestValue (RL-JGDMS-0255). MulticastRequestRecord keeps signerCert.
+--   6. EntryRep-v2 amendment productions added: EntryRepV2Body, SchemaEntry (no digest
+--      field, board E4), FieldSlice.
+--   Compile counts: see JGDMS-STD-006-v0.13-validation.md, section 7.
+--
 -- VALIDATION FINDING (type-model-pinning pass, 2026-07-05): the section 3.12
 -- AnyElement CHOICE's collection arms (canonicalCollection/orderedCollection)
 -- wrap CanonicalCollection/OrderedCollection, which are themselves CHOICEs over
@@ -81,7 +99,7 @@
 --      alternative unless that alternative itself carries an explicit tag.
 --      Every CHOICE in this module (ReducingDomainRecord, ProxyDescriptor)
 --      tags each arm explicitly, foreclosing that hazard. EntryFieldValue
---      (section 7.7.2) is the one CHOICE left untagged, matching the spec
+--      (Appendix D D.1, was section 7.7.2) is the one CHOICE left untagged, matching the spec
 --      exactly; see the byte-equality note at its definition below.
 -- ============================================================================
 
@@ -116,6 +134,7 @@ BEGIN
 
 maxFields            INTEGER ::= 65535
 maxCollection        INTEGER ::= 65536
+maxNesting           INTEGER ::= 16     -- RATIFIED (RL-JGDMS-0133, 2026-11-20): decode nesting depth, MAX_NESTING
 maxStackFrames       INTEGER ::= 2048   -- RATIFIED (Peter, 2026-07-24, item 21)
 -- maxCauseDepth 64 -> 12: RATIFIED (Peter, 2026-07-24, item 21; was proposed 64).
 -- Under the nested-@AtomicSerial carrier realization (DerThrowableForm) each cause
@@ -141,7 +160,13 @@ maxGroups            INTEGER ::= 128
 maxKnownServiceIds   INTEGER ::= 256
 maxOperations        INTEGER ::= 1024
 maxParameters        INTEGER ::= 255
-maxInterfaces        INTEGER ::= 64
+maxInterfaces        INTEGER ::= 64     -- Appendix D (provisional)
+maxAttributes        INTEGER ::= 64     -- profile ceiling, not a Jini limit; Appendix D (provisional)
+
+-- EntryRep-v2 amendment ceilings (RATIFIED, Peter; amendment section A.6; spec section 4.5).
+maxSchemaTable       INTEGER ::= 256
+maxSlicePayload      INTEGER ::= 1048576   -- 1 MiB
+maxBodyBytes         INTEGER ::= 8388608   -- 8 MiB, total EntryRepV2Body DER length
 
 -- Section 4.5 chain ceilings (T6 base adoption; section 7.8 "Chain integrity and
 -- ceilings" block). NOTE ON STATUS MARKERS: the spec's section 4.5 table currently
@@ -311,9 +336,19 @@ AnalysisRequest ::= SEQUENCE {
     -- bare MAX as sole upper bound is legal ASN.1 (X.680 section 51.6).
 }
 
--- ClassAnalysisResult: STUB (field list not yet extracted from the @AtomicSerial
--- class; spec section 7.4 [PROPOSED]). Opaque per-record DER for now.
-ClassAnalysisResult ::= OCTET STRING
+-- ClassAnalysisResult.serialForm() (spec section 7.4): className, clinitVerdict,
+-- atomicVerdict, constrainableProxyVerdict, blockingCallPath, cycleParticipants.
+-- A declared enum field is written as the UTF8String of its Java constant name
+-- (decisions board 2026-11-20, enums by name; RL-JGDMS-0197). This replaces the
+-- earlier OCTET STRING stub, which the spec text had already superseded.
+ClassAnalysisResult ::= SEQUENCE {
+    className                  UTF8String,    -- internal binary name; equals the paired classNames[i]
+    clinitVerdict              UTF8String,    -- ClinitVerdict constant name
+    atomicVerdict              UTF8String,    -- AtomicSerialVerdict constant name
+    constrainableProxyVerdict  UTF8String,    -- ConstrainableProxyVerdict constant name
+    blockingCallPath           SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
+    cycleParticipants          SEQUENCE (SIZE(0..maxCollection)) OF UTF8String
+}
 
 JarAnalysisReport ::= SEQUENCE {
     contentHash          DigestValue,
@@ -321,17 +356,22 @@ JarAnalysisReport ::= SEQUENCE {
     classResults         SEQUENCE (SIZE(0..maxCollection)) OF ClassAnalysisResult,
     engineSignature      OCTET STRING,
     declaredPermissions  SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
+    -- locations only; the trust key is the content digest, not a URL (RL-JGDMS-0253)
     codebaseUrls         SEQUENCE (SIZE(0..maxCollection)) OF UTF8String
 }
 
 RegistryVerdict ::= SEQUENCE {
+    -- locations only; a verdict is keyed by the code's digest, not by a URL
+    -- (RL-JGDMS-0253). For httpmd the digest is appended to the URL.
     codebaseUrls  SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
-    verdict       INTEGER,
+    verdict       UTF8String,     -- VerdictType constant name, never an ordinal
     timestamp     INTEGER,
     signature     OCTET STRING
 }
 
 CrashReport ::= SEQUENCE {
+    -- locations only; a condemnation is keyed by the code's digest, not by a URL
+    -- (RL-JGDMS-0253). For httpmd the digest is appended to the URL.
     codebaseUrls   SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
     exitCode       INTEGER,
     incarnation    INTEGER,
@@ -356,7 +396,7 @@ SignedObject ::= SEQUENCE {
 -- ILLUSTRATIVE: `Element` (and the `key`/`value` positions in the map types) is
 -- an intentional placeholder for a per-element DER encoding. Stubbed here as
 -- OCTET STRING (opaque per-element DER, consistent with EntryFieldValue's
--- `present OCTET STRING` pattern, section 7.7.2) so the module compiles; the
+-- `present OCTET STRING` pattern, Appendix D D.1) so the module compiles; the
 -- real element wire-type is carried in the schema token (set:/bag:/map:/...) not
 -- the ASN.1 type. A concrete collection field substitutes its element type.
 Element ::= OCTET STRING
@@ -557,98 +597,24 @@ EntrySchemaRecord ::= SEQUENCE {
     className       UTF8String (SIZE(1..1024)),
     -- superclassHash absent when direct superclass is Object.
     superclassHash  OCTET STRING (SIZE(32)) OPTIONAL,
-    -- ORDER-SIGNIFICANT (section 3.8): field[i] corresponds to fieldValues[i] in EntryRecord.
-    fields          SEQUENCE (SIZE(1..maxFields)) OF EntryWireFieldDef
+    -- ORDER-SIGNIFICANT (section 3.8): field[i] corresponds to fieldValues[i] in EntryRecord
+    -- (Appendix D, PROVISIONAL).
+    -- SIZE(0..): a class with no usable fields has a zero-field record; every
+    -- AbstractEntry-derived entry has one (decisions board 2026-11-20, E2).
+    fields          SEQUENCE (SIZE(0..maxFields)) OF EntryWireFieldDef
 }
 
--- ============================================================================
--- Section 7.7.2 Entry Instances
--- ============================================================================
-
--- Reverted to the spec's untagged CHOICE (byte-equality-matching-critical per
--- section 7.7.2: EntryRecord template matching relies on this exact encoding).
--- The untagged form is valid ASN.1; the alternatives are already distinguished
--- by their own tags, NULL vs OCTET STRING (X.680 section 30.6 distinct-tag rule
--- for CHOICE arms is satisfied without added context tags).
-EntryFieldValue ::= CHOICE {
-    absent  NULL,
-    present OCTET STRING
-}
-
-EntryRecord ::= SEQUENCE {
-    hashAlgorithm   INTEGER (1..255),
-    schemaHash      OCTET STRING (SIZE(32)),
-    -- ORDER-SIGNIFICANT (section 3.8): fieldValues[i] corresponds to fields[i]
-    fieldValues     SEQUENCE (SIZE(1..maxFields)) OF EntryFieldValue
-}
+-- Sections 7.7.2, 7.7.4 and 7.7.5 (EntryFieldValue, EntryRecord, JeriEndpointRecord,
+-- TypeDescriptor, OperationDescriptor, ServiceSpecRecord, ProxyDescriptor,
+-- ServiceItemRecord, EntryTemplate, ServiceTemplateRecord) are PROVISIONAL (spec
+-- Appendix D, RL-JGDMS-0195) and are defined in the PROVISIONAL block near the end of
+-- this module. ServiceID stays in the core.
 
 -- ============================================================================
--- Section 7.7.3 Service Identity
+-- Section 7.7.3 Service Identity (kept in the core: sections 7.7.6-7.7.8 use it)
 -- ============================================================================
 
 ServiceID ::= OCTET STRING (SIZE(16))
-
--- ============================================================================
--- Section 7.7.4 Proxy Descriptor
--- ============================================================================
-
-JeriEndpointRecord ::= SEQUENCE {
-    spiffeId    UTF8String (SIZE(1..2048)),
-    host        UTF8String (SIZE(1..253)),
-    port        INTEGER (1..65535),
-    tlsRequired BOOLEAN
-}
-
-TypeDescriptor ::= SEQUENCE {
-    typeName  UTF8String (SIZE(1..1024)),
-    nullable  BOOLEAN
-}
-
-OperationDescriptor ::= SEQUENCE {
-    name        UTF8String (SIZE(1..255)),
-    -- ORDER-SIGNIFICANT (section 3.8): parameter order is part of the method signature.
-    parameters  SEQUENCE (SIZE(0..maxParameters)) OF TypeDescriptor,
-    returnType  TypeDescriptor
-}
-
-ServiceSpecRecord ::= SEQUENCE {
-    interfaceName  UTF8String (SIZE(1..1024)),
-    -- ORDER-SIGNIFICANT (section 3.8): operation order determines generated interface layout.
-    operations     SEQUENCE (SIZE(1..maxOperations)) OF OperationDescriptor,
-    protocol       UTF8String (SIZE(1..255)),
-    endpoint       UTF8String (SIZE(1..2048))
-}
-
-ProxyDescriptor ::= CHOICE {
-    jeriEndpoint  [0] IMPLICIT JeriEndpointRecord,
-    serviceSpec   [1] IMPLICIT ServiceSpecRecord
-}
-
--- ============================================================================
--- Section 7.7.5 ServiceItem and ServiceTemplate
--- ============================================================================
-
-ServiceItemRecord ::= SEQUENCE {
-    serviceId   ServiceID,
-    attributes  SEQUENCE (SIZE(0..64)) OF EntryRecord,
-    proxy       ProxyDescriptor
-}
-
-EntryTemplate ::= SEQUENCE {
-    hashAlgorithm INTEGER (1..255),
-    schemaHash    OCTET STRING (SIZE(32)),
-    -- ORDER-SIGNIFICANT (section 3.8): fieldValues[i] matches fields[i].
-    fieldValues   SEQUENCE (SIZE(1..maxFields)) OF EntryFieldValue
-}
-
--- Context tags per section 4.5 distinct-tag rule: requiredInterfaces and
--- attributeTemplates are both SEQUENCE OF (tag 0x30) and both OPTIONAL;
--- untagged they are indistinguishable when only one is present.
-ServiceTemplateRecord ::= SEQUENCE {
-    serviceId           [0] IMPLICIT ServiceID OPTIONAL,
-    requiredInterfaces  [1] IMPLICIT SEQUENCE (SIZE(0..maxInterfaces)) OF OCTET STRING (SIZE(32)) OPTIONAL,
-    attributeTemplates  [2] IMPLICIT SEQUENCE (SIZE(0..64)) OF EntryTemplate OPTIONAL
-}
 
 -- ============================================================================
 -- Section 7.7.6 Lease Records
@@ -690,9 +656,12 @@ MulticastAnnouncementRecord ::= SEQUENCE {
     groups          SEQUENCE (SIZE(0..maxGroups)) OF UTF8String,
     serviceId       ServiceID,
     signerPrincipal UTF8String,
-    -- [0] IMPLICIT context tag (section 4.5): untagged, an absent signerCert
+    -- Certificate REFERENCE of the signer (RL-JGDMS-0255): the digest of its DER-encoded
+    -- X.509 leaf certificate. The certificate itself is not in the announcement; the
+    -- verifier fetches it over an authenticated connection and checks its digest.
+    -- [0] IMPLICIT context tag (section 4.5): untagged, an absent signerCertRef
     -- makes the signature OCTET STRING indistinguishable from it.
-    signerCert      [0] IMPLICIT OCTET STRING OPTIONAL,
+    signerCertRef   [0] IMPLICIT DigestValue OPTIONAL,
     signature       OCTET STRING
 }
 
@@ -726,7 +695,7 @@ MulticastAnnouncementTbs ::= SEQUENCE {
     groups          SEQUENCE (SIZE(0..maxGroups)) OF UTF8String,
     serviceId       ServiceID,
     signerPrincipal UTF8String,
-    signerCert      [0] IMPLICIT OCTET STRING OPTIONAL
+    signerCertRef   [0] IMPLICIT DigestValue OPTIONAL   -- certificate reference (digest), RL-JGDMS-0255
     -- signature is NOT included here: it is the value computed over this TBS.
 }
 
@@ -797,6 +766,122 @@ MarshalledInstanceRecord ::= SEQUENCE {
     payloadFormat      UTF8String
 }
 
+
+-- ============================================================================
+-- ============================================================================
+-- PROVISIONAL — NOT PART OF THE FROZEN 1.0 CORE
+--   Appendix D, Sidecar Registrar Records
+--   (JGDMS-STD-006-Appendix-D-Sidecar-Registrar-Records-v0.1-PROVISIONAL.md)
+--
+-- RL-JGDMS-0195 (2026-11-21): the sidecar records of sections 7.7.2, 7.7.4 and 7.7.5
+-- left the 1.0 core because no Java code reads or writes them. They freeze only once
+-- code implements them. They stay in this module so that the core type
+-- UnicastResponseRecord (section 7.7.8), which names ProxyDescriptor, still compiles.
+-- Freeze decisions 8, 10, 12 and 13 stand as design intent here.
+-- ============================================================================
+-- ============================================================================
+
+-- Appendix D D.1 (was section 7.7.2).
+-- Untagged CHOICE (byte-equality-matching-critical: EntryRecord template matching
+-- relies on this exact encoding). The untagged form is valid ASN.1; the alternatives
+-- are already distinguished by their own tags, NULL vs OCTET STRING (X.680 section
+-- 30.6 distinct-tag rule for CHOICE arms is satisfied without added context tags).
+EntryFieldValue ::= CHOICE {
+    absent  NULL,
+    present OCTET STRING
+}
+
+EntryRecord ::= SEQUENCE {
+    hashAlgorithm   INTEGER (1),    -- closed to 1 = ATOMIC DER SHA-256 (RL-JGDMS-0196)
+    schemaHash      OCTET STRING (SIZE(32)),
+    -- ORDER-SIGNIFICANT (section 3.8): fieldValues[i] corresponds to fields[i]
+    fieldValues     SEQUENCE (SIZE(1..maxFields)) OF EntryFieldValue
+}
+
+-- Appendix D D.2 (was section 7.7.4).
+JeriEndpointRecord ::= SEQUENCE {
+    spiffeId    UTF8String (SIZE(1..2048)),
+    host        UTF8String (SIZE(1..253)),
+    port        INTEGER (1..65535),
+    tlsRequired BOOLEAN
+}
+
+TypeDescriptor ::= SEQUENCE {
+    typeName  UTF8String (SIZE(1..1024)),   -- a void return is the typeName "void"
+    nullable  BOOLEAN
+}
+
+OperationDescriptor ::= SEQUENCE {
+    name        UTF8String (SIZE(1..255)),
+    -- ORDER-SIGNIFICANT (section 3.8): parameter order is part of the method signature.
+    parameters  SEQUENCE (SIZE(0..maxParameters)) OF TypeDescriptor,
+    returnType  TypeDescriptor
+}
+
+ServiceSpecRecord ::= SEQUENCE {
+    interfaceName  UTF8String (SIZE(1..1024)),
+    -- ORDER-SIGNIFICANT (section 3.8): operation order determines generated interface layout.
+    operations     SEQUENCE (SIZE(1..maxOperations)) OF OperationDescriptor,
+    protocol       UTF8String (SIZE(1..255)),
+    endpoint       UTF8String (SIZE(1..2048))
+}
+
+ProxyDescriptor ::= CHOICE {
+    jeriEndpoint  [0] IMPLICIT JeriEndpointRecord,
+    serviceSpec   [1] IMPLICIT ServiceSpecRecord
+}
+
+-- Appendix D D.3 (was section 7.7.5).
+ServiceItemRecord ::= SEQUENCE {
+    serviceId   ServiceID,
+    -- unordered (section 3.8): octet-sorted SET OF, freeze decision 10
+    attributes  SET (SIZE(0..maxAttributes)) OF EntryRecord,
+    proxy       ProxyDescriptor
+}
+
+EntryTemplate ::= SEQUENCE {
+    hashAlgorithm INTEGER (1),    -- closed to 1 (RL-JGDMS-0196)
+    schemaHash    OCTET STRING (SIZE(32)),
+    -- ORDER-SIGNIFICANT (section 3.8): fieldValues[i] matches fields[i].
+    fieldValues   SEQUENCE (SIZE(1..maxFields)) OF EntryFieldValue
+}
+
+-- Each OPTIONAL component carries its own context tag (section 4.5 distinct-tag rule).
+-- requiredInterfaces are interface NAME strings (RL-JGDMS-0194, freeze decision 8).
+ServiceTemplateRecord ::= SEQUENCE {
+    serviceId           [0] IMPLICIT ServiceID OPTIONAL,
+    requiredInterfaces  [1] IMPLICIT SEQUENCE (SIZE(0..maxInterfaces)) OF UTF8String (SIZE(1..1024)) OPTIONAL,
+    attributeTemplates  [2] IMPLICIT SET (SIZE(0..maxAttributes)) OF EntryTemplate OPTIONAL
+}
+
+-- ============================================================================
+-- EntryRep-v2 amendment (JGDMS-STD-006-Appendix-EntryRep-v2-DRAFT.md, section A.1).
+-- Added by the 2026-11-29 freeze edit pass (review finding X5: these productions were
+-- absent from the module). Grammar only: the decode rules of amendment sections A.2,
+-- A.4 and A.9 (strict ascending order of the computed digest, completeness, no
+-- orphans, payload canonicity) are semantic rules that no ASN.1 constraint expresses.
+-- SchemaEntry has NO digest field (decisions board 2026-11-20, E4): the receiver
+-- computes SHA-256(DER(leaf record of chainBytes)).
+-- ============================================================================
+
+EntryRepV2Body ::= SEQUENCE {
+    version            INTEGER (2),
+    entrySchemaDigest  OCTET STRING (SIZE(32)),
+    schemaTable        SEQUENCE (SIZE(0..maxSchemaTable)) OF SchemaEntry,
+    fields             SEQUENCE (SIZE(0..maxFields)) OF FieldSlice
+}
+
+SchemaEntry ::= SEQUENCE {
+    chainBytes  OCTET STRING (SIZE(1..maxChainBytes))
+}
+
+FieldSlice ::= CHOICE {
+    absent  [0] IMPLICIT NULL,
+    value   [1] IMPLICIT SEQUENCE {
+        valueSchemaDigest  OCTET STRING (SIZE(0..32)),
+        payload            OCTET STRING (SIZE(0..maxSlicePayload))
+    }
+}
 -- ============================================================================
 -- ============================================================================
 -- STREAM LAYER — Appendix C, Stream Schema Dedup

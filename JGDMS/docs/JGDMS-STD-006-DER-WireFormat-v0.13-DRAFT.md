@@ -14,7 +14,7 @@
 **Supersedes (on completion):** the Java-serialization-based JERI wire encoding
 **Integral parts:** **Appendix C — Stream Schema Dedup**
 (`JGDMS-STD-006-Appendix-C-Stream-Schema-Dedup-v0.1-DRAFT.md`, internal version
-0.3-DRAFT; standalone file pending merge) is a **NORMATIVE, MANDATORY** part of this
+0.3-DRAFT; **kept as a separate file, letter C — RL-JGDMS-0133, freeze decision 19**) is a **NORMATIVE, MANDATORY** part of this
 standard — **RATIFIED by Peter, 2026-07-21**: dedup is the sole stream form of the
 released DER object-stream format (one record sequence, one stream encoding; no
 non-dedup variant exists). Every conformant implementation of this standard's object
@@ -23,12 +23,30 @@ dedup grammar is malformed and MUST be rejected. Appendix C's ceilings compose w
 §4.5's table; its record-level canonical full forms (non-stream contexts:
 `MarshalledInstance` capture, persistence) are defined in Appendix C §C.5.3–§C.5.4.
 
+**Other parts (not integral).** The **EntryRep-v2 amendment**
+(`JGDMS-STD-006-Appendix-EntryRep-v2-DRAFT.md`, sections numbered A.n) is an amendment to
+this standard. Whether it is an integral part of 1.0 is freeze decision 18, which is not yet
+ruled by the operator; the decisions board and the review seats treat it as integral to 1.0.
+There is no Appendix B. **Appendix D — Sidecar Registrar Records**
+(`JGDMS-STD-006-Appendix-D-Sidecar-Registrar-Records-v0.1-PROVISIONAL.md`) is
+**PROVISIONAL** and is not part of the frozen core (RL-JGDMS-0195).
+
+> **Freeze edit pass (2026-11-29, spec text only).** Applied: RL-JGDMS-0133 (freeze
+> decisions 2, 3, 4, 6, 14, 15, 16, 17, 19, 22; decision 6 as superseded by RL-JGDMS-0196),
+> RL-JGDMS-0192 to RL-JGDMS-0196, the decisions-board and EntryRep-review items recorded
+> as agreed, RL-JGDMS-0253 (§7.4 wording), RL-JGDMS-0254 (STD-008 §15.2.x and §17.3.x moved
+> to §7.9 and §7.6.2), RL-JGDMS-0255 (§7.7.7) and RL-JGDMS-0256
+> (`asn1/JGDMS-STD-006-v0.13-validation.md`). Not decided in this pass: where
+> `maxScalarBytes` lives, `-0.0` handling, canonical field-value bytes (R6), and decisions
+> D5 to D10. Items still open are listed in §10.
+
 > **Editorial note (v0.13-DRAFT):** This is a working scaffold. Sections marked
 > **[OPEN]** require Peter's knowledge of the exact field layout of the current
 > implementation. Sections marked **[PROPOSED]** are design suggestions for
-> discussion, not settled decisions. ASN.1 modules are illustrative and not yet
-> validated against an ASN.1 compiler (§4.5 makes compiler validation the next
-> gating action).
+> discussion, not settled decisions. The ASN.1 module compiles under asn1tools 0.167.0
+> (see `asn1/JGDMS-STD-006-v0.13-validation.md`). That tool does not enforce `SIZE`. An
+> independent compiler (asn1c) is required before 1.0 (RL-JGDMS-0256); downloading it
+> needs the operator's yes.
 >
 > **Naming/structure pass (2026-07-06)** — **RATIFIED by Peter:** (1) the wire format
 > is named **ATOMIC DER** (names the `@AtomicSerial` object model it encodes); the
@@ -45,7 +63,7 @@ dedup grammar is malformed and MUST be rejected. Appendix C's ceilings compose w
 > (registrant): `zeusProjectServices → jgdms(1) → atomicDer(1) → wireTypes(1)`, with
 > `TypedWireObject` typeIds under `…atomicDer.wireTypes`. `<PEN>` (written `999999`) is
 > a clearly-marked PLACEHOLDER; Zeus Project Services Pty Ltd will register an IANA PEN
-> and it MUST be replaced before v1.0.
+> and it MUST be replaced before v1.0. **[SUPERSEDED 2026-11-18: the PEN is 66213 (§4.4).]**
 >
 > **Ratified follow-ups (2026-07-06).** §7.4 **SCAP signature TBS = canonical DER of
 > the signed fields** (RATIFIED): each signed record's to-be-signed content is
@@ -472,6 +490,12 @@ may index into it. Its indices resolve only into already-completed, immutable en
 — never into the object graph under construction — so it does not reintroduce
 deferred construction or cycles. If that strict ordering cannot be guaranteed, the
 table is abandoned in favour of repeating the records (§8).
+
+**[First exception WITHDRAWN — §8.3 stays absolute, RL-JGDMS-0192, 2026-11-21.]** No
+codebase annotation, codebase table or URL dictionary exists at any level (§8.3), so there
+is nothing for this exception to admit. The paragraph above is kept only because the second
+exception below argues against its condition; the second exception is still pending the
+STD-006 owner's acceptance (freeze decision 1, still open; §10, item 27).
 
 **Second permitted exception (proposed for STD-011 v0.2; pending the STD-006 owner's
 acceptance): the STD-011 binding list.** An STD-011 expression (DETERMINISTIC CEL) is a
@@ -1375,10 +1399,11 @@ The two directions of a 3.X ↔ 4.0 mixed deployment:
   JOSS unless it *requires* `MarshallingFormat.ATOMIC_DER`, in which case the call correctly fails
   fast.
 
-> **[OPEN — dual-export]** A no-full-shutdown 3.X→4.0 upgrade needs a single 4.0 service to
+> **[DEFERRED past 1.0 — RL-JGDMS-0133, freeze decision 22; changes no wire byte]**
+> A no-full-shutdown 3.X→4.0 upgrade needs a single 4.0 service to
 > offer a JOSS proxy *and* a DER proxy concurrently, so old and new clients both reach it
 > during the window. Whether the export path supports concurrent dual-export is unconfirmed;
-> the `InvocationLayerFactory` is one-per-export.
+> the `InvocationLayerFactory` is one-per-export. The test is deferred past 1.0.
 >
 > **[TO CONFIRM]** That no `AtomicDer` export path bakes a `MarshallingFormat` object into a
 > transmitted proxy's constraints. If none does, `MarshallingFormat` never travels and is
@@ -2449,11 +2474,18 @@ EntrySchemaRecord ::= SEQUENCE {
     -- superclassHash absent when direct superclass is Object.
     -- When present: SHA-256(DER(superclass EntrySchemaRecord)), computed recursively.
     superclassHash  OCTET STRING (SIZE(32)) OPTIONAL,
-    -- ORDER-SIGNIFICANT (§3.8): field[i] corresponds to fieldValues[i] in EntryRecord.
-    -- Any reordering changes the hash and creates a distinct type identity.
-    fields          SEQUENCE (SIZE(1..maxFields)) OF EntryWireFieldDef   -- §4.5
+    -- ORDER-SIGNIFICANT (§3.8): field[i] corresponds to fieldValues[i] in EntryRecord
+    -- (Appendix D). Any reordering changes the hash and creates a distinct type identity.
+    -- SIZE(0..): a class with no usable fields has a zero-field record; every
+    -- AbstractEntry-derived entry has one (decisions board, 2026-11-20, E2).
+    fields          SEQUENCE (SIZE(0..maxFields)) OF EntryWireFieldDef   -- §4.5
 }
 ```
+
+`fields` admits zero fields. The decisions board (2026-11-20, E2) relaxed `SIZE(1..)` to
+`SIZE(0..)` so that this record and the §7.8 `AtomicSerialSchemaRecord` (which is
+`SIZE(0..maxFields)`) agree: `net.jini.entry.AbstractEntry` has no usable fields, so every
+entry chain that reaches it contains a zero-field record.
 
 **Schema hash computation** (computable by any DER node):
 
@@ -3148,7 +3180,8 @@ the value. This is what lets a collection later serve as a match-contract field 
 is byte-identical to the same value carried as a collection **field** inside an
 `@AtomicSerial` record (one encoding per value, H1). Because the encoding must not depend on
 stream position, the `[16]` interior is **excluded from schema-chain dedup** — see STD-006
-Appendix C §C.6.5a.
+Appendix C §C.6.5a. **[COLL-1 RATIFIED as written — RL-JGDMS-0133, 2026-11-20, freeze
+decision 17.]** (Appendix C is not edited in this pass; §10, item 26.)
 
 **Ordered-shape decode (Q3 / COLL-2 hand-off).** A declared `SequencedSet`/`SequencedMap`
 (the JDK 21+ interface way to declare encounter order) maps to `orderedset:`/`orderedmap:`
@@ -3237,7 +3270,9 @@ The DER object stream carries **no codebase annotation field** at any level —
 not per-object, not per-frame, not as a stream header. There is no frame-level
 codebase table, no URL annotation alongside class descriptors, no concept equivalent
 to `java.rmi.server.codebase`. (This holds without exception, including §7.8
-`MarshalledInstanceRecord`.)
+`MarshalledInstanceRecord` and the EntryRep-v2 record, which has no `codebase` field —
+RL-JGDMS-0192, 2026-11-21. Downloadable entry classes may return only as a separate
+authenticated record.)
 
 Code identity reaches the receiver via the `AccessControlContextRecord` (§7.2), which
 is a first-class wire type in its own right. That is the complete code-identity
@@ -3270,8 +3305,8 @@ A conforming implementation:
    the object graph (§3.7).** Since DER cannot express a back-reference and no schema
    module defines one, this is satisfied by schema conformance; it is stated
    explicitly so the acyclic property is treated as a security requirement, not an
-   incidental encoding property. The frame-level codebase table (§8) is the sole
-   reference-like construct and is admissible only under the §8 ordering constraint.
+   incidental encoding property. There is no frame-level codebase table or other
+   reference-like construct (§8.3, RL-JGDMS-0192).
 5. **Preserves the order of order-significant sequences (§3.8)** — principal chains,
    certificate paths, arrays, linked lists, stack traces — and must not reorder,
    deduplicate, or canonicalise them. For a collection whose declared type does not
@@ -3340,6 +3375,11 @@ A conforming implementation:
    `maxCollection` (§3.8, §4.5, §7.6). This obligation is **live**: all six collection
    tokens, the §11.6 order check, and the `maxCollection` cap are built (branch
    `der-collection-codec`), enforced by every conformant decoder, JVM and non-JVM alike.
+15. **Encodes and decodes the object stream per §7.9, §7.6.2 and Appendix C.** The item
+   tags are those registered in §7.9; a boxed scalar uses its own tag and decodes back to
+   that exact box (§7.9.1); the `[15]` stream-format version octet is the first TLV, once
+   (§7.9.2); `float`, `double` and `char` use the canonical forms of §7.6.2 and every other
+   form is rejected on decode.
 
 ---
 
@@ -3353,8 +3393,10 @@ Consolidated list of every **[OPEN]** above, for the next working session:
    `zeusProjectServices → jgdms(1) → atomicDer(1) → wireTypes(1)`; `typeId`s under
    `…atomicDer.wireTypes`. **RESOLVED (2026-11-18): `<PEN>` = 66213**, the existing IANA PEN of
    Zeus Project Services Pty Ltd (replaces the placeholder `999999`).
-2. §5.2 — Protocol version marker value (e.g. `0x03`); collision check.
-3. §7.1 — Confirm `PRINCIPAL_CTORS` allow-list stays in validation layer, not schema.
+2. §5.2 — **RESOLVED**: §5.2 withdraws the protocol-version-byte successor; there is no
+   `0x03` marker to choose.
+3. §7.1 — **RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision 16):** the `PRINCIPAL_CTORS`
+   allow-list stays in the validation layer, not the schema.
 4. §7.2 — **RESOLVED (v0.12)** against `RemoteContextCodec`: ACC records are
    codebase-only (no principals and no permissions on the wire; the receiver stamps
    authenticated mTLS principals). The `verifiableDomains`/`anonCount` split is withdrawn
@@ -3370,9 +3412,10 @@ Consolidated list of every **[OPEN]** above, for the next working session:
    re-compute/re-download — TOCTOU), forces the **UNVERIFIED** state, and the receiver
    verifies **only** against code already present or being loaded anyway — **never
    download-to-verify**. Authority-classified **safe as structured DER** given that
-   policy (§7.5 principle). **[PROPOSED sub-item:** drop the per-cert `getType()` string
-   (source constrains it to `"X.509"`, redundant).] The `httpmd:` fragment
-   normalisation into an explicit `digest` field still applies.
+   policy (§7.5 principle). **Sub-item RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision
+   16):** the per-cert `getType()` string is dropped (source constrains it to `"X.509"`,
+   redundant). The `httpmd:` fragment normalisation into an explicit `digest` field still
+   applies.
 6. §7.4 — **RESOLVED**: field lists confirmed against the `@AtomicSerial` classes in
    `au.net.zeus.jgdms.api.codebase` (`AnalysisRequest`, `JarAnalysisReport`,
    `RegistryVerdict`, `CrashReport`; **no `SignedVerdict` class** — signatures are
@@ -3382,9 +3425,11 @@ Consolidated list of every **[OPEN]** above, for the next working session:
    signed fields** (signature field excluded; per-record coverage table in §7.4),
    replacing the as-built `writeUTF`-based `canonicalBytes()`. **Clean break** — SCAP
    unreleased → no legacy verdicts, no dual-format, no signature-format versioning.
-   Impl follow-up flagged (compute/verify over DER TBS, not `canonicalBytes()`) as a
-   separate `jgdms-platform` code change. **[PROPOSED sub-items:** extract
-   `ClassAnalysisResult` serialForm; confirm `VerdictType` enumerant values.]
+   The implementation follow-up is done (§7.4: all three classes sign and verify the DER
+   TBS). `ClassAnalysisResult`'s serialForm is extracted (§7.4). No enumerant numbers exist:
+   every enumeration, including `VerdictType`, is carried as the `UTF8String` of its constant
+   name (agreed unanimously by the decisions board, 2026-11-20, freeze decision 7; RL-JGDMS-0197).
+   Codebase trust is keyed by digest, not URL (RL-JGDMS-0253; see item 22).
 7. §7.5 — **RATIFIED (Peter, 2026-07-06): `PermissionGrant`/`DigestGrant` are NOT
    structured DER** — carried as their STD-004 textual policy-grant form and re-parsed
    through the trusted policy parser (never reconstituted from serialized object state;
@@ -3394,28 +3439,33 @@ Consolidated list of every **[OPEN]** above, for the next working session:
 8. §7.6 — **Substituted-type set RESOLVED from source** (adds `Uuid`, `Marker` the table
    omitted). `Date` **RATIFIED** epoch-millis `INTEGER`. `Permission` **RATIFIED**
    string-form + reparse (structured form withdrawn). `MarshalledObject` **RATIFIED**
-   nested `MarshalledInstanceRecord` bound to `MAX_NESTING` + §4.5 caps (**needs a
-   `maxNesting` number**). `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`
+   nested `MarshalledInstanceRecord` bound to `MAX_NESTING` + §4.5 caps (`maxNesting` =
+   16, **RATIFIED**, RL-JGDMS-0133). `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`
    **RESOLVED from source** (external-form strings; `File`→`file:` URI; `Properties`
-   values always `String`). `Throwable` **[PROPOSED]** safe-subset vs the broader
-   as-built reflective-construction serializer — Peter to choose field set.
-   (`Float`/`Double`/`Character` RESOLVED — §7.6.2.)
-9. §7.7.1 — **Hash algorithm migration RATIFIED (Peter, 2026-07-06): Option B** — the
-   `hashAlgorithm INTEGER (1..255)` version tag on `EntryRecord`/`EntryTemplate`
-   (mandatory, no DEFAULT) makes the scheme self-describing: `1` = ATOMIC DER
-   `SHA-256(DER(EntrySchemaRecord))` (32-byte), `2` = legacy RULE-7 64-bit-truncated
-   `writeUTF` hash; unknown = reject; matching only within one algorithm. Algorithm
-   difference is source-confirmed (`EntryClass.computeSerialEntryHash`). **Enumerant
-   *numbers* [PROPOSED — confirm] (open item 21); the mechanism is ratified.**
-10. §7.7.1 — Confirm whether array-valued `EntryWireField` types (e.g. `String[]`)
-    are permitted. If yes, encode as ORDER-SIGNIFICANT `SEQUENCE OF` per §3.8.
-11. §7.7.4 — Confirm `ServiceSpecRecord` operation set suffices for embedded device
-    interface patterns. Confirm `void` return type representation in `TypeDescriptor`.
-12. §7.7.5 — Confirm Jini spec attribute limit (64 entries per `ServiceItemRecord`).
-    **[PROPOSED]** interface type identity is a *different* notion from `@SerialEntry`
-    schema identity (an interface has no `entryForm()`/`serialForm()`); it inherits the
-    §7.7.1 hash-migration decision and its width. Confirm the scheme + width against the
-    Registrar's interface index before pinning 32 bytes.
+   values always `String`). `Uuid` is a 16-byte `OCTET STRING` (freeze decision 9, agreed by
+   the decisions board). `Throwable`: **RATIFIED 2026-07-06** — the safe subset (the old
+   "[PROPOSED] … Peter to choose field set" text is stale; §7.6 carries the ratification).
+   **[OPEN — freeze decision 5]** `ThrowableRecord.className` and `message` are unbounded in
+   the ASN.1 form. The board agreed to bound them but noted that there are two Throwable
+   wire forms, that the code counts UTF-16 chars and not octets, and that the
+   `StackTraceElement` strings are unbounded. No number is ruled (the carrier `className`
+   is 1..2048 octets, §4.5). (`Float`/`Double`/`Character` RESOLVED — §7.6.2.)
+9. §7.7.1 — **`hashAlgorithm` admits only `1` (RL-JGDMS-0196)**: ATOMIC DER
+   `SHA-256(DER(EntrySchemaRecord))`, 32 bytes. The legacy 64-bit hash (enumerant `2`) is
+   withdrawn, and the old link of this item to open item 21 was a mis-reference
+   (RL-JGDMS-0133, freeze decision 6). The sidecar records that carry the tag are in the
+   provisional Appendix D.
+10. Appendix D — **[OPEN — freeze decision 11]** whether array-valued `EntryWireField`
+    types (e.g. `String[]`) are permitted. The board found the premise "the built
+    `SchemaGenerator` rejects arrays" false: it accepts single-dimension arrays. Undecided.
+11. Appendix D — **`void`** in `TypeDescriptor` is `typeName` `"void"`, as design intent
+    (freeze decision 12, RL-JGDMS-0195). The board named an alternative, an `OPTIONAL`
+    `returnType`. Whether the `ServiceSpecRecord` operation set suffices for embedded device
+    interface patterns is not settled.
+12. Appendix D — the 64-attribute limit is the §4.5 ceiling `maxAttributes` (freeze decision
+    13, agreed by the board; a profile choice, not a Jini limit). Interface identity is the
+    interface **name string** (RL-JGDMS-0194, freeze decision 8); the Registrar computes any
+    interface hash locally and never trusts one received on the wire.
 13. §7.7.6 — **RESOLVED (v0.13).** The prior text conflated `Lease.ANY` (`-1`, "any
     duration acceptable") with `Lease.FOREVER` (`Long.MAX_VALUE`). Both are now
     distinct named values (`leaseAny`, `leaseForever`); `requestedDuration` admits
@@ -3425,10 +3475,9 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     raw field concatenation), and it now binds the signed-but-not-transmitted format
     name + protocol version as a domain-separation prefix (prevents cross-format
     signature reuse).
-15. §7.7.7 — **MTU constraint**: measure actual P-256 SVID cert size from deployed
-    SPIRE instance. If cert + principal + signature exceeds datagram budget, settle
-    one of: cert-on-first-announcement-only, cert-reference-with-fetch, or minimum
-    MTU requirement for `net.jini.discovery.spiffe.*`.
+15. §7.7.7 — **MTU constraint DECIDED (RL-JGDMS-0255, freeze decision 20, option (b))**: the
+    announcement carries a certificate reference (its digest) and the verifier fetches the
+    certificate over an authenticated connection. Follow-ups are item 23.
 16. §7.7.7 — **`SpiffeCredentialManager.getTrustBundle()` — RESOLVED/CONFIRMED**:
     `public X509Certificate[] getTrustBundle()` exists at DirtyChai
     `au.zeus.jdk.authorization.spire.SpiffeCredentialManager` line 293. Method name in
@@ -3448,15 +3497,43 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     at the JERI proxy layer (confirmed against `SslEndpoint` + the discovery `Client`s).
     **[PROPOSED sub-item:** confirm the exact `AtomicILFactory` args for the Registrar
     stub on the DER client path.]
-20. Whole-document — validate every ASN.1 module against a real compiler
-    (asn1c / pyasn1 / rasn). **Elevated (v0.13): this is now the next gating
-    action, not an exit criterion.** External review found five modules that were
-    invalid ASN.1 (X.680 distinct-tag violations on `OPTIONAL` components — §4.5);
-    all are fixed in v0.13, but only compiler validation proves no others remain.
-21. §4.5 — confirm the [PROPOSED] profile ceiling numbers
-    (`maxFields`, `maxCollection`, `maxStackFrames`, `maxCauseDepth`,
-    `maxGroups`, `maxKnownServiceIds`, `maxOperations`, `maxParameters`,
-    `maxInterfaces`).
+20. Whole-document — validate every ASN.1 module against a real compiler. The module
+    compiles under asn1tools 0.167.0 (`asn1/JGDMS-STD-006-v0.13-validation.md`, §7). That
+    tool does not enforce `SIZE` and is not one of the named compilers. **[OPEN —
+    RL-JGDMS-0256]** One independent compiler (asn1c) is required before 1.0, because the
+    standard claims to be language-neutral. Downloading asn1c needs the operator's yes at
+    the time; nothing was downloaded in this pass.
+21. §4.5 — the profile ceiling numbers are **RATIFIED** (`maxNesting` 16;
+    `maxGroups`, `maxKnownServiceIds`, `maxOperations`, `maxParameters`, `maxInterfaces`;
+    `maxFields`, `maxCollection`, `maxDomains`, `maxCerts`, `maxCertLen`, `maxDigestLen`;
+    RL-JGDMS-0133, freeze decisions 2, 3, 4). The Throwable numbers were ratified earlier
+    (2026-07-24).
+22. §7.4 — **[OPEN — follow-up to RL-JGDMS-0253]** `RegistryVerdict` and `CrashReport` carry
+    only `codebaseUrls`, with no digest field. The ruling keys verdicts and condemnations by
+    digest; for `httpmd:` the digest is in the URL. STD-006 does not say how a verdict for a
+    non-`httpmd:` URL reaches a digest. Adding a field would change the wire and is not done
+    in this pass. `UrlCodeSourceRecord` (§7.2) still identifies a reducing domain by a
+    location URL; it was not changed.
+23. §7.7.7 — **[OPEN — follow-up to RL-JGDMS-0255]** (a) The connection, endpoint and request
+    by which the certificate is fetched are not defined. (b) The multicast request record
+    keeps `signerCert`; whether it also moves to a digest reference is not ruled. (c) The
+    reference is a `DigestValue` (§4.3), chosen in this pass as the existing digest type; the
+    ruling names "its digest" only.
+24. **Not decided in this pass** (the operator has not decided them): where `maxScalarBytes`
+    lives (STD-011 Appendix B §B.7), `-0.0` handling (§7.6.2.1, §7.6.2.3, §7.9.1), canonical
+    field-value bytes (R6), and decisions D5 to D10 (these hold STD-008 §16 and §17.1.1 in
+    place).
+25. §7.7.8 — **[OPEN]** `UnicastResponseRecord` names the provisional `ProxyDescriptor`; see
+    the note at the end of §7.7.8. `ServiceID` (§7.7.3) was kept in the core for the same
+    reason.
+26. Appendix C — **[NOT EDITED in this pass]** The COLL-1 ratification (freeze decision 17)
+    and the citations in Appendix C to STD-008 §15.2.x and §17.3.x (now §7.9 and §7.6.2) live
+    in Appendix C, which is outside this edit pass.
+27. §3.7 — **[OPEN — freeze decision 1]** the second exception (the STD-011 binding list),
+    the §4.5 rows `maxBindings` and `maxEffectiveDepth`, and the wording amendment are not
+    accepted yet. The first exception was withdrawn by §8.3 (RL-JGDMS-0192).
+28. EntryRep-v2 amendment — **[OPEN — freeze decision 18]** whether it is an integral part of
+    1.0 (see the header). Its open points are listed at the end of the amendment (§A.13).
 
 ---
 
