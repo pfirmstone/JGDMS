@@ -956,7 +956,10 @@ left-to-right (wire order / literal order) under §6.1 equality:
   such error.
 - Else → `false`. Membership in an empty projected list is `false` (G11).
 
-If `x` itself evaluates to an error, the result is that error.
+If `x` itself evaluates to an error, the result is that error. Otherwise, if `L`
+evaluates to an error (for example `ABSENT_FIELD` for a list field the candidate
+does not declare, §4.6), the result is `L`'s error; the `TYPE_MISMATCH` rule above
+applies only to an `L` that is a value but not a list.
 
 ### 6.6 String functions `contains`, `startsWith`, `endsWith`
 
