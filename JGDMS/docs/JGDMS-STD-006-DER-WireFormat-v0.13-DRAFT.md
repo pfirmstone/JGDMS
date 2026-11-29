@@ -77,6 +77,7 @@ There is no Appendix B. **Appendix D — Sidecar Registrar Records**
 > (RATIFIED): the mandatory `hashAlgorithm` version tag makes the scheme self-describing
 > (`1` = ATOMIC DER `SHA-256(DER(EntrySchemaRecord))`, `2` = legacy RULE-7 64-bit;
 > unknown = reject; match within one algorithm only; enumerant numbers still to pin).
+> **[Value `2` WITHDRAWN 2026-11-21: `hashAlgorithm` admits only `1`, RL-JGDMS-0196; §7.7.1.]**
 > §7.6 **`Throwable` = the SAFE SUBSET** (RATIFIED): only inert data travels —
 > `className` (name string), `message`, `stackTrace`, `suppressed[]`, `cause` (nested
 > `ThrowableRecord`s, `[0]`/`[1]` context-tagged for distinct-tag validity). The as-built

@@ -11,8 +11,13 @@
 > sections no longer describe the current file; they are retained unmodified as
 > the record of that validation round. **The current validation state is §6
 > (2026-07-24), which also covers the new companion module
-> `JGDMS-STD-011-AppendixB-v0.1.asn1`.** The expected compile output is now
+> `JGDMS-STD-011-AppendixB-v0.1.asn1`.** The expected compile output was then
 > `OK 59 types` (STD-006 module alone) / `OK 75 types` (both modules together).
+>
+> **Currency note (2026-11-29).** The current state is §7 below: the freeze edit pass added
+> three types, so the expected output is now `OK 62 types` / `OK 78 types`. The
+> 2026-11-20 re-run (59 / 75) is recorded in §7.1. An independent compiler (asn1c) is still
+> required before 1.0 (§7.4); downloading it needs the operator's yes.
 
 **Open item addressed:** #20 ("Whole-document — validate every ASN.1 module against
 a real compiler (asn1c / pyasn1 / rasn). External review found five modules that
@@ -382,3 +387,79 @@ trip here prove grammar/tag validity and encode-shape only. The Java-side
 enforcement of the new bounds is separately real (T2's dedup codec for the
 stream layer; `CelDecoder`/`CelVerifier` for CEL; the T6 chain-ceiling branch
 for chains) — validated by their own test suites, not by this artifact.
+
+---
+
+## 7. Re-runs after 2026-07-24, and the independent-compiler gate (added 2026-11-29)
+
+This section records the compile runs made after §6.5. Same tool, same codec, same
+command as §1. Labels: VERIFIED = measured in this pass; READ = taken from a named record
+and not re-measured by this pass.
+
+### 7.1 Re-run of 2026-11-20 (RL-JGDMS-0256, freeze decision 21) — READ
+
+The coordinator session (db3d4854) re-ran asn1tools 0.167.0 on 2026-11-20 after the PEN
+edit (IANA PEN 66213, 2026-11-18) and the DETERMINISTIC CEL arc move (commit `cb646e865`,
+2026-11-20). Result as recorded in `J:/atomicder-freeze-2026-11-20/DECISIONS.md` (item 21):
+**59 types for the STD-006 module alone, 75 types with STD-011 Appendix B** — the same
+counts as §6.5. The operator accepted the recommendation to record it (RL-JGDMS-0256,
+2026-11-28). **READ**, not re-measured here: this pass did not see that run's transcript.
+
+### 7.2 Run of 2026-11-29 on the freeze-pass module — VERIFIED
+
+Module state: the STD-006 module after the freeze edit pass, committed as `b6c0b2ee7` on
+branch `std006-edit-pass-2026-11-29`; the working tree was clean when the commands ran.
+Interpreter: `C:\Users\peter\AppData\Local\Programs\Python\Python311\python.exe -I`
+(isolated mode; the bare `python` on this box is Python 3.14 and has no `asn1tools`).
+asn1tools printed `0.167.0`. Run from `JGDMS/docs/asn1/`:
+
+```
+$ python -I -c "import asn1tools; s = asn1tools.compile_files(['JGDMS-STD-006-v0.13.asn1'], 'der'); print('OK', len(s.types), 'types')"
+OK 62 types
+
+$ python -I -c "import asn1tools; s = asn1tools.compile_files(['JGDMS-STD-006-v0.13.asn1','JGDMS-STD-011-AppendixB-v0.1.asn1'], 'der'); print('OK', len(s.types), 'types')"
+OK 78 types
+```
+
+The expected output is therefore now `OK 62 types` (STD-006 alone) and `OK 78 types`
+(both modules).
+
+**The count was predicted before the run** (in the commit message of `b6c0b2ee7`):
+type assignments counted by `grep -c -E '^[A-Z][A-Za-z0-9]* +::='` were 59 before the
+edit pass (equal to the recorded 59) and 62 after (+3: `EntryRepV2Body`, `SchemaEntry`,
+`FieldSlice`; no type removed), and 16 in STD-011 Appendix B (75 − 59). Predicted 62 and
+78; measured 62 and 78. Scope of that agreement: a count of type names, so it shows the
+three new types and no accidental loss or duplication. It does not show that the types
+are right.
+
+Changes in the module since §6.5 (all spec-text edits): `maxNesting`, `maxAttributes`,
+`maxSchemaTable`, `maxSlicePayload`, `maxBodyBytes` added; `ClassAnalysisResult` is the
+real record and not an `OCTET STRING` stub; `RegistryVerdict.verdict` is a `UTF8String`
+constant name and not an `INTEGER`; `EntrySchemaRecord.fields` is `SIZE(0..)`; the sidecar
+records moved into a PROVISIONAL block with `hashAlgorithm INTEGER (1)`, `SET OF` attribute
+fields and interface names as `UTF8String`; `MulticastAnnouncementRecord`/`Tbs` carry
+`signerCertRef` (a `DigestValue`); the three EntryRep-v2 productions were added.
+
+**Not validated by this run (INFERRED limits, as in §6.5):** asn1tools does not enforce
+`SIZE`, so no ceiling is tested by it. No new round-trip was run for the added or changed
+types (no new script was written in this pass); §6.5's round-trip rows were run on the
+2026-07-24 module and are not repeated. The grammar and the tag-distinctness of the new
+`OPTIONAL` and `CHOICE` components are what the compile shows: it parsed, it did not
+encode a value.
+
+### 7.3 §6.2 drift findings — status on 2026-11-29
+
+| # | Finding (§6.2) | Status now | Evidence |
+|---|---|---|---|
+| 1 | §7.6 snippet bound on `suppressed` | CLOSED: the snippet uses `maxSuppressedPerNode`, and the prose that said `maxCollection` was fixed in this pass | `grep -n 'SIZE(0\.\.maxSuppressedPerNode' JGDMS-STD-006-DER-WireFormat-v0.13-DRAFT.md` finds the snippet |
+| 2 | stale `[PROPOSED]` on the chain ceilings | CLOSED: the §4.5 rows read RATIFIED | `grep -n 'maxChainRecords. | 64' …` finds RATIFIED |
+| 3 | this report stale against the module | CLOSED by §6 and by this §7 | n/a |
+| 4 | `ThrowableRecord.className`/`message` unbounded | OPEN: freeze decision 5 is not ruled (spec §10, item 8) | n/a |
+
+### 7.4 OPEN ITEM — an independent compiler before 1.0 (RL-JGDMS-0256, freeze decision 21)
+
+The spec claims to be language-neutral, and asn1tools is the only compiler run so far (and
+it does not enforce `SIZE`). **One independent compiler (asn1c) is required before 1.0.**
+Downloading asn1c needs **the operator's yes at the time**. Nothing was downloaded in this
+pass. Whether asn1c is already installed on this box was not checked. Until asn1c is run,
+the module's validation is one instrument, not two.
