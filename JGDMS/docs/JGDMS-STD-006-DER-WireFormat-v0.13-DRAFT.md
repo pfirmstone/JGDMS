@@ -1970,7 +1970,7 @@ malicious code is the job of system isolation (RL-JGDMS-0270).
 >
 > **Scope.** The rule applies on the verdict path: where a verifier asks a verdict registry
 > about the jar it is about to load. When no registry is configured, `resolve()` loads code
-> with no verdict check (`PreferredProxyCodebaseProvider.java:2239-2376`), and the rule does
+> with no verdict check, gated only by BootstrapPermission and per-jar digest grants when server principals are pinned (`PreferredProxyCodebaseProvider.java:2239-2376`), and the rule does
 > not reach that case.
 
 **Why this form.** The shortest rule that fails closed is: the key is an allow-listed
@@ -3684,7 +3684,7 @@ Consolidated list of every **[OPEN]** above, for the next working session:
        pinning report.
 
     The rule applies on the verdict path. When no registry is configured, `resolve()` loads
-    code with no verdict check (`PreferredProxyCodebaseProvider.java:2239-2376`), so the
+    code with no verdict check, gated only by BootstrapPermission and per-jar digest grants when server principals are pinned (`PreferredProxyCodebaseProvider.java:2239-2376`), so the
     rule does not reach that case.
 
     What the code does today (trunk `66ab63b67`; read in this pass, not run):
