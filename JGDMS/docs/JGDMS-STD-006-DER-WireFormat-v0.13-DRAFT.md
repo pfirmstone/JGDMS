@@ -43,10 +43,11 @@ There is no Appendix B. **Appendix D — Sidecar Registrar Records**
 > **Design-gap fix pass (2026-11-29, spec text only; after the Opus review of the freeze
 > edit pass).** It decides nothing. Text marked **[PROPOSED - operator]** is a proposed
 > rule that waits for the operator: the §7.4 key rule (§10, item 22), the §7.7.7 fetch
-> bounds (§10, item 23), and §10 items 30 to 37. §10 item 29 asks the operator one question
-> (whether the `[7]` and `[9]` byte encodings move here from STD-008). The fail-closed
-> wording added to §7.7.7 and §8.3 states the refusal that the existing rules already
-> imply.
+> bounds (§10, item 23), the §8.3 loader paragraph (§10, item 29(a)), and §10 items 30 to
+> 37. §10 item 29 asks the operator one question (whether the `[7]` and `[9]` byte
+> encodings move here from STD-008). The wording-only changes (the fail-closed wording in
+> §7.7.7 and the §4.5 `maxNesting` row) state refusals that the existing rules already
+> imply. Every new obligation is marked **[PROPOSED - operator]**.
 
 > **Editorial note (v0.13-DRAFT):** This is a working scaffold. Sections marked
 > **[OPEN]** require Peter's knowledge of the exact field layout of the current
@@ -1214,7 +1215,7 @@ obligation.
 | Constant | Value | Applies to |
 |---|---|---|
 | `maxFields` | 65535 | `AtomicSerialSchemaRecord.fields`, `EntrySchemaRecord.fields`, `EntryRepV2Body.fields` (EntryRep-v2 amendment; conditional on freeze decision 18); and, provisionally, `EntryRecord.fieldValues` and `EntryTemplate.fieldValues` (Appendix D) |
-| `maxNesting` | 16 | decode nesting depth, `MAX_NESTING`. The steps that count against it are defined in §3.12 (the four decoder fences) and §7.6 (`MarshalledObject`); this row does not restate them. The built codec also counts a collection nested in a collection and a proxy's invocation handler (`ObjectCodec`, trunk `66ab63b67`); the full list is not yet normative in one place (§10, item 36). A step that would exceed the ceiling is rejected before allocation. **RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision 2).** |
+| `maxNesting` | 16 | decode nesting depth, `MAX_NESTING`. Counted on entry to every nested `@AtomicSerial` record (typed field or `Any` arm). The other steps that count against it are defined in §3.12 (the four decoder fences) and §7.6 (`MarshalledObject`); this row does not restate them. The built codec also counts a collection nested in a collection and a proxy's invocation handler (`ObjectCodec`, trunk `66ab63b67`); those two steps are not yet normative in one place (§10, item 36). A step that would exceed the ceiling is rejected before allocation. **RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision 2).** |
 | `maxCollection` | 65536 | §7.6 collection-field element/entry count — the six discipline types `CanonicalSet`/`CanonicalMultiset`/`CanonicalMap`/`OrderedSetField`/`ListField`/`OrderedMapField` (`SIZE(0..maxCollection)`, inclusive; per-type schemas MAY declare tighter bounds). Enforced by **every** decoder, JVM and non-JVM (built codec, branch der-collection-codec). |
 | `maxStackFrames` | 2048 | `ThrowableRecord.stackTrace` — **RATIFIED (Peter, 2026-07-24, item 21)** |
 | `maxCauseDepth` | **12** | `ThrowableRecord.cause` nesting — **RATIFIED (Peter, 2026-07-24, item 21; was proposed 64)**: under the nested-`@AtomicSerial` carrier realization (`DerThrowableForm`) each cause level consumes one codec nesting level and `MAX_NESTING`=16 makes 64 structurally unreachable; a consistency test pins `maxCauseDepth + 2 ≤ MAX_NESTING`. Capture truncates with an explicit marker (boundary class + message preserved); decode rejects over-ceiling wire fail-secure |
@@ -1921,9 +1922,15 @@ The ruling does not say which digest is the key, which algorithms may be used, o
 record with no digest means. Until those three points are fixed, the rule does not fail
 closed: the `httpmd:` handler accepts any `MessageDigest` name, `md5` included; a
 `JarAnalysisReport` can carry a `contentHash` and an `httpmd:` digest at once; and
-`RegistryVerdict` and `CrashReport` have no digest field at all. The rule below fixes all
-three. It is normative and the operator has not ruled it, so it is marked
-**[PROPOSED - operator]** and listed in §10, item 22.
+`RegistryVerdict` and `CrashReport` have no digest field at all. The JFR `PinningReport`
+(`reportPinning`, built by `JfrTelemetryServiceImpl`) is not a §7.4 record, but it also
+carries only `codebaseUrls`. The rule below fixes all three points. It is normative and the
+operator has not ruled it, so it is marked **[PROPOSED - operator]** and listed in §10,
+item 22.
+
+A `SAFE` verdict is not a guarantee against malicious code: SCAP is meant to catch
+vulnerabilities that unintended developer error creates, and defence against deliberately
+malicious code is the job of system isolation (RL-JGDMS-0270).
 
 > **Proposed key rule [PROPOSED - operator].**
 >
@@ -1935,24 +1942,36 @@ three. It is normative and the operator has not ruled it, so it is marked
 > 2. **Where the key is carried.**
 >    - `JarAnalysisReport`: the key is `contentHash`. Its `codebaseUrls` are locations, and
 >      a digest inside one of them is not a key of the report.
->    - `RegistryVerdict` and `CrashReport`: the key is the digest that `codebaseUrls`
->      carries. Two URL forms carry a digest: the content address `urn:sha256:<hex>`, and an
->      `httpmd:` URL whose digest algorithm is in the §4.3 allow-list.
+>    - `RegistryVerdict`, `CrashReport` and `PinningReport`: the key is the digest that
+>      `codebaseUrls` carries. Two URL forms carry a digest: the content address
+>      `urn:sha256:<hex>`, and an `httpmd:` URL whose digest algorithm is in the §4.3
+>      allow-list.
 >    - Every other URL carries no key. An `httpmd:` URL whose algorithm is outside the
 >      allow-list (`md5`, `sha1`, and so on) carries no key.
-> 3. **One key or none.** A `RegistryVerdict` or `CrashReport` binds an artifact only if
->    every entry of its `codebaseUrls` carries a key and all of those keys are one digest
->    (the same algorithm and the same value). A record with an entry that carries no key,
->    with two different keys, or with no key at all **binds no artifact**.
+> 3. **Binding, by valence.**
+>    - A `SAFE` verdict binds exactly one key, as built (`bindsContentHash` requires exactly
+>      one URL): its `codebaseUrls` has exactly one entry and that entry carries a key. A
+>      `SAFE` verdict with no key, with a keyless entry, or with more than one entry
+>      **binds no artifact**.
+>    - A condemnation whose entries all carry keys condemns each of those keys.
+>    - A condemnation with any keyless entry: the operator chooses. Either the registry
+>      rejects it, or it keeps the URL association as a deny-only measure.
 > 4. **The default is "not safe".** A record that binds no artifact MUST NOT be applied as
 >    `SAFE` to any code. The absence of a verdict for a digest is not `SAFE`, and neither
 >    is a verdict name the verifier does not know. `SAFE` is applied only when the signature
 >    verifies, the verdict name is exactly `SAFE`, and the record's key equals the digest
 >    the verifier computed.
-> 5. **Condemnations.** A condemnation needs a key too. The party that reports a crash MUST
->    state the key of the code it condemns. A `CrashReport` or a `DANGEROUS` verdict that
->    binds no artifact condemns no artifact: the registry rejects it with an error and does
->    not store it under its URLs.
+> 5. **Condemnations.** A condemnation needs a key too. The party that reports a crash
+>    (`VerdictRegistryImpl.reportCrash`) or a pinning event
+>    (`VerdictRegistryImpl.reportPinning`, with the `PinningReport` built by
+>    `JfrTelemetryServiceImpl`) MUST state the key of the code it condemns. A
+>    `CrashReport`, `PinningReport` or `DANGEROUS` verdict with a keyless entry is the case
+>    that point 3 leaves to the operator.
+>
+> **Scope.** The rule applies on the verdict path: where a verifier asks a verdict registry
+> about the jar it is about to load. When no registry is configured, `resolve()` loads code
+> with no verdict check (`PreferredProxyCodebaseProvider.java:2239-2376`), and the rule does
+> not reach that case.
 
 **Why this form.** The shortest rule that fails closed is: the key is an allow-listed
 digest of the raw jar bytes; a digest outside the allow-list keys nothing; a record with no
@@ -1960,20 +1979,25 @@ key is never `SAFE`. Points 1, 3 and 5 go further, for these reasons.
 
 - Point 1 makes the verifier's own measurement the key. A digest read from a URL was
   written by whoever wrote the URL.
-- Point 3 answers "which of two digests is the key": a record with two keys binds
-  nothing, so the question never has to be answered. It also keeps a plain URL out of a
-  keyed record, where an implementation could read it as a second, URL-keyed statement.
-- Point 5 stops a condemnation attaching to a name. Without it, a crash report with no
-  digest is either stored under a URL, which the ruling excludes, or dropped without a
-  trace.
+- Point 3 answers "which of two digests is the key" for `SAFE`: a `SAFE` verdict binds
+  exactly one key, so the question never has to be answered. It also keeps a plain URL out
+  of a keyed `SAFE` record, where an implementation could read it as a second, URL-keyed
+  statement. A condemnation may name several keys, and each is condemned.
+- Point 5 stops a condemnation attaching to a name. Without it, a crash report or a
+  pinning report with no digest is either stored under a URL, which the ruling excludes, or
+  dropped without a trace.
 
-**As built (trunk `66ab63b67`; read in this pass, nothing was run).** Points 3 and 4 match
-what the code does for a hash-keyed verdict. The registry issues it with the single entry
+**As built (trunk `66ab63b67`; read in this pass, nothing was run).** `SAFE` verdicts
+already bind exactly one `urn:sha256` key, while URL-keyed condemnations exist on the crash
+and pinning paths. The registry issues a hash-keyed `SAFE` verdict with the single entry
 `urn:sha256:<hex>`. The client accepts it only if that entry is its whole URL set and the
 hash is the one the client computed, and the client refuses the codebase when the registry
-has no verdict for that hash. (The client path taken when no registry is configured at all
-was not examined.) Point 2 for `httpmd:` and point 5 are **not** what the code does today
-(§10, item 22).
+has no verdict for that hash. When no registry is configured, `resolve()` loads code with
+no verdict check (Scope, above). Point 2 for `httpmd:`, the keyless-condemnation case of
+point 3, and point 5 are **not** what the code does today: `reportCrash` and
+`reportPinning` store `DANGEROUS` under the URL set, and the stores and listeners listed in
+§10, item 22 hold it by that key. No `src/main` code constructs a `CrashReport` today (a
+search for `new CrashReport(` finds only tests).
 
 **Signature TBS = canonical DER of the signed fields (RATIFIED Peter, 2026-07-06).**
 Each signed SCAP record carries its signature **inline** as a `byte[]` field
@@ -2710,8 +2734,9 @@ unauthenticated channel — and MUST check that the digest of the fetched certif
 the reference before it uses the certificate; otherwise the announcement is discarded. The
 verifier computes that digest itself, over the DER bytes it fetched, under the algorithm the
 reference names. If the certificate cannot be fetched over an authenticated connection, the
-announcement is discarded: there is no fallback to an unauthenticated fetch, to a trust
-store, or to a cached certificate with a different digest. The fetched certificate is then
+announcement is discarded: there is no fallback to an unauthenticated fetch, or to any
+certificate not fetched over an authenticated connection for this reference (caching:
+§10 item 23(d)). The fetched certificate is then
 validated via PKIX chain validation against the SPIRE trust
 bundle (`X509Certificate[]` from `SpiffeCredentialManager.getTrustBundle()` —
 **CONFIRMED**: `public X509Certificate[] getTrustBundle()` at
@@ -3390,12 +3415,17 @@ Code identity reaches the receiver via the `AccessControlContextRecord` (§7.2),
 is a first-class wire type in its own right. That is the complete code-identity
 mechanism. Object bodies carry only field values.
 
-A field value is data. A decoder never treats a decoded value (a `String`, a `URL`, a
-`URI` or any other field value) as a place to load classes from. While it decodes a
-stream, it resolves classes only by name, through the loader the endpoint assigned (§3.12,
-fence 2), and never through a location carried in that stream. The one path from a
-location to code is §8.2, Channel 1: an authenticated call made after decoding, followed by
-the verdict and digest checks.
+**[PROPOSED - operator]** (tied to §10, item 29(a).) A field value is data. A decoder
+never treats a decoded value (a `String`, a `URL`, a `URI` or any other field value) as a
+place to load classes from. While it decodes a stream, it resolves classes only by name,
+through the loader the endpoint assigned (§3.12, fence 2), and never through a location
+carried in that stream. Today the one path from a location to code is §8.2, Channel 1: an
+authenticated call made after decoding, followed by the verdict and digest checks. Two
+points qualify "today". STD-008 §17.1 currently resolves enum classes through the
+thread-context loader (STD-008:1097-1099), which §3.12 (fence 2) does not allow (§10,
+item 29(a)). And a future separate authenticated record for downloadable entry classes
+(RL-JGDMS-0192) would be a second path from a location to code; it would name the code by
+its digest.
 
 `AtomicMarshalOutputStream` already reflects this: the `writeCodebaseAnnotations`
 constructor parameter defaults to `false`, making the existing Java-serialization
@@ -3640,34 +3670,54 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     §7.4 and waits for the operator:
     1. the key is a §4.3 allow-listed digest over the raw jar bytes, computed by the
        verifier;
-    2. `contentHash` is the key of a `JarAnalysisReport`; a `RegistryVerdict` or
-       `CrashReport` takes its key from `codebaseUrls`, where only `urn:sha256:<hex>` and an
-       allow-listed `httpmd:` digest carry one, and an `httpmd:` digest outside the
+    2. `contentHash` is the key of a `JarAnalysisReport`; a `RegistryVerdict`, `CrashReport`
+       or `PinningReport` takes its key from `codebaseUrls`, where only `urn:sha256:<hex>`
+       and an allow-listed `httpmd:` digest carry one, and an `httpmd:` digest outside the
        allow-list keys nothing;
-    3. a record binds an artifact only if all its URLs carry one and the same key;
+    3. by valence: a `SAFE` verdict binds exactly one key, as built (`bindsContentHash`
+       requires exactly one URL); a condemnation whose entries all carry keys condemns each
+       key; for a condemnation with any keyless entry the operator chooses, either to reject
+       it or to keep the URL association as deny-only;
     4. a record that binds no artifact MUST NOT be applied as `SAFE`, and no verdict is not
        `SAFE`;
-    5. a condemnation needs a key too.
+    5. a condemnation needs a key too, whether it comes from a crash report or from a
+       pinning report.
+
+    The rule applies on the verdict path. When no registry is configured, `resolve()` loads
+    code with no verdict check (`PreferredProxyCodebaseProvider.java:2239-2376`), so the
+    rule does not reach that case.
 
     What the code does today (trunk `66ab63b67`; read in this pass, not run):
-    - Points 3 and 4 are already enforced for hash-keyed verdicts
+    - `SAFE` verdicts already bind exactly one `urn:sha256` key
       (`VerdictRegistryImpl.issueHashVerdict`, `PreferredProxyCodebaseProvider.bindsContentHash`
       and `checkVerdictForJar`).
     - The `httpmd:` handler takes any name that `MessageDigest.getInstance` accepts, so
       `md5` passes (`net.jini.url.httpmd.Handler`).
-    - A `CrashReport` is URL-keyed. The registry stores `DANGEROUS` under the URL set, then
-      condemns every content hash that an engine report listed under one of those URLs, and
-      forces `DANGEROUS` on the next hash reported under a condemned URL
-      (`VerdictRegistryImpl.reportCrash`, `condemnHashesForUri`, `submitReport`). The URL in
-      an engine report is the unsigned `AnalysisRequest.originalUri` (`JarAnalyzer`). So a
-      URL that someone attached to a good artifact can condemn it, and the same bad bytes
-      under a new URL are not condemned.
+    - URL-keyed condemnations exist on two paths. A `CrashReport` is URL-keyed: the registry
+      stores `DANGEROUS` under the URL set, then condemns every content hash that an engine
+      report listed under one of those URLs, and forces `DANGEROUS` on the next hash
+      reported under a condemned URL (`VerdictRegistryImpl.reportCrash`,
+      `condemnHashesForUri`, `submitReport`). The pinning path does the same:
+      `VerdictRegistryImpl.reportPinning` takes a `PinningReport` (built by
+      `JfrTelemetryServiceImpl`) and stores `DANGEROUS` under its URL set. The URL in an
+      engine report is the unsigned `AnalysisRequest.originalUri` (`JarAnalyzer`). So a URL
+      that someone attached to a good artifact can condemn it, and the same bad bytes under
+      a new URL are not condemned.
+    - The stores that hold a URL-keyed `DANGEROUS` verdict are: `publishedVerdicts` and its
+      `PublishedVerdictRecord` persistence, which is replayed at recovery;
+      `ReadReplicaVerdictRegistry.storeVerdict`, which keeps any verdict that is not a single
+      `urn:sha256` entry under the URL key; `getVerdict(Set<Uri>)`, which looks a verdict up
+      by the URL set; and the URL-scoped listeners (`registerVerdictListener`).
+    - No `src/main` code constructs a `CrashReport` today (a search for `new CrashReport(`
+      finds only tests).
 
     Point 5 would replace that association. The alternative is to keep it as a deny-only
-    measure and accept the two effects above. Whether the crash reporter can know the digest
-    of the code it condemns was not checked. Adding a digest field to `RegistryVerdict` or
-    `CrashReport` would change the wire and is not done in this pass. `UrlCodeSourceRecord`
-    (§7.2) still identifies a reducing domain by a location URL; it was not changed.
+    measure and accept the two effects above. Replacing it would need a migration of the
+    existing logs, because the persisted `PublishedVerdictRecord` entries are keyed by the
+    URL set. Whether the crash reporter can know the digest of the code it condemns was
+    not checked. Adding a digest field to `RegistryVerdict` or `CrashReport` would change
+    the wire and is not done in this pass. `UrlCodeSourceRecord` (§7.2) still identifies a
+    reducing domain by a location URL; it was not changed.
 23. §7.7.7 — **[OPEN — follow-up to RL-JGDMS-0255]** (a) The connection, endpoint and request
     by which the certificate is fetched are not defined. (b) The multicast request record
     keeps `signerCert`; whether it also moves to a digest reference is not ruled. (c) The
@@ -3750,7 +3800,8 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     (1) `absent [0] IMPLICIT NULL`, `present [1] IMPLICIT OCTET STRING`, as `FieldSlice`
     has; (2) a Registrar that stores an `EntryRecord` checks that each `present` value is
     exactly one canonical §7.6 scalar of the field's declared type, with no trailing
-    octets, and rejects the record otherwise. Both change what is matched, so they must be
+    octets, and rejects the record otherwise (canonical field-value bytes are R6, which is
+    not decided: item 24). Both change what is matched, so they must be
     decided before Appendix D freezes. The harm of leaving (2) out is small: a sender can
     only make its own entry unmatchable. No normative text was changed for this item.
 33. §7.4 — **[PROPOSED - operator] Missing bounds, and drift from the code.** Design
@@ -3775,6 +3826,19 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     verifier never lets an older verdict replace a newer one and never lets `SAFE` replace
     `DANGEROUS`; and a maximum verdict age applies by default. Whether this rule belongs
     here or in STD-002 is also the operator's call.
+
+    **Operator rulings, 2026-11-29** (they answer the age part of the proposal; the
+    precedence part is still proposed):
+    - RL-JGDMS-0264: verdicts have a lifetime, like SPIFFE certificates (a signed expiry).
+      Who sets it, renewal, and what an expired verdict means were not decided.
+    - RL-JGDMS-0265: the lifetime is one day (it refines RL-JGDMS-0264).
+    - RL-JGDMS-0266: when a vulnerability is found, the response is, in order: tag the
+      affected digest as untrusted (condemnation by digest, RL-JGDMS-0253), write a static
+      analysis test for BAE that captures it, then fix the vulnerability.
+
+    `RegistryVerdict` carries `timestamp` only; no field carries an expiry today (§7.4).
+    How the lifetime is carried is not decided here. No normative text was changed for this
+    item.
 35. §7.4 — **[PROPOSED - operator] The SCAP TBS forms carry no type label.** Today the three
     TBS forms differ in shape, so a signature over one cannot be read as a signature over
     another. That is a property of the current field lists, not a rule, and nothing in the
@@ -3785,8 +3849,9 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     one record type only. Choice (a) changes the signed bytes.
 36. §3.12, §4.5 — **[PROPOSED - operator] The steps that count against `maxNesting` are not
     listed in one normative place.** §3.12 names the `Any` steps and §7.6 names the
-    `MarshalledObject` frame. The built codec also counts a nested `@AtomicSerial` record,
-    a collection nested in a collection, and a proxy's invocation handler; the handler
+    `MarshalledObject` frame, and the §4.5 row counts every nested `@AtomicSerial` record
+    (typed field or `Any` arm). The built codec also counts a collection nested in a
+    collection and a proxy's invocation handler; the handler
     costs two levels, one for the handler step and one for its record (`ObjectCodec`
     lines 1640, 2007, 2064, 2363, 2442 and 3099 at trunk `66ab63b67`; read, not run).
     Arrays and map entries do not count by themselves. Two decoders that count

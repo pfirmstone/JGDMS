@@ -21,10 +21,14 @@ leaf certificate does **not** travel in the multicast announcement. The announce
 carries a **certificate reference**: the digest of the signer's DER-encoded leaf
 certificate (`signerCertRef` in STD-006 §7.7.7). The verifier fetches the certificate over
 an authenticated connection, checks that its digest equals the reference, and discards the
-announcement otherwise. §2.1, §3, §5, §5.1, §5.2, §5.3, §8.5 and §10 item 6 below are
-corrected to say so. How the certificate is fetched is not defined yet (STD-006 §10,
-item 23), so the code samples below are not complete for that step. STD-006 §7.7.7 is the
-authority; where this document differs from it, STD-006 is right.
+announcement otherwise. §2.1, §3, §5, §5.1, §5.2, §5.3, §8.5, §9 (table rows 2c and 2d)
+and §10 item 6 below are corrected to say so. The multicast **request** is not corrected:
+it still carries the certificate (whether it moves to a reference is not ruled, STD-006
+§10, item 23(b)), so the request-path instructions are kept in §5.1, §5.3 and §8.5 and
+marked "(request path; pending STD-006 §10 item 23(b))". How the certificate is fetched is
+not defined yet (STD-006 §10, item 23), so the code samples below are not complete for that
+step. STD-006 §7.7.7 is the authority; where this document differs from it, STD-006 is
+right.
 
 **Prepared from:** Extended architectural discussion with Peter Firmstone,
 session context `Discussion_with_Claude_about_Subjects_Access_Control_Architecture
@@ -301,8 +305,9 @@ The standard X500 packet is:
 ```
 
 For SPIFFE the verifier needs the signer's leaf certificate to validate the chain.
-The packet does not carry the certificate (RL-JGDMS-0255). It carries a certificate
-reference, the digest of the DER-encoded leaf certificate, after the principal name:
+The announcement packet does not carry the certificate (RL-JGDMS-0255). It carries a
+certificate reference, the digest of the DER-encoded leaf certificate, after the principal
+name:
 
 ```
 [4B: data length][plaintext data...][principal name UTF-8]
@@ -312,6 +317,14 @@ reference, the digest of the DER-encoded leaf certificate, after the principal n
 The byte layout of the reference in this packet form is not defined here. In the DER
 form it is `signerCertRef [0] IMPLICIT DigestValue` (STD-006 §7.7.7), and the digest
 algorithm must be in the STD-006 §4.3 allow-list.
+
+The multicast **request** packet still carries the certificate itself, after the principal
+name (request path; pending STD-006 §10 item 23(b)):
+
+```
+[4B: data length][plaintext data...][principal name UTF-8]
+[2B: cert length][cert DER bytes][signature DER]
+```
 
 This changes the `SigningBufferFactory` behaviour. The `SpiffeMulticastServer`
 (announcement encoder) must write the reference. The `SpiffeMulticastClient`
@@ -428,8 +441,8 @@ whether it is a functional interface or has multiple methods.
 
 These classes need to:
 - Write/read the certificate reference (the digest of the leaf certificate) in the
-  packet (§5.1 packet structure). The certificate itself is never in the packet
-  (RL-JGDMS-0255).
+  announcement packet (§5.1 packet structure). The certificate itself is never in the
+  announcement packet (RL-JGDMS-0255).
 - On the client: fetch the certificate over an authenticated connection, check that
   its digest equals the reference, and discard the announcement if the fetch fails
   or the digest differs. There is no fallback to an unauthenticated fetch.
@@ -441,9 +454,15 @@ signature. (The multicast **request** still carries the certificate itself in
 STD-006 §7.7.7; whether it also moves to a reference is not ruled, STD-006 §10
 item 23.)
 
+Override the `decodeMulticastRequest` to read the certificate before reading the
+signature (request path; pending STD-006 §10 item 23(b)). The request packet form is in
+§5.1.
+
 The `maxSignatureLength` in the `BufferInfo` reservation arithmetic must also
 account for the length of the reference: a digest, 32 bytes for SHA-256, plus its
-framing. It no longer has to hold a 400–600 byte certificate.
+framing. It no longer has to hold a 400–600 byte certificate. On the request path, which
+still carries the certificate, the reservation is as in §8.5 (request path; pending
+STD-006 §10 item 23(b)).
 
 **MTU: decided.** The standard Jini multicast datagram is limited, and a leaf
 certificate in every announcement would have been tight for small UDP MTUs
@@ -652,6 +671,13 @@ certificate reference (a digest), not an inline certificate (RL-JGDMS-0255), so
 the reservation grows only by the length of the reference and its framing:
 `principalName.length + certRefLength + maxSignatureLength`. Verify it fits
 within the datagram MTU with a header space check.
+
+On the request path, which still carries the certificate (request path; pending STD-006
+§10 item 23(b)), the reservation must grow to `principalName.length + maxCertLength + 2 +
+maxSignatureLength`, that is, `2 + maxCertLength` bytes more than the plain X500 case.
+P-256 certs are typically 400–600 bytes; use a configurable `MAX_CERT_LEN` constant (1024
+bytes is a safe maximum), validate it at read time, and verify the datagram fits within
+the MTU with a header space check.
 
 ### 8.6 Revocation must be disabled for PKIX validation
 

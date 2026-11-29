@@ -495,12 +495,12 @@ A conformant `EntryRepV2Body` decoder MUST reject, before acting on any partial 
     and there is no second chain to compare. The two chains that can differ are:
     (a) the chain the slice names, and (b) the chain that belongs to the class of the value.
     Chain (b) is known only to a layer that has the class, so the comparison is not
-    class-free and is not part of this list. The layer that has the class makes it: the
-    field-value decode (§A.12) admits the class that chain (a) names into the declared type
-    of the field before it constructs anything, and fails closed if the class is not
-    admissible. The 2026-11-20 review ran this case as probe P6 (a slice that names the
-    entry's own chain): the body decoded, and the value decode failed closed at class
-    admission. The admission rule itself is in STD-008 §16 and §17.1.1 (§A.13, item 12).
+    class-free and is not part of this list. Whether a slice's chain must equal its class's
+    own serial chain is a canonicity question under R6 (STD-006 §10, item 24), and it is not
+    decided (§A.13, item 13). The 2026-11-20 review ran this case as probe P6 (a slice that
+    names the entry's own chain): the body decoded, and the value decode failed closed at
+    class admission. The admission rule itself is in STD-008 §16 and §17.1.1 (§A.13,
+    item 12).
 
 Items 11 to 13 are normative text only: they change no valid encoding. They close the
 decode-side holes the 2026-11-20 review ran against the code (a trailing item, a second
@@ -574,8 +574,10 @@ authenticates the space, not the writer of an entry. So every field value is inp
 unknown party, whatever trust the reader places in the space. The class named by a value's
 chain is the writer's choice among the classes the assigned loader can see. The defences
 are the ones every `@AtomicSerial` decode has: class admission into the declared field type
-before construction, the `DeSerializationPermission("ATOMIC")` gate, and the class's own
-`check(GetArg)` (STD-006 §3.12, fence 2).
+before construction (STD-008 §16.2; pending D5 to D10, §A.13, item 12), the
+`DeSerializationPermission("ATOMIC")` gate, and the class's own `check(GetArg)` (STD-006
+§3.12, fence 2). On the empty-digest arm the decode constructs before it checks the declared
+type (the 2026-11-20 review's finding F4; not re-checked: §A.13, item 9).
 
 **No default loader.** What the decode does when the endpoint supplies no loader or no
 integrity setting is not stated. A proposed rule is in §A.13, item 11.
@@ -621,7 +623,8 @@ integrity setting is not stated. A proposed rule is in §A.13, item 11.
     is inferred from the sizes; no walker exists yet to run it against. Proposed: the walk
     counts depth exactly as the
     class-bearing decode does and rejects at `maxNesting` (16); it rejects a collection or
-    array of more than `maxCollection` elements; it rejects before it descends or
+    array of more than `maxCollection` elements (whether `maxCollection` applies to arrays
+    is itself not stated: STD-006 §10, item 29(b)); it rejects before it descends or
     allocates. These are the existing STD-006 §4.5 ceilings, applied to the walk. Not
     decided, and not applied above.
 11. **[PROPOSED - operator] No default loader (§A.12).** §A.12 says the decode uses the
@@ -636,3 +639,12 @@ integrity setting is not stated. A proposed rule is in §A.13, item 11.
     is stopped by class admission at field-value decode. That admission rule is in STD-008
     §16 and §17.1.1, which wait for decisions D5 to D10. If those decisions change the
     admission rule, this case must be looked at again. Nothing is decided here.
+13. **Must a slice's chain equal its class's own serial chain? (R6; not decided.)** This is
+    the comparison of chain (a) with chain (b) that the withdrawn §A.9 item 14 points to and
+    that the body cannot make. It is a canonicity question under R6 (STD-006 §10, item 24),
+    and the operator has not decided it. The test that would discriminate: a field declared `Object` that holds an
+    `@AtomicSerial` value, whose slice names a different admissible chain. If the chains
+    must be equal, the decode is expected to reject it. Item 2 above says the code rejects an
+    `Object`-typed field today, so on the current code this test would be rejected for that
+    reason and would not discriminate; it applies once item 2 is settled. Nothing is decided
+    here, and no such test has been run in this pass.
