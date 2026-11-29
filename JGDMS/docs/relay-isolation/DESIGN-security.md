@@ -128,6 +128,15 @@ open point 17 is closed; open point 40 gains the question of admission when the 
 run out. K7 cites RL-JGDMS-0242 (the board never calls the host), and open point 15 notes
 that precautions for the event mailbox are still to be written.
 
+Revision of 2026-11-29, by the design session (Claude Fable 5.2), from four operator
+rulings relayed by the DER/transport coordinator and read in the register: RL-JGDMS-0250
+(a proxy uid for each remote SPIFFE ID, superseding the shared uid of RL-JGDMS-0111),
+-0251 (the SPIFFE process principal stays stamped into each ProtectionDomain), -0252
+(sharing of plain CDS) and -0257 (an AOT cache belongs to one uid and SPIFFE ID). Dated
+notes are added to R14, R16e, R16l, the C3 ruling and K3, and open point 42 is added.
+Background: DirtyChai `PROTECTION_DOMAIN_PROCESS_PRINCIPAL.md`. The notes other than the
+rulings are proposals; nothing in them is built or tested.
+
 
 ## Trust boundaries
 
@@ -236,6 +245,11 @@ deserializes them, so the proxy never holds a host or port (RL-JGDMS-0083, RL-JG
   revised 2026-11-25:* a module holds proxies of one identity (RL-JGDMS-0238), whose JVMs
   all run under one uid; JDK memory is never shared between processes of different uids
   (RL-JGDMS-0236), so "own uid" means one per identity, not one per JVM (R16l).
+  *Added 2026-11-29:* RL-JGDMS-0250 makes this the rule everywhere: each remote SPIFFE ID
+  has its own proxy uid, and a proxy process runs under the uid of the SPIFFE ID it
+  serves. On a module, the identity of RL-JGDMS-0238 and the SPIFFE ID are taken to be
+  the same thing (open point 42a). The launcher gets the uid from systemd, not from a
+  pool of its own (C3 ruling, note of 2026-11-29).
 - **R15. Socket files** (proposal). An empty network namespace does not block path-based
   Unix sockets. Either the subprocess's mount namespace exposes only the relay's socket, or
   seccomp limits it to inherited descriptors. To be checked on Linux when a launcher
@@ -325,6 +339,17 @@ deserializes them, so the proxy never holds a host or port (RL-JGDMS-0083, RL-JG
   never AOT-compiled: the training run would have to execute it, and the cache holds
   native code that nothing verifies, so a cache written by a compromised training JVM
   would compromise every run that maps it.
+  *Amended 2026-11-29 (RL-JGDMS-0257, -0251).* An AOT cache with linked classes holds
+  each class's ProtectionDomain as the dumping process built it, process principal
+  included. So the cache is made by a process running under the uid and SPIFFE ID that
+  will use it; it is a file of its own (no hard link, no shared mapping) that only that
+  uid may read; at startup the process checks the cache was made for its own uid and
+  SPIFFE ID and refuses it otherwise; and it is deleted when the uid is retired or
+  reassigned. For the AOT cache this replaces "a training run on a trusted build machine"
+  and "part of the measured read-only image" above: the cache is now made on the module,
+  after boot. The training run still loads no proxy code. A plain CDS archive holds no
+  ProtectionDomain and can still be built off the module and shipped in the image. What
+  the change leaves unsettled is in open point 42.
   The relay keeps its full JIT: HotSpot's hardware AES and GHASH routines are used by
   compiled code, not by the interpreter. HotSpot's code cache is writable and executable
   whatever is compiled, so no setting here allows a syscall filter that forbids executable
@@ -458,6 +483,11 @@ deserializes them, so the proxy never holds a host or port (RL-JGDMS-0083, RL-JG
     and may share JDK memory, including the Leyden AOT cache of trusted code
     (RL-JGDMS-0234, -0236); processes of that uid cannot trace or read each other
     (RL-JGDMS-0237).
+    *Added 2026-11-29:* the uid is the one RL-JGDMS-0250 gives the identity's SPIFFE ID,
+    and the AOT cache its JVMs share is that uid's own (RL-JGDMS-0257, R16e). A respawned
+    proxy JVM uses the same cache. RL-JGDMS-0252 (plain CDS shared within a trust domain)
+    is for an organisation's own services and gives a proxy module nothing: proxies for
+    remote peers keep one archive per SPIFFE ID.
   - Placement. The identity is the server certificate identity the relay authenticated
     when the proxy was obtained, never anything the proxy or its codebase states. The
     relay places a proxy only on a module assigned to that identity, and a module passes
@@ -616,6 +646,13 @@ Open points added by this section: 6 (C1), 7 (C3), 8 (C4), 9 (C5). Open point 5 
   to the launcher, which exposes them read-only to the subprocess.
 - **C3** (RL-JGDMS-0111): as proposed above. One proxy uid, one relay socket per
   subprocess, process-id namespace, ptrace restriction.
+  *Superseded in part 2026-11-29 (RL-JGDMS-0250):* a proxy uid for each remote SPIFFE
+  ID, not one for all proxies. The relay connection per subprocess, the process-id
+  namespace and the ptrace restriction still apply, and are still needed, because several
+  JVMs of one SPIFFE ID share its uid. Uid source (coordinator's message of 2026-11-29,
+  relayed by the operator; not a registered ruling): systemd `DynamicUser=` on Linux, an
+  AppContainer per SPIFFE ID on Windows. Details and questions: open point 42 and
+  `SOW-SubProcessLauncher-Implementation.md`, revision of 2026-11-29.
 - **C4** (RL-JGDMS-0112): a `systemd-run` wrapper. Consequences: the board image needs
   systemd; this is new code (nothing in the repository uses it today); and of the two
   launcher documents, `SOW-SubProcessLauncher-Implementation.md` is the one whose
@@ -805,6 +842,24 @@ Operator statements, 2026-11-22:
     namespace that would grant it), so it cannot change the address the launcher gave
     it: the relay tells one subprocess of a slot from another by that address
     (RL-JGDMS-0241, 2026-11-27).
+  - Added 2026-11-29. The uid of a proxy JVM is the uid of the SPIFFE ID it serves
+    (RL-JGDMS-0250). This does not change how the relay identifies a subprocess: still
+    the slot's interface and the assigned address, never the uid, which the relay cannot
+    see. The proxy JVM still holds no SVID and no key (RL-JGDMS-0113, -0211), so the
+    SPIFFE ID it serves is a fact the launcher was given by the relay, not one the JVM
+    can prove. That bears on the startup check of RL-JGDMS-0257 and on what principal
+    RL-JGDMS-0251 stamps in a proxy JVM (open point 42c, 42d).
+  - Added 2026-11-29 (RL-JGDMS-0262). The relay has no administrative access to a module.
+    It instructs the module's launcher through a fixed set of instructions only (serve
+    this SPIFFE ID, launch, kill, retire, and what the AOT cache rulings need: make the
+    cache, take it over, delete it); the launcher accepts no general command. The
+    administrator of a module is its own trusted side, from the signed image. Reasons:
+    the image-signing key is kept off the relay so that a taken relay cannot run code of
+    its choosing on a module, and an administrative channel would give it that; the
+    internal links carry no credential; and a module stays no more than its measured
+    image. Logs and crash reports flow outward from the module (K9); fixes arrive as a
+    new signed image. Proposal, not ruled: the list of instructions is written down and
+    closed before the launcher is built.
   - What this rests on: the backplane wiring, the numbered leads and MCIO cables, and the
     controller; the network controllers, whose configuration memory is read and checked
     before use and whose management interfaces (NC-SI, SMBus) are left unconnected; and
@@ -1479,3 +1534,67 @@ Open points added by this section:
     bandwidth allocation has enough classes of service (CL-RELAYCASE-0066); the latency
     cost of releasing outbound messages on the tick; whether QAT is used, and if so its
     queues per module; per-identity rate limits.
+42. **A uid and an AOT cache for each SPIFFE ID** (R14, R16e, R16l, C3, K3;
+    RL-JGDMS-0250, -0251, -0257). Added 2026-11-29. For the operator:
+    a. *Identity and SPIFFE ID.* RL-JGDMS-0238 speaks of the server certificate identity
+       the relay authenticated, RL-JGDMS-0250 of the remote SPIFFE ID. This document
+       reads them as one. To confirm, with the case of a server certificate that carries
+       no SPIFFE ID.
+    b. *Who owns the cache after it is made.* RL-JGDMS-0257 has the cache made under the
+       uid that will use it. The same uid later runs proxy code, and an owner can rewrite
+       its own file, so an escaped proxy JVM could poison the cache for the next JVM of
+       that uid. Proposal: the launcher runs the dump before any proxy code is loaded
+       under that uid, then makes the file unwritable by the uid (owned by a trusted
+       user, readable by the uid alone, or mounted read-only in the JVM's mount
+       namespace). Whether that still reads as "only that uid may read it".
+    c. *The startup check in a JVM with no SVID.* A proxy JVM has no SVID to compare
+       with. Proposal: the launcher records the uid and SPIFFE ID beside the cache when
+       it is made, in a file the proxy uid cannot write, and passes both at launch; the
+       JVM, or the launcher before starting it, compares them and refuses the cache on a
+       mismatch. In a service's own JVM the comparison is with its SVID.
+    d. *What principal a proxy JVM's ProtectionDomains carry.* With no Workload API agent
+       on a module, NOT CHECKED what `SpiffeCredentialManager.getSubject()` returns
+       there. If it returns nothing, the domains carry no process principal, and the
+       known limitation of RL-JGDMS-0251 (a restored class carries the dumping process's
+       principal) does not arise on a proxy module. To be tested before it is relied on.
+    e. *Where the cache lives and when it is made.* Every module boots one shared,
+       read-only image (K4), so the cache is in writable storage on the module and is
+       remade after each boot. Proposal: make it when the relay assigns the module to an
+       identity, not on the first call. Its cost in time is not measured.
+    f. *systemd `DynamicUser=`.* A dynamic uid number is not stable and is reused, so "the
+       uid" is best read as a user name derived from the SPIFFE ID (a digest of it), with
+       the cache in that unit's state directory. Several JVMs of one identity must get
+       the same uid, which needs them to share one `User=` name; to be checked on the
+       board image's systemd. On retirement the launcher deletes the state directory
+       before the name is released, and the check in c catches a cache left behind.
+    Ruled 2026-11-29 12:24:
+    - a. They are the same (RL-JGDMS-0260): services are identified by SPIFFE ID, and
+      long-lived keystore keys are treated as obsolete. The session reads this as: a
+      server whose certificate carries no SPIFFE ID gets no module. Not ruled.
+    - b. The cache is owned by the system administrator and is read-only to the proxy uid
+      (RL-JGDMS-0258). On a module the administrator is the module's own trusted side:
+      root and the launcher, from the signed image. The relay decides (which SPIFFE ID a
+      module serves, when a uid is retired) and the launcher carries it out; the relay
+      owns no file on a module and has no shell there. Still to design: RL-JGDMS-0257
+      has the dump run under the proxy uid, so the launcher must take the file over
+      after the dump and before any proxy code runs (for example into a root-owned
+      directory, bound read-only into that unit alone), not leave it in a state directory
+      that systemd gives back to the dynamic user at each start.
+    - c. As proposed (RL-JGDMS-0259).
+    - b, continued: the relay's part is ruled (RL-JGDMS-0262, K3): it has no
+      administrative access to a module and only instructs the launcher.
+    - d, e and f stay open.
+
+## Terminology: process isolation and system isolation (2026-11-29)
+
+Added by the ATOMICDER coordinator (sole writer, RL-JGDMS-0263).
+
+| | Process isolation (RL-JGDMS-0268) | System isolation (RL-JGDMS-0269) |
+|---|---|---|
+| Where the code runs | A separate JVM process on the client's own host | A separate proxy module (another machine or VM), reached through the relay |
+| Guards against | Faults in trusted code: crash, hang, incompatible class changes; keeps trusted peers apart | Malicious code |
+| Identity | Its own uid per SPIFFE ID (RL-JGDMS-0250); AOT archive per uid (RL-JGDMS-0257) | No SVID or key on the module (RL-JGDMS-0113); fixed launcher instructions only (RL-JGDMS-0262) |
+| Chosen by | The client's ProxyIsolation constraint, isolated by default | Policy: untrusted or third-party code always |
+| Owner | SubProcessLauncher | This relay-isolation design |
+
+Process isolation is not a defence against malicious code. SCAP verdicts target developer error; malicious code is the job of system isolation (RL-JGDMS-0270).

@@ -19,6 +19,24 @@
   per-launch-uid element of Task 2 collides with the standing operator ruling *"two uids, no
   per-principal uid"* (2026-10-27). **Do not start implementation from either document until the
   mechanism is ruled on** — the two imply different process topologies.
+- **Revision of 2026-11-29**, by the design session (Claude Fable 5.2), from operator rulings
+  relayed by the DER/transport coordinator and read in the register. It changes Tasks 2 and 5;
+  the text of those tasks is left as written and each carries a dated note saying what no
+  longer holds.
+  - The ruling *"two uids, no per-principal uid"* no longer stands. RL-JGDMS-0250: each remote
+    SPIFFE ID gets its own proxy uid, and a proxy process runs under the uid of the SPIFFE ID
+    it serves. It supersedes the shared proxy uid of RL-JGDMS-0111; that ruling's relay socket
+    per subprocess, process-id namespace and ptrace restriction still apply. So Task 2's
+    per-principal uid no longer collides with a ruling.
+  - The mechanism was ruled on 2026-11-16: a `systemd-run` wrapper (RL-JGDMS-0112). The other
+    rulings of that date (RL-JGDMS-0109 to -0116) are still not edited into this document.
+  - RL-JGDMS-0251, -0252 and -0257 govern the archive in Task 5. Background: DirtyChai
+    `PROTECTION_DOMAIN_PROCESS_PRINCIPAL.md`; `relay-isolation/DESIGN-security.md` R16e and
+    open point 42.
+  - **Still do not start.** The launcher waits on Part A step A3 (the admission gate before
+    decode) of `SOW-ObjectCodec-Class-Admission-and-Code-Download-Reduction-2026-11-28.md`
+    (coordinator's message of 2026-11-29, relayed by the operator). A3 itself waits on
+    decisions D5 to D10 and the phase 1 investigation.
 - **Companions — read in this order before starting:**
   1. `SOW-Smart-Proxy-Isolation-Architecture-Overview.md` — orientation and the four-document index.
   2. `SOW-Smart-Proxy-Isolation-Wiring.md` — T1/T2/T3 (landed): routing, subprocess spawn/pool/track
@@ -103,6 +121,34 @@ Open question to resolve during implementation, not assumed here: where the uid 
 (a fixed range handed to `systemd-run` per launch vs. a small external allocator service) — pick
 whichever integrates with existing deployment tooling rather than inventing a new one.
 
+> **Note of 2026-11-29 (RL-JGDMS-0250).** The uid is per remote SPIFFE ID, not per launch: every
+> subprocess serving one SPIFFE ID runs under that ID's uid, and no subprocess runs under another's.
+> The uid source answers the open question above (coordinator's message of 2026-11-29, relayed by
+> the operator; not a registered ruling):
+> - **Linux: systemd `DynamicUser=`**, set on the transient unit `systemd-run` creates. No pool or
+>   allocator is written. To settle and report, not assume:
+>   - Two units with `DynamicUser=` get two uids unless they share a `User=` name. Subprocesses of
+>     one SPIFFE ID must share a uid, so the unit needs a user name derived from the SPIFFE ID (a
+>     digest; a SPIFFE ID is not a valid user name). Confirm on the target systemd that units
+>     sharing the name share the uid while any of them runs.
+>   - A dynamic uid number is released when the last unit stops and may be given to another name
+>     later. Nothing may be keyed on the number. Files the uid owns must be gone, or in the unit's
+>     state directory, before the name is released.
+>   - `DynamicUser=` implies `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=` and
+>     `NoNewPrivileges=`. Check these against what the subprocess must read (the JDK image, the
+>     codebase jars the fetcher hands over) and against Task 3's socket.
+> - **Windows: an AppContainer per SPIFFE ID**, its profile name derived from the SPIFFE ID the same
+>   way. An AppContainer is a restricted token with its own SID, not a user account; files are
+>   granted to that SID. Starting a process in an AppContainer needs process-creation attributes
+>   that `ProcessBuilder` cannot pass, so a small native helper launches the JVM. That touches the
+>   non-goal below on new privileged primitives: report the helper's design for the operator
+>   before building it.
+> - The rule that the launching JVM never calls `setuid` stands.
+>
+> **Ruled 2026-11-29 12:24.** A native helper on Windows is acceptable (RL-JGDMS-0261). The
+> non-goal below on new privileged primitives does not bar it; it still bars new DirtyChai
+> permissions, guards and FFI capabilities.
+
 ### Task 3 — UDS bring-up satisfying the existing wire-handoff protocol
 
 **Priority:** High
@@ -182,6 +228,48 @@ into whatever restores from it, reintroducing exactly the cross-tenant leakage T
 guarantee exists to prevent. This is a correctness constraint on the implementation, not a performance
 suggestion to weigh against others.
 
+> **Note of 2026-11-29 (RL-JGDMS-0236, -0251, -0252, -0257).** Two paragraphs above no longer hold as
+> written: "shared across launched subprocesses" in the first, and "Cross-uid sharing works" with the
+> two-uid model. The measurement that the page cache shares a file across uids is still true, and is
+> the reason the rules below forbid it.
+> - **Plain CDS and the AOT cache are different.** A plain CDS archive holds no ProtectionDomain;
+>   each process builds its own. An AOT cache with linked classes holds each class's
+>   ProtectionDomain as the dumping process built it, process principal included (RL-JGDMS-0251
+>   keeps that stamping).
+> - **AOT cache (RL-JGDMS-0257).** Made by a process running under the uid and SPIFFE ID that will
+>   use it. A file of its own, never a hard link or a shared mapping, readable only by that uid.
+>   At startup the process checks the cache was made for its own uid and SPIFFE ID and refuses it
+>   otherwise. Deleted when the uid is retired or reassigned.
+> - **Proxy subprocesses (RL-JGDMS-0252, -0236).** One archive per remote SPIFFE ID, of either
+>   kind, and no sharing across IDs. The group-readable plain CDS archive that RL-JGDMS-0252 allows
+>   is for an organisation's own services within one trust domain, not for proxies of remote peers.
+>   The JDK image and libjvm are never shared across uids.
+> - **Respawn.** A respawned subprocess uses its uid's own AOT cache. If there is none, the launcher
+>   makes one first, with a run under that uid that loads no proxy code. Launch strictly
+>   (`-XX:AOTMode=on` with `-XX:AOTCache=`, as `-Xshare:on` above), so an unusable cache fails the
+>   spawn. Proposal: on that failure the launcher deletes the cache, remakes it once, and fails the
+>   launch if the second attempt also fails.
+> - **Ownership conflicts with the hard constraint above** ("archive owned by a trusted deployment
+>   uid, never the proxy uid"). RL-JGDMS-0257 has the cache made under the proxy uid, which then
+>   runs proxy code and could rewrite a file it owns. Proposal, for the operator: the dump runs
+>   before any proxy code is loaded under that uid, and the launcher then makes the file unwritable
+>   by the uid (trusted owner with read granted to the uid alone, or a read-only mount). Report
+>   which is possible under `DynamicUser=` and its state directory, which systemd chowns to the
+>   dynamic user at each start.
+> - **The startup check where the subprocess holds no SVID.** On a proxy board the subprocess has no
+>   SPIFFE identity of its own (RL-JGDMS-0113). The launcher records the uid name and SPIFFE ID
+>   beside the cache, where the proxy uid cannot write, and the comparison is against what the
+>   launcher passes at launch. Where the subprocess does hold an SVID, it compares with that.
+> - Unchanged: only build-time-known JDK and DirtyChai/JGDMS classes in any archive; the CRaC
+>   exclusion; no HotSpot compilation of proxy code on a proxy board (RL-DIRTYCHAI-0016).
+>
+> **Ruled 2026-11-29 12:24.** The two proposals above are now rulings. Ownership: the cache is
+> owned by the system administrator and read-only to the proxy uid (RL-JGDMS-0258), which agrees
+> with the hard constraint above. The dump still runs under the proxy uid (RL-JGDMS-0257), so the
+> launcher takes the file over after the dump and before any proxy code runs; how, under
+> `DynamicUser=`, is for the implementing agent to work out and report. Startup check with no SVID:
+> against the launcher's record (RL-JGDMS-0259).
+
 ### Task 6 — Teardown hook for the unbounded generation-map residual (opportunistic, not required)
 
 **Priority:** Low
@@ -215,3 +303,17 @@ commit the `SubProcessLauncher` implementation, touch any file on this repositor
 list, or open a PR. The deliverable is the same shape as this document and its companions: verified
 analysis, an explicit task/finding breakdown, and open questions honestly labeled as open — for a human
 to implement and review.
+
+## Terminology: process isolation and system isolation (2026-11-29)
+
+Added by the ATOMICDER coordinator (sole writer, RL-JGDMS-0263).
+
+| | Process isolation (RL-JGDMS-0268) | System isolation (RL-JGDMS-0269) |
+|---|---|---|
+| Where the code runs | A separate JVM process on the client's own host | A separate proxy module (another machine or VM), reached through the relay |
+| Guards against | Faults in trusted code: crash, hang, incompatible class changes; keeps trusted peers apart | Malicious code |
+| Identity | Its own uid per SPIFFE ID (RL-JGDMS-0250); AOT archive per uid (RL-JGDMS-0257) | No SVID or key on the module (RL-JGDMS-0113); fixed launcher instructions only (RL-JGDMS-0262) |
+| Chosen by | The client's ProxyIsolation constraint, isolated by default | Policy: untrusted or third-party code always |
+| Owner | SubProcessLauncher | relay-isolation/DESIGN-security.md |
+
+Process isolation is not a defence against malicious code. SCAP verdicts target developer error; malicious code is the job of system isolation (RL-JGDMS-0270).
