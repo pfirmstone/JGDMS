@@ -84,6 +84,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * <li>a function id outside the registry: the registry is closed and such an expression is rejected before
  *     evaluation (§7.1 lines 1056-1059), so it is not a well-formed expression (§9.1).</li>
  * </ul>
+ * Two methods, named {@code implementation_...}, are NOT rules of the standard. They check that a strict construct
+ * does not evaluate its later parts after an error (§9.3 lines 1327-1328), an implementation property of the JGDMS
+ * evaluators that STD-011 does not require (owner ruling 2026-11-29, §9.3 against §6.9). They are not conformance
+ * vectors and are never to be exported to conformance/vectors/eval.json. Of the 21 mutants above, 03d, 03f and
+ * R09b are caught only by these two methods; the outcome methods beside them, which pin the first error, pass on
+ * those three.
+ * <p>
  * Runtime tier: fast.
  */
 class SpecDerivedRulesTest {
@@ -144,8 +151,9 @@ class SpecDerivedRulesTest {
     private EvaluatorUnderTest provided;
     /**
      * No provider: {@code sin(1.0)} throws {@link IllegalStateException} if it is reached. An INSTRUMENT only,
-     * for the "does not evaluate further parts" half of §9.3: an evaluator that cannot evaluate a registry
-     * function is defective (§6.9 lines 1041-1044). Each test that uses it first shows that it does throw.
+     * for the two {@code implementation_} methods: an evaluator that cannot evaluate a registry function is
+     * defective (§6.9 lines 1041-1044), so no outcome row of the standard runs on it. Each test that uses it
+     * first shows that it does throw.
      */
     private EvaluatorUnderTest bare;
 
@@ -228,8 +236,14 @@ class SpecDerivedRulesTest {
     /**
      * §6.2 (lines 892-893) with §4.3.3 (lines 403-404, "in either order"): {@code double < int} asks whether the
      * DOUBLE is the smaller. Every value here has an exact binary64 image, so only the operand order is in
-     * question. Zero's sign does not order it (§4.3.4 line 426); beyond the int64 range the int is the smaller
-     * or the larger (§4.3.3 lines 410-411).
+     * question. Two rows rest on more than the order rule:
+     * <ul>
+     * <li>{@code -0.0} against {@code 0}: §4.3.3's exact-value rule (lines 403-407). The exact mathematical value
+     *     of {@code -0.0} is 0, so the two are equal and zero's sign orders nothing;</li>
+     * <li>+Inf and -Inf against an int: "exact mathematical value" does not define an infinity, so these rows
+     *     rest on §4.3.3's note (lines 409-411) that "the property is normative": beyond the int64 range the int
+     *     is the smaller or the larger.</li>
+     * </ul>
      */
     @Test
     void doubleAgainstInt_orderingKeepsTheOperandOrder() {
@@ -374,10 +388,22 @@ class SpecDerivedRulesTest {
     }
 
     // ======================================================================
-    // Strict constructs: the first error, and nothing after it (§9.3)
+    // Strict constructs (§9.3): the first error is the result
     // ======================================================================
 
-    /** The provider-less evaluator's outcome for {@code expression} over the empty candidate. */
+    /**
+     * Every two-argument registry function except {@code contains}, whose second part is a literal (class
+     * comment), grouped by argument type: the groups share their rows in the outcome method and in the
+     * implementation method below.
+     */
+    private static final Name[] TWO_INT_FUNCTIONS = {Name.MIN_INT, Name.MAX_INT};
+    private static final Name[] TWO_DOUBLE_FUNCTIONS = {Name.MIN_DOUBLE, Name.MAX_DOUBLE, Name.ATAN2};
+    private static final Name[] TWO_STRING_FUNCTIONS = {Name.STARTS_WITH, Name.ENDS_WITH};
+
+    /**
+     * The provider-less evaluator's outcome for {@code expression} over the empty candidate. For the
+     * {@code implementation_} methods only (field {@code bare}).
+     */
     private void expectWithoutProvider(EvalOutcome expected, ExprNode expression) {
         assertEquals(expected, bare.evaluate(expression, EMPTY), () -> String.valueOf(expression));
     }
@@ -390,51 +416,89 @@ class SpecDerivedRulesTest {
 
     /**
      * §9.3 (lines 1325-1328): a function call is a strict construct, which "yields the first
-     * (leftmost-innermost) error among its parts and does not evaluate further parts". Every two-argument
-     * function except {@code contains}, whose second part is a literal (class comment). Each row is well typed:
-     * a first argument that errors, then a second that throws if it is reached, then a second that would give
-     * a different error, then those two errors the other way round.
+     * (leftmost-innermost) error among its parts". The outcome only, on the evaluator with its provider and with
+     * no instrument, so that every row can fail on its own. Each row is well typed, with an error in both
+     * arguments: the first argument's error is the result, whichever of the two errors is the first argument's.
+     * Whether the second argument is evaluated is not asked here
+     * ({@code implementation_twoArgumentCall_doesNotEvaluateTheSecondAfterAnError}).
      */
     @Test
-    void twoArgumentCall_yieldsItsFirstArgumentsError_andDoesNotEvaluateTheSecond() {
+    void twoArgumentCall_yieldsItsFirstArgumentsError() {
         ExprNode overflow = new ExprNode.Add(i(Long.MAX_VALUE), i(1));
-        ExprNode intThatReachesSin = call(Name.INT_OF_DOUBLE, sinOfOne());
-        for (Name fn : new Name[] {Name.MIN_INT, Name.MAX_INT}) {
-            expectSinReached(call(fn, i(1), intThatReachesSin));
-            expectWithoutProvider(error(DIVISION_BY_ZERO), call(fn, divByZero(), intThatReachesSin));
-            expectWithoutProvider(error(DIVISION_BY_ZERO), call(fn, divByZero(), overflow));
-            expectWithoutProvider(error(OVERFLOW), call(fn, overflow, divByZero()));
+        for (Name fn : TWO_INT_FUNCTIONS) {
+            expect(error(DIVISION_BY_ZERO), call(fn, divByZero(), overflow));
+            expect(error(OVERFLOW), call(fn, overflow, divByZero()));
         }
 
         ExprNode doubleOfDivByZero = call(Name.DOUBLE_OF_INT, divByZero());
         ExprNode sqrtOfMinusOne = call(Name.SQRT, d(-1.0));
-        for (Name fn : new Name[] {Name.MIN_DOUBLE, Name.MAX_DOUBLE, Name.ATAN2}) {
-            expectSinReached(call(fn, d(1.0), sinOfOne()));
-            expectWithoutProvider(error(DIVISION_BY_ZERO), call(fn, doubleOfDivByZero, sinOfOne()));
-            expectWithoutProvider(error(DIVISION_BY_ZERO), call(fn, doubleOfDivByZero, sqrtOfMinusOne));
-            expectWithoutProvider(error(DOMAIN), call(fn, sqrtOfMinusOne, doubleOfDivByZero));
+        for (Name fn : TWO_DOUBLE_FUNCTIONS) {
+            expect(error(DIVISION_BY_ZERO), call(fn, doubleOfDivByZero, sqrtOfMinusOne));
+            expect(error(DOMAIN), call(fn, sqrtOfMinusOne, doubleOfDivByZero));
         }
 
-        ExprNode stringThatReachesSin = new ExprNode.Cond(new ExprNode.Gt(sinOfOne(), d(0.0)), s("a"), s("b"));
         ExprNode stringOfDivByZero = new ExprNode.Cond(new ExprNode.Gt(divByZero(), i(0)), s("a"), s("b"));
-        for (Name fn : new Name[] {Name.STARTS_WITH, Name.ENDS_WITH}) {
-            expectSinReached(call(fn, s("abc"), stringThatReachesSin));
-            expectWithoutProvider(error(ABSENT_FIELD), call(fn, f("missing"), stringThatReachesSin));
-            expectWithoutProvider(error(ABSENT_FIELD), call(fn, f("missing"), stringOfDivByZero));
-            expectWithoutProvider(error(DIVISION_BY_ZERO), call(fn, stringOfDivByZero, f("missing")));
+        for (Name fn : TWO_STRING_FUNCTIONS) {
+            expect(error(ABSENT_FIELD), call(fn, f("missing"), stringOfDivByZero));
+            expect(error(DIVISION_BY_ZERO), call(fn, stringOfDivByZero, f("missing")));
         }
     }
 
-    /** §9.3 (lines 1325-1328): a list literal is a strict construct too; rows as in the test above. */
+    /**
+     * IMPLEMENTATION CHECK. An implementation property of the JGDMS evaluators, not required by STD-011 (owner
+     * ruling 2026-11-29, §9.3 against §6.9): the standard's "does not evaluate further parts" (§9.3 lines
+     * 1327-1328) describes how an evaluator may work. Evaluation is pure and total, the cost bound charges every
+     * child, and only the leftmost error is pinned, so no outcome of a conformant evaluator depends on it. Not a
+     * conformance vector; never to be exported to conformance/vectors/eval.json.
+     * <p>
+     * The instrument is the evaluator without a provider ({@code bare}). For every function of the outcome method:
+     * the control, a well-typed call that does reach {@code sin(1.0)} and throws; then a first argument that
+     * errors, with a second that would throw if it were evaluated.
+     */
     @Test
-    void listLiteral_yieldsItsFirstElementsError_andDoesNotEvaluateLaterElements() {
+    void implementation_twoArgumentCall_doesNotEvaluateTheSecondAfterAnError() {
+        ExprNode intThatReachesSin = call(Name.INT_OF_DOUBLE, sinOfOne());
+        for (Name fn : TWO_INT_FUNCTIONS) {
+            expectSinReached(call(fn, i(1), intThatReachesSin));
+            expectWithoutProvider(error(DIVISION_BY_ZERO), call(fn, divByZero(), intThatReachesSin));
+        }
+
+        ExprNode doubleOfDivByZero = call(Name.DOUBLE_OF_INT, divByZero());
+        for (Name fn : TWO_DOUBLE_FUNCTIONS) {
+            expectSinReached(call(fn, d(1.0), sinOfOne()));
+            expectWithoutProvider(error(DIVISION_BY_ZERO), call(fn, doubleOfDivByZero, sinOfOne()));
+        }
+
+        ExprNode stringThatReachesSin = new ExprNode.Cond(new ExprNode.Gt(sinOfOne(), d(0.0)), s("a"), s("b"));
+        for (Name fn : TWO_STRING_FUNCTIONS) {
+            expectSinReached(call(fn, s("abc"), stringThatReachesSin));
+            expectWithoutProvider(error(ABSENT_FIELD), call(fn, f("missing"), stringThatReachesSin));
+        }
+    }
+
+    /**
+     * §9.3 (lines 1325-1328): a list literal is a strict construct too; the outcome only, as for a call: with an
+     * error in both elements, the first element's error is the result.
+     */
+    @Test
+    void listLiteral_yieldsItsFirstElementsError() {
         ExprNode overflow = new ExprNode.Add(i(Long.MAX_VALUE), i(1));
+        expect(error(DIVISION_BY_ZERO), list(divByZero(), overflow));
+        expect(error(OVERFLOW), list(overflow, divByZero()));
+    }
+
+    /**
+     * IMPLEMENTATION CHECK. An implementation property of the JGDMS evaluators, not required by STD-011 (owner
+     * ruling 2026-11-29, §9.3 against §6.9); see the call's method above. Not a conformance vector; never to be
+     * exported to conformance/vectors/eval.json. The control first, then an element that errors, first and then in
+     * the middle, with a later element that would throw if it were evaluated.
+     */
+    @Test
+    void implementation_listLiteral_doesNotEvaluateLaterElementsAfterAnError() {
         ExprNode intThatReachesSin = call(Name.INT_OF_DOUBLE, sinOfOne());
         expectSinReached(list(i(1), intThatReachesSin));
         expectWithoutProvider(error(DIVISION_BY_ZERO), list(divByZero(), intThatReachesSin));
         expectWithoutProvider(error(DIVISION_BY_ZERO), list(i(1), divByZero(), intThatReachesSin));
-        expectWithoutProvider(error(DIVISION_BY_ZERO), list(divByZero(), overflow));
-        expectWithoutProvider(error(OVERFLOW), list(overflow, divByZero()));
     }
 
     // ======================================================================
@@ -461,6 +525,12 @@ class SpecDerivedRulesTest {
     /**
      * §6.5 (line 959): "If x itself evaluates to an error, the result is that error", whatever the list operand
      * would have given: an absent field, a field that is not a list, an element that errors.
+     * <p>
+     * The first row is the control for the other half: the needle is fine and the list operand is an error, so
+     * the result is the list operand's own error. §6.5, as amended at b07999a0f (branch
+     * docs/std011-freeze-tidy-2026-11-29), pins it: "Otherwise, if {@code L} evaluates to an error (for example
+     * {@code ABSENT_FIELD} for a list field the candidate does not declare, §4.6), the result is {@code L}'s
+     * error". At trunk 66ab63b67 that outcome was not stated in §6.5 (review finding F3).
      */
     @Test
     void in_aNeedleErrorIsTheResult_whateverTheListOperandWouldGive() {
