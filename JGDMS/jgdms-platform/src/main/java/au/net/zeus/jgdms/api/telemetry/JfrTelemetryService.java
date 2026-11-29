@@ -37,7 +37,7 @@ import org.apache.river.api.net.Uri;
  *       codebase URL set crosses a configurable threshold, it submits an
  *       aggregate {@link PinningReport} to the Verdict Registry
  *       ({@link au.net.zeus.jgdms.api.codebase.VerdictRegistry#reportPinning}),
- *       which treats it as a {@link au.net.zeus.jgdms.api.codebase.VerdictType#DANGEROUS}
+ *       which treats it as a {@link au.net.zeus.jgdms.api.codebase.VerdictType#NON_COMPLIANT}
  *       verdict.</li>
  * </ul>
  *

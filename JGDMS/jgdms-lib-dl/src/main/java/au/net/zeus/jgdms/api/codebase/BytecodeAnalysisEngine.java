@@ -58,7 +58,7 @@ import java.rmi.RemoteException;
  * <p><strong>Multiplicity.</strong> Multiple independent BAE instances may be
  * registered with the same {@link VerdictRegistry}.  The registry's quorum
  * policy (e.g. requiring verdicts from ≥ K of N registered engines before
- * issuing a {@link VerdictType#SAFE} {@link RegistryVerdict}) defends against
+ * issuing a {@link VerdictType#COMPLIANT} {@link RegistryVerdict}) defends against
  * a single compromised engine.
  *
  * <p><strong>Client interaction.</strong> Clients do <em>not</em> interact

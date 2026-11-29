@@ -152,7 +152,7 @@ import org.apache.river.api.security.PermissionGrantBuilder;
  * <em>after</em> {@link PolicyAdmin#grant} returns successfully &mdash; an
  * attempt refused upstream (invalid signature, target not registered, caller
  * not authenticated as the admin principal, {@code GrantPermission} ceiling
- * denial, a {@code DANGEROUS} verdict) never consumes the freshness slot, so
+ * denial, a {@code NON_COMPLIANT} verdict) never consumes the freshness slot, so
  * a legitimate retry of the very same verdict after a transient failure is
  * not itself mistaken for a replay.
  *

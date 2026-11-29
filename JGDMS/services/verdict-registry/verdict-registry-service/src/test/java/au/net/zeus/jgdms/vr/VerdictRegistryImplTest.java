@@ -65,13 +65,13 @@ import static org.junit.Assert.assertTrue;
  *       guards and behaviour</li>
  *   <li>{@code submitReport}: hash-keyed push model, quorum policy,
  *       crash/pinning condemnation</li>
- *   <li>{@code reportCrash}: argument guard, valid crash report → DANGEROUS</li>
+ *   <li>{@code reportCrash}: argument guard, valid crash report → NON_COMPLIANT</li>
  *   <li>{@code getVerdict}: null/empty guards, no-verdict and verdict-present
  *       cases</li>
  *   <li>Lease management: {@code renewEventLease} and {@code cancelEventLease}
  *       argument guards and unknown-lease handling</li>
  *   <li>Quorum revocation: revoking an engine after the hash quorum was met
- *       retracts a stale SAFE hash verdict</li>
+ *       retracts a stale COMPLIANT hash verdict</li>
  *   <li>{@code codebaseKey} — canonical key ordering</li>
  *   <li>{@code canonicalBytesForCrashReport} — determinism</li>
  * </ul>
@@ -243,7 +243,7 @@ public class VerdictRegistryImplTest {
             throws Exception {
         String hash = "ff00";
         JarAnalysisReport report = buildSignedReport(
-                hash, VerdictType.SAFE, new String[0],
+                hash, VerdictType.COMPLIANT, new String[0],
                 new String[]{"http://example.com/a.jar"}, engineKeyPair);
         registry.submitReport("unregistered", report);
         assertNull("Unregistered engine report must be discarded",
@@ -251,24 +251,24 @@ public class VerdictRegistryImplTest {
     }
 
     // =========================================================================
-    // submitReport — DANGEROUS report publishes immediately (quorum = 1)
+    // submitReport — NON_COMPLIANT report publishes immediately (quorum = 1)
     // =========================================================================
 
     @Test
-    public void testSubmitDangerousReportPublishesImmediately()
+    public void testSubmitNonCompliantReportPublishesImmediately()
             throws Exception {
         registry.registerAnalysisEngine(
                 "e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
 
         String hash = "ff11";
         JarAnalysisReport report = buildSignedReport(
-                hash, VerdictType.DANGEROUS, new String[0],
+                hash, VerdictType.NON_COMPLIANT, new String[0],
                 new String[]{"http://example.com/a.jar"}, engineKeyPair);
         registry.submitReport("e1", report);
 
         RegistryVerdict rv = registry.getVerdictByHash(hash);
-        assertNotNull("A DANGEROUS RegistryVerdict must be published", rv);
-        assertEquals(VerdictType.DANGEROUS, rv.getVerdict());
+        assertNotNull("A NON_COMPLIANT RegistryVerdict must be published", rv);
+        assertEquals(VerdictType.NON_COMPLIANT, rv.getVerdict());
     }
 
     // =========================================================================
@@ -287,7 +287,7 @@ public class VerdictRegistryImplTest {
         KeyPair wrongKey = kpg.generateKeyPair();
         String hash = "ff22";
         JarAnalysisReport report = buildSignedReport(
-                hash, VerdictType.SAFE, new String[0],
+                hash, VerdictType.COMPLIANT, new String[0],
                 new String[]{"http://example.com/a.jar"}, wrongKey);
         registry.submitReport("e1", report);
 
@@ -300,7 +300,7 @@ public class VerdictRegistryImplTest {
     // =========================================================================
 
     @Test
-    public void testHashQuorumOfTwoRequiresTwoSafeReports() throws Exception {
+    public void testHashQuorumOfTwoRequiresTwoCompliantReports() throws Exception {
         VerdictRegistryImpl twoRegistry = new VerdictRegistryImpl(
                 registryKeyPair.getPrivate(), SIG_ALGORITHM,
                 phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 2);
@@ -317,25 +317,25 @@ public class VerdictRegistryImplTest {
 
         // First report — quorum not yet met
         twoRegistry.submitReport("e1",
-                buildSignedReport(hash, VerdictType.SAFE, new String[0], urls, engineKeyPair));
+                buildSignedReport(hash, VerdictType.COMPLIANT, new String[0], urls, engineKeyPair));
         assertNull("Single report must not meet quorum of 2",
                 twoRegistry.getVerdictByHash(hash));
 
         // Second report — quorum met
         twoRegistry.submitReport("e2",
-                buildSignedReport(hash, VerdictType.SAFE, new String[0], urls, engine2Key));
+                buildSignedReport(hash, VerdictType.COMPLIANT, new String[0], urls, engine2Key));
         RegistryVerdict rv = twoRegistry.getVerdictByHash(hash);
-        assertNotNull("Two SAFE reports must meet quorum of 2", rv);
-        assertEquals(VerdictType.SAFE, rv.getVerdict());
+        assertNotNull("Two COMPLIANT reports must meet quorum of 2", rv);
+        assertEquals(VerdictType.COMPLIANT, rv.getVerdict());
     }
 
     // =========================================================================
-    // revokeAnalysisEngine — hash vote is removed; stale SAFE hash verdict is
+    // revokeAnalysisEngine — hash vote is removed; stale COMPLIANT hash verdict is
     // retracted when the quorum is no longer met
     // =========================================================================
 
     @Test
-    public void testRevokingVotingEngineRetractsSafeHashVerdict() throws Exception {
+    public void testRevokingVotingEngineRetractsCompliantHashVerdict() throws Exception {
         VerdictRegistryImpl twoRegistry = new VerdictRegistryImpl(
                 registryKeyPair.getPrivate(), SIG_ALGORITHM,
                 phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 2);
@@ -350,16 +350,16 @@ public class VerdictRegistryImplTest {
         String hash = "ff44";
         String[] urls = { "http://example.com/a.jar" };
 
-        // Two SAFE reports → hash quorum met
+        // Two COMPLIANT reports → hash quorum met
         twoRegistry.submitReport("e1",
-                buildSignedReport(hash, VerdictType.SAFE, new String[0], urls, engineKeyPair));
+                buildSignedReport(hash, VerdictType.COMPLIANT, new String[0], urls, engineKeyPair));
         twoRegistry.submitReport("e2",
-                buildSignedReport(hash, VerdictType.SAFE, new String[0], urls, engine2Key));
+                buildSignedReport(hash, VerdictType.COMPLIANT, new String[0], urls, engine2Key));
         assertNotNull(twoRegistry.getVerdictByHash(hash));
 
         // Revoke one engine — quorum no longer met; hash verdict retracted
         twoRegistry.revokeAnalysisEngine("e1");
-        assertNull("Revoking a voting engine must retract a stale SAFE hash verdict",
+        assertNull("Revoking a voting engine must retract a stale COMPLIANT hash verdict",
                 twoRegistry.getVerdictByHash(hash));
     }
 
@@ -373,18 +373,18 @@ public class VerdictRegistryImplTest {
     }
 
     // =========================================================================
-    // reportCrash — valid crash report publishes DANGEROUS
+    // reportCrash — valid crash report publishes NON_COMPLIANT
     // =========================================================================
 
     @Test
-    public void testReportCrashWithValidSignaturePublishesDangerous()
+    public void testReportCrashWithValidSignaturePublishesNonCompliant()
             throws Exception {
         CrashReport report = buildCrashReport(codebaseUrls, phoenixKeyPair);
         registry.reportCrash(report);
 
         RegistryVerdict rv = registry.getVerdict(codebaseUrls);
-        assertNotNull("CrashReport must publish a DANGEROUS verdict", rv);
-        assertEquals(VerdictType.DANGEROUS, rv.getVerdict());
+        assertNotNull("CrashReport must publish a NON_COMPLIANT verdict", rv);
+        assertEquals(VerdictType.NON_COMPLIANT, rv.getVerdict());
     }
 
     // =========================================================================
@@ -501,24 +501,24 @@ public class VerdictRegistryImplTest {
         // Two declared permissions + URLs, exercising signature verification over
         // canonicalBytes().  Deliberately NOT a network permission: a
         // SocketPermission would derive INCONCLUSIVE (JGDMS proxies leave the
-        // transport to JERI), which is neither published SAFE nor DANGEROUS.
+        // transport to JERI), which is neither published COMPLIANT nor NON_COMPLIANT.
         String[] perms = {
             "permission java.util.PropertyPermission \"*\", \"read\";",
             "permission java.io.FilePermission \"/tmp/-\", \"read\";"
         };
         String[] urls = { "http://example.com/lib.jar" };
         JarAnalysisReport report = buildSignedReport(
-                hash, VerdictType.SAFE, perms, urls, engineKeyPair);
+                hash, VerdictType.COMPLIANT, perms, urls, engineKeyPair);
 
         registry.submitReport("e1", report);
 
         RegistryVerdict rv = registry.getVerdictByHash(hash);
         assertNotNull("Report with perms+urls must be accepted and published", rv);
-        assertEquals(VerdictType.SAFE, rv.getVerdict());
+        assertEquals(VerdictType.COMPLIANT, rv.getVerdict());
     }
 
     // =========================================================================
-    // submitReport — #2: reportPinning for a URL flips the hash to DANGEROUS
+    // submitReport — #2: reportPinning for a URL flips the hash to NON_COMPLIANT
     // =========================================================================
 
     @Test
@@ -529,9 +529,9 @@ public class VerdictRegistryImplTest {
         String hash = "bb22";
         String url  = "http://example.com/pinning.jar";
         JarAnalysisReport report = buildSignedReport(
-                hash, VerdictType.SAFE, new String[0], new String[]{url}, engineKeyPair);
+                hash, VerdictType.COMPLIANT, new String[0], new String[]{url}, engineKeyPair);
         registry.submitReport("e1", report);
-        assertEquals(VerdictType.SAFE, registry.getVerdictByHash(hash).getVerdict());
+        assertEquals(VerdictType.COMPLIANT, registry.getVerdictByHash(hash).getVerdict());
 
         Set<Uri> urls = new LinkedHashSet<Uri>();
         urls.add(new Uri(url));
@@ -541,7 +541,7 @@ public class VerdictRegistryImplTest {
         RegistryVerdict rv = registry.getVerdictByHash(hash);
         assertNotNull(rv);
         assertEquals("Pinning report must condemn the known content hash",
-                VerdictType.DANGEROUS, rv.getVerdict());
+                VerdictType.NON_COMPLIANT, rv.getVerdict());
     }
 
     @Test
@@ -552,7 +552,7 @@ public class VerdictRegistryImplTest {
         String hash = "cc33";
         String url  = "http://example.com/crash.jar";
         JarAnalysisReport report = buildSignedReport(
-                hash, VerdictType.SAFE, new String[0], new String[]{url}, engineKeyPair);
+                hash, VerdictType.COMPLIANT, new String[0], new String[]{url}, engineKeyPair);
         registry.submitReport("e1", report);
 
         Set<Uri> urls = new LinkedHashSet<Uri>();
@@ -562,12 +562,12 @@ public class VerdictRegistryImplTest {
         RegistryVerdict rv = registry.getVerdictByHash(hash);
         assertNotNull(rv);
         assertEquals("Crash report must condemn the known content hash",
-                VerdictType.DANGEROUS, rv.getVerdict());
+                VerdictType.NON_COMPLIANT, rv.getVerdict());
     }
 
     // =========================================================================
     // submitReport — #2: pending-ordering — crash for {u} BEFORE the report;
-    // a later report for H/{u} ends DANGEROUS
+    // a later report for H/{u} ends NON_COMPLIANT
     // =========================================================================
 
     @Test
@@ -585,15 +585,15 @@ public class VerdictRegistryImplTest {
         assertNull("No report yet — hash verdict must be absent",
                 registry.getVerdictByHash(hash));
 
-        // Now the SAFE report for the same URL arrives — must be forced DANGEROUS.
+        // Now the COMPLIANT report for the same URL arrives — must be forced NON_COMPLIANT.
         JarAnalysisReport report = buildSignedReport(
-                hash, VerdictType.SAFE, new String[0], new String[]{url}, engineKeyPair);
+                hash, VerdictType.COMPLIANT, new String[0], new String[]{url}, engineKeyPair);
         registry.submitReport("e1", report);
 
         RegistryVerdict rv = registry.getVerdictByHash(hash);
         assertNotNull(rv);
-        assertEquals("A pending URL condemnation must force the later report DANGEROUS",
-                VerdictType.DANGEROUS, rv.getVerdict());
+        assertEquals("A pending URL condemnation must force the later report NON_COMPLIANT",
+                VerdictType.NON_COMPLIANT, rv.getVerdict());
     }
 
     // =========================================================================
@@ -615,7 +615,7 @@ public class VerdictRegistryImplTest {
             String hash = "ee55";
             String[] urls = { "http://example.com/persist.jar" };
             JarAnalysisReport report = buildSignedReport(
-                    hash, VerdictType.SAFE, new String[0], urls, engineKeyPair);
+                    hash, VerdictType.COMPLIANT, new String[0], urls, engineKeyPair);
             boot1.submitReport("e1", report);
             assertNotNull("Pre-restart hash verdict must exist",
                     boot1.getVerdictByHash(hash));
@@ -639,7 +639,7 @@ public class VerdictRegistryImplTest {
                     restartDir.toString());
             RegistryVerdict recovered = boot2.getVerdictByHash(hash);
             assertNotNull("Hash verdict must survive restart", recovered);
-            assertEquals(VerdictType.SAFE, recovered.getVerdict());
+            assertEquals(VerdictType.COMPLIANT, recovered.getVerdict());
         } finally {
             deleteDirectory(logDir);
             deleteDirectory(restartDir);
@@ -660,7 +660,7 @@ public class VerdictRegistryImplTest {
     private static final String RELAY_URL = "http://example.com/relayed.jar";
 
     @Test
-    public void testSubmitReportForgedProxyVerdictDangerousToSafeIsDiscarded()
+    public void testSubmitReportForgedProxyVerdictNonCompliantToCompliantIsDiscarded()
             throws Exception {
         registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
         String hash = "f1f1";
@@ -673,14 +673,14 @@ public class VerdictRegistryImplTest {
                 Collections.<String>emptyList(), Collections.<String>emptyList()),
                 genuine.getEngineSignature());
         // The altered field decides the verdict: the forgery is not vacuous.
-        assertEquals(VerdictType.DANGEROUS, genuine.deriveVerdictType());
-        assertEquals(VerdictType.SAFE, forged.deriveVerdictType());
+        assertEquals(VerdictType.NON_COMPLIANT, genuine.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, forged.deriveVerdictType());
 
-        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.DANGEROUS);
+        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.NON_COMPLIANT);
     }
 
     @Test
-    public void testSubmitReportForgedProxyVerdictSafeToDangerousIsDiscarded()
+    public void testSubmitReportForgedProxyVerdictCompliantToNonCompliantIsDiscarded()
             throws Exception {
         registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
         String hash = "f2f2";
@@ -692,10 +692,10 @@ public class VerdictRegistryImplTest {
                 ConstrainableProxyVerdict.JAVA_SERIALIZATION,
                 Collections.<String>emptyList(), Collections.<String>emptyList()),
                 genuine.getEngineSignature());
-        assertEquals(VerdictType.SAFE, genuine.deriveVerdictType());
-        assertEquals(VerdictType.DANGEROUS, forged.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, genuine.deriveVerdictType());
+        assertEquals(VerdictType.NON_COMPLIANT, forged.deriveVerdictType());
 
-        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.SAFE);
+        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.COMPLIANT);
     }
 
     @Test
@@ -711,10 +711,10 @@ public class VerdictRegistryImplTest {
                 Collections.singletonList("evil/X/y()V"), Collections.<String>emptyList()),
                 genuine.getEngineSignature());
         // blockingCallPath does not feed deriveVerdictType today.
-        assertEquals(VerdictType.SAFE, genuine.deriveVerdictType());
-        assertEquals(VerdictType.SAFE, forged.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, genuine.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, forged.deriveVerdictType());
 
-        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.SAFE);
+        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.COMPLIANT);
     }
 
     @Test
@@ -730,10 +730,10 @@ public class VerdictRegistryImplTest {
                 Collections.<String>emptyList(), Collections.singletonList("evil/X")),
                 genuine.getEngineSignature());
         // cycleParticipants does not feed deriveVerdictType today.
-        assertEquals(VerdictType.SAFE, genuine.deriveVerdictType());
-        assertEquals(VerdictType.SAFE, forged.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, genuine.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, forged.deriveVerdictType());
 
-        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.SAFE);
+        assertDiscardedThenGenuineAccepted(hash, forged, genuine, VerdictType.COMPLIANT);
     }
 
     /**
@@ -820,7 +820,7 @@ public class VerdictRegistryImplTest {
             throws NoSuchAlgorithmException, InvalidKeyException, SignatureException {
         Map<String, ClassAnalysisResult> results =
                 new LinkedHashMap<String, ClassAnalysisResult>();
-        ClinitVerdict cv = (wanted == VerdictType.DANGEROUS)
+        ClinitVerdict cv = (wanted == VerdictType.NON_COMPLIANT)
                 ? ClinitVerdict.BLOCKING : ClinitVerdict.CLEAN;
         results.put("com/example/Foo", new ClassAnalysisResult(
                 "com/example/Foo", cv, AtomicSerialVerdict.COMPLIANT,
@@ -892,7 +892,7 @@ public class VerdictRegistryImplTest {
                     logDir.toString());
             boot1.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
             boot1.submitReport("e1", buildSignedReport(
-                    "abcd", VerdictType.SAFE, new String[0],
+                    "abcd", VerdictType.COMPLIANT, new String[0],
                     new String[]{"http://example.com/a.jar"}, engineKeyPair));
 
             // Corrupt the snapshot file to simulate a partially-written disk.

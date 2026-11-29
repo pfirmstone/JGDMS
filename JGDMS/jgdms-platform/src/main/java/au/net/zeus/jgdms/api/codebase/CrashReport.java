@@ -41,7 +41,7 @@ import org.apache.river.api.net.Uri;
  * is already authoritative — the codebase caused a JVM to exit — and therefore
  * does not require further analysis by a {@link BytecodeAnalysisEngine}.  The
  * reporter submits the {@code CrashReport} directly to the registry, which
- * counts it as an implicit {@link VerdictType#DANGEROUS} vote for the
+ * counts it as an implicit {@link VerdictType#NON_COMPLIANT} vote for the
  * affected codebase.
  *
  * <p>A {@code CrashReport} carries:

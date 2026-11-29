@@ -40,7 +40,7 @@ import org.junit.Test;
  * The probes here are the ones the SOW-SubProcessDynamicPolicy T2 brief
  * mandates: a crafted / over-broad {@code PERMISSIONS.LIST} must not exceed the
  * caller's own {@code GrantPermission}; a boundary-case verdict must fail
- * closed; and the INCONCLUSIVE ceiling must be strictly narrower than SAFE for
+ * closed; and the INCONCLUSIVE ceiling must be strictly narrower than COMPLIANT for
  * identical declared needs.
  */
 public class VerdictPermissionMapperTest {
@@ -62,29 +62,29 @@ public class VerdictPermissionMapperTest {
         return new HashSet<Permission>(Arrays.asList(p));
     }
 
-    // ---------------------------------------------------------------- SAFE
+    // ---------------------------------------------------------------- COMPLIANT
 
     @Test
-    public void safe_admitsDeclaredNeedWithinCallerGrant() {
+    public void compliant_admitsDeclaredNeedWithinCallerGrant() {
         Permission need = new PropertyPermission("java.version", "read");
         GrantPermission caller = new GrantPermission(need);
 
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH,
+                verdict(VerdictType.COMPLIANT), HASH,
                 new Permission[]{ need }, caller, false);
 
         assertEquals(set(new Permission[]{ need }), set(ceiling));
     }
 
     @Test
-    public void safe_admitsWhenCallerGrantIsBroaderWildcard() {
+    public void compliant_admitsWhenCallerGrantIsBroaderWildcard() {
         Permission need = new PropertyPermission("java.version", "read");
         // Caller holds authority over ALL property reads; declared need is one.
         GrantPermission caller =
                 new GrantPermission(new PropertyPermission("*", "read"));
 
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH,
+                verdict(VerdictType.COMPLIANT), HASH,
                 new Permission[]{ need }, caller, false);
 
         assertEquals(set(new Permission[]{ need }), set(ceiling));
@@ -95,7 +95,7 @@ public class VerdictPermissionMapperTest {
      * NOT produce a ceiling broader than the caller's own GrantPermission.
      */
     @Test
-    public void safe_craftedBroadListCannotExceedCallerGrant() {
+    public void compliant_craftedBroadListCannotExceedCallerGrant() {
         // Caller may only grant a single narrow property read.
         GrantPermission caller =
                 new GrantPermission(new PropertyPermission("java.version", "read"));
@@ -110,7 +110,7 @@ public class VerdictPermissionMapperTest {
         };
 
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, declared, caller, false);
+                verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
 
         // Only the one permission the caller could itself grant survives.
         assertEquals(
@@ -130,7 +130,7 @@ public class VerdictPermissionMapperTest {
      * ceiling (they are policy-grant capabilities, not declared needs).
      */
     @Test
-    public void safe_metaPermissionsExcludedEvenUnderAllPermissionCaller() {
+    public void compliant_metaPermissionsExcludedEvenUnderAllPermissionCaller() {
         GrantPermission caller = new GrantPermission(new AllPermission());
         Permission legit = new FilePermission("/tmp/work", "read");
 
@@ -141,7 +141,7 @@ public class VerdictPermissionMapperTest {
         };
 
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, declared, caller, false);
+                verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
 
         assertEquals(set(new Permission[]{ legit }), set(ceiling));
     }
@@ -151,14 +151,14 @@ public class VerdictPermissionMapperTest {
      * past the class-name meta check.
      */
     @Test
-    public void safe_unresolvedMetaPermissionExcluded() {
+    public void compliant_unresolvedMetaPermissionExcluded() {
         GrantPermission caller = new GrantPermission(new AllPermission());
         Permission unresolvedAll = new UnresolvedPermission(
                 "java.security.AllPermission", null, null, null);
         Permission legit = new PropertyPermission("user.dir", "read");
 
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH,
+                verdict(VerdictType.COMPLIANT), HASH,
                 new Permission[]{ unresolvedAll, legit }, caller, false);
 
         for (Permission p : ceiling) {
@@ -170,18 +170,18 @@ public class VerdictPermissionMapperTest {
     }
 
     @Test
-    public void safe_nullCallerGrantYieldsEmpty() {
+    public void compliant_nullCallerGrantYieldsEmpty() {
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH,
+                verdict(VerdictType.COMPLIANT), HASH,
                 new Permission[]{ new PropertyPermission("java.version", "read") },
                 null, false);
         assertEquals(0, ceiling.length);
     }
 
     @Test
-    public void safe_nullDeclaredNeedsYieldsEmpty() {
+    public void compliant_nullDeclaredNeedsYieldsEmpty() {
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, null,
+                verdict(VerdictType.COMPLIANT), HASH, null,
                 new GrantPermission(new AllPermission()), false);
         assertEquals(0, ceiling.length);
     }
@@ -190,44 +190,44 @@ public class VerdictPermissionMapperTest {
 
     /**
      * The narrowing probe: for identical declared needs and caller grant, the
-     * INCONCLUSIVE ceiling (no tolerance) is strictly narrower than SAFE.
+     * INCONCLUSIVE ceiling (no tolerance) is strictly narrower than COMPLIANT.
      */
     @Test
-    public void inconclusive_strictlyNarrowerThanSafe_whenNoTolerance() {
+    public void inconclusive_strictlyNarrowerThanCompliant_whenNoTolerance() {
         Permission need = new PropertyPermission("java.version", "read");
         GrantPermission caller = new GrantPermission(need);
         Permission[] declared = new Permission[]{ need };
 
-        Permission[] safe = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, declared, caller, false);
+        Permission[] compliant = VerdictPermissionMapper.computeSubProcessCeiling(
+                verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
         Permission[] inconclusive = VerdictPermissionMapper.computeSubProcessCeiling(
                 verdict(VerdictType.INCONCLUSIVE), HASH, declared, caller,
                 /* inconclusiveToleranceGranted */ false);
 
-        assertTrue("SAFE must admit the declared need", safe.length > 0);
+        assertTrue("COMPLIANT must admit the declared need", compliant.length > 0);
         assertEquals("INCONCLUSIVE without tolerance must be empty",
                 0, inconclusive.length);
-        // Strict subset: inconclusive ⊊ safe.
-        assertTrue(set(safe).containsAll(set(inconclusive)));
-        assertNotEquals(set(safe), set(inconclusive));
+        // Strict subset: inconclusive ⊊ compliant.
+        assertTrue(set(compliant).containsAll(set(inconclusive)));
+        assertNotEquals(set(compliant), set(inconclusive));
     }
 
     /**
-     * When the per-hash tolerance IS held, INCONCLUSIVE matches the SAFE
+     * When the per-hash tolerance IS held, INCONCLUSIVE matches the COMPLIANT
      * caller-bounded computation (the tolerance gate is the narrowing).
      */
     @Test
-    public void inconclusive_withTolerance_matchesSafeComputation() {
+    public void inconclusive_withTolerance_matchesCompliantComputation() {
         Permission need = new PropertyPermission("java.version", "read");
         GrantPermission caller = new GrantPermission(need);
         Permission[] declared = new Permission[]{ need };
 
-        Permission[] safe = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, declared, caller, false);
+        Permission[] compliant = VerdictPermissionMapper.computeSubProcessCeiling(
+                verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
         Permission[] inconclusive = VerdictPermissionMapper.computeSubProcessCeiling(
                 verdict(VerdictType.INCONCLUSIVE), HASH, declared, caller, true);
 
-        assertEquals(set(safe), set(inconclusive));
+        assertEquals(set(compliant), set(inconclusive));
     }
 
     /**
@@ -255,9 +255,9 @@ public class VerdictPermissionMapperTest {
     // ------------------------------------------------- fail-closed / bounds
 
     @Test(expected = IllegalStateException.class)
-    public void dangerous_failsFast() {
+    public void nonCompliant_failsFast() {
         VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.DANGEROUS), HASH,
+                verdict(VerdictType.NON_COMPLIANT), HASH,
                 new Permission[]{ new PropertyPermission("java.version", "read") },
                 new GrantPermission(new AllPermission()), true);
     }
@@ -272,14 +272,14 @@ public class VerdictPermissionMapperTest {
     @Test(expected = IllegalArgumentException.class)
     public void emptyContentHash_rejected() {
         VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), "", new Permission[0],
+                verdict(VerdictType.COMPLIANT), "", new Permission[0],
                 new GrantPermission(new AllPermission()), false);
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void nullContentHash_rejected() {
         VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), null, new Permission[0],
+                verdict(VerdictType.COMPLIANT), null, new Permission[0],
                 new GrantPermission(new AllPermission()), false);
     }
 
@@ -322,7 +322,7 @@ public class VerdictPermissionMapperTest {
                 new GrantPermission(new PropertyPermission("java.version", "read"));
 
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, declared, caller, false);
+                verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
 
         assertEquals(
                 set(new Permission[]{ new PropertyPermission("java.version", "read") }),
@@ -344,7 +344,7 @@ public class VerdictPermissionMapperTest {
         GrantPermission caller =
                 new GrantPermission(new PropertyPermission("java.version", "read"));
         Permission[] ceiling = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, declared, caller, false);
+                verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
         assertEquals(0, ceiling.length);
     }
 }

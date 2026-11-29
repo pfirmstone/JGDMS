@@ -297,7 +297,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * System property bounding the age of a verdict's signed timestamp, in
      * milliseconds.  <strong>Default 0: no limit.</strong>  The registry returns
      * the verdict it <em>published</em> for a content hash
-     * ({@code getVerdictByHash}), so a perfectly good SAFE verdict can be days
+     * ({@code getVerdictByHash}), so a perfectly good COMPLIANT verdict can be days
      * old; a fixed limit by default would refuse legitimate code.  Set a limit
      * where the registry re-publishes verdicts periodically.  Replay of a
      * superseded verdict is addressed by the pinned, authenticated registry
@@ -499,7 +499,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      *       against {@code publicKey} before acting on it.  A verdict whose
      *       signature does not verify — or any verdict at all when no key is
      *       configured — is refused (fail-closed), so a substituted proxy or a
-     *       forged/tampered verdict cannot cause a DANGEROUS codebase to be
+     *       forged/tampered verdict cannot cause a NON_COMPLIANT codebase to be
      *       accepted.</li>
      * </ul>
      *
@@ -1582,7 +1582,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      *
      * <p>Verdict semantics:
      * <ul>
-     *   <li>{@link VerdictType#SAFE} — proceed; logged at {@code FINEST}.</li>
+     *   <li>{@link VerdictType#COMPLIANT} — proceed; logged at {@code FINEST}.</li>
      *   <li>{@link VerdictType#INCONCLUSIVE} — an {@link INCONCLUSIVEPermit}
      *       {@code (contentHash)} is demanded from the caller's
      *       {@link java.security.AccessControlContext} by default (strict mode).
@@ -1590,7 +1590,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      *       {@link PreferredProxyCodebaseProvider#INCONCLUSIVE_STRICT_MODE_PROPERTY}
      *       to {@code "false"} to disable strict mode and allow the load to
      *       proceed with a {@code WARNING} log entry only.</li>
-     *   <li>{@link VerdictType#DANGEROUS} — throw {@link IOException}; logged
+     *   <li>{@link VerdictType#NON_COMPLIANT} — throw {@link IOException}; logged
      *       at {@code SEVERE}.</li>
      *   <li>{@code null} return (no verdict yet) — throw {@link IOException};
      *       logged at {@code WARNING}.</li>
@@ -1605,7 +1605,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * @param path        the codebase annotation string (used in messages)
      * @return {@code true} if the verdict is {@link VerdictType#INCONCLUSIVE},
      *         otherwise {@code false}
-     * @throws IOException if the verdict is absent, DANGEROUS, or the
+     * @throws IOException if the verdict is absent, NON_COMPLIANT, or the
      *                     registry is unreachable; or if the verdict is
      *                     INCONCLUSIVE and strict mode is enabled but the
      *                     caller does not hold the required
@@ -1631,13 +1631,13 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         //
         //   * If NO registry public key is configured, we cannot establish
         //     trust in ANY verdict — refuse the load (do not treat the codebase
-        //     as SAFE), regardless of VerdictType.  The registry public key is
+        //     as COMPLIANT), regardless of VerdictType.  The registry public key is
         //     REQUIRED configuration (see setVerdictRegistry / the
         //     jgdms.proxy.verdictRegistryPublicKeyFile system property).
         //   * If the signature does not verify, the verdict is forged,
         //     substituted, or corrupted — refuse the load, regardless of
-        //     VerdictType, so a forged SAFE verdict cannot green-light a
-        //     DANGEROUS codebase.
+        //     VerdictType, so a forged COMPLIANT verdict cannot green-light a
+        //     NON_COMPLIANT codebase.
         PublicKey pk = verdictRegistryPublicKey;
         if (pk == null) {
             logger.log(Level.SEVERE,
@@ -1677,13 +1677,13 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         }
         checkVerdictFreshness(verdict, contentHash, path);
         VerdictType type = verdict.getVerdict();
-        if (type == VerdictType.DANGEROUS) {
+        if (type == VerdictType.NON_COMPLIANT) {
             logger.log(Level.SEVERE,
-                    "JAR verdict is DANGEROUS (SHA-256: {0}); codebase refused: {1}",
+                    "JAR verdict is NON_COMPLIANT (SHA-256: {0}); codebase refused: {1}",
                     new Object[]{contentHash, path});
-            throw new IOException(
-                    "JAR verdict is DANGEROUS (SHA-256: " + contentHash
-                    + "); codebase refused: " + path);
+            throw new IOException(new StringBuilder(128)
+                    .append("JAR verdict is NON_COMPLIANT (SHA-256: ").append(contentHash)
+                    .append("); codebase refused: ").append(path).toString());
         } else if (type == VerdictType.INCONCLUSIVE) {
             logger.log(Level.WARNING,
                     "JAR verdict is INCONCLUSIVE (SHA-256: {0}); proceeding with caution",
@@ -1712,9 +1712,9 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             }
             return true;
         } else {
-            // SAFE
+            // COMPLIANT
             logger.log(Level.FINEST,
-                    "JAR verdict is SAFE (SHA-256: {0})", contentHash);
+                    "JAR verdict is COMPLIANT (SHA-256: {0})", contentHash);
         }
         return false;
     }

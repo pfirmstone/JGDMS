@@ -250,7 +250,7 @@ public class SubProcessGrantOrchestratorTest {
     @Test(expected = NullPointerException.class)
     public void applyVerdictCeiling_nullTargetKey_rejected() throws Exception {
         SubProcessGrantOrchestrator o = orchestrator(new SubProcessAdminRegistry());
-        o.applyVerdictCeiling(null, verdict(VerdictType.SAFE), HASH,
+        o.applyVerdictCeiling(null, verdict(VerdictType.COMPLIANT), HASH,
                 new Permission[0], new GrantPermission(new AllPermission()), false);
     }
 
@@ -264,7 +264,7 @@ public class SubProcessGrantOrchestratorTest {
     // ------------------------------------------------ correct end-to-end
 
     @Test
-    public void safeVerdict_pushesExactMapperCeiling_toRegisteredTarget()
+    public void compliantVerdict_pushesExactMapperCeiling_toRegisteredTarget()
             throws Exception {
         Permission need = new PropertyPermission("java.version", "read");
         GrantPermission caller = new GrantPermission(need);
@@ -274,7 +274,7 @@ public class SubProcessGrantOrchestratorTest {
         // itself would compute, so this test does not just re-implement the
         // mapper's own expectations.
         Permission[] expected = VerdictPermissionMapper.computeSubProcessCeiling(
-                verdict(VerdictType.SAFE), HASH, declaredNeeds, caller, false);
+                verdict(VerdictType.COMPLIANT), HASH, declaredNeeds, caller, false);
         assertTrue("test sanity: expect a non-empty ceiling", expected.length > 0);
 
         SubProcessAdminRegistry registry = new SubProcessAdminRegistry();
@@ -284,7 +284,7 @@ public class SubProcessGrantOrchestratorTest {
 
         SubProcessGrantOrchestrator orchestrator = orchestrator(registry);
         Permission[] returned = orchestrator.applyVerdictCeiling(
-                target, verdict(VerdictType.SAFE), HASH, declaredNeeds, caller, false);
+                target, verdict(VerdictType.COMPLIANT), HASH, declaredNeeds, caller, false);
 
         assertEquals("returned ceiling must be exactly the mapper's own output",
                 set(expected), set(returned));
@@ -318,7 +318,7 @@ public class SubProcessGrantOrchestratorTest {
 
         SubProcessGrantOrchestrator orchestrator = orchestrator(registry);
         Permission[] returned = orchestrator.applyVerdictCeiling(
-                target, verdict(VerdictType.SAFE), HASH, declared, caller, false);
+                target, verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
 
         Set<Permission> expected = set(new Permission[]{
             new PropertyPermission("java.version", "read") });
@@ -357,7 +357,7 @@ public class SubProcessGrantOrchestratorTest {
     }
 
     @Test(expected = IllegalStateException.class)
-    public void dangerousVerdict_failsFast_neverReachesGrant() throws Exception {
+    public void nonCompliantVerdict_failsFast_neverReachesGrant() throws Exception {
         SubProcessAdminRegistry registry = new SubProcessAdminRegistry();
         IsolationPoolingKey target = key("spiffe://example/workload/target");
         RecordingPolicyAdmin recording = new RecordingPolicyAdmin();
@@ -366,11 +366,11 @@ public class SubProcessGrantOrchestratorTest {
         SubProcessGrantOrchestrator orchestrator = orchestrator(registry);
         try {
             orchestrator.applyVerdictCeiling(
-                    target, verdict(VerdictType.DANGEROUS), HASH,
+                    target, verdict(VerdictType.NON_COMPLIANT), HASH,
                     new Permission[]{ new PropertyPermission("java.version", "read") },
                     new GrantPermission(new AllPermission()), true);
         } finally {
-            assertEquals("a DANGEROUS verdict must never reach PolicyAdmin.grant",
+            assertEquals("a NON_COMPLIANT verdict must never reach PolicyAdmin.grant",
                     0, recording.grants.size());
         }
     }
@@ -388,7 +388,7 @@ public class SubProcessGrantOrchestratorTest {
         SubProcessGrantOrchestrator orchestrator = orchestrator(registry);
         orchestrator.applyVerdictCeiling(
                 key("spiffe://example/workload/unregistered"),
-                verdict(VerdictType.SAFE), HASH,
+                verdict(VerdictType.COMPLIANT), HASH,
                 new Permission[]{ new PropertyPermission("java.version", "read") },
                 new GrantPermission(new AllPermission()), false);
     }
@@ -408,7 +408,7 @@ public class SubProcessGrantOrchestratorTest {
 
         SubProcessGrantOrchestrator orchestrator = orchestrator(registry);
         orchestrator.applyVerdictCeiling(
-                keyA, verdict(VerdictType.SAFE), HASH,
+                keyA, verdict(VerdictType.COMPLIANT), HASH,
                 new Permission[]{ new PropertyPermission("java.version", "read") },
                 new GrantPermission(new PropertyPermission("java.version", "read")),
                 false);
@@ -525,7 +525,7 @@ public class SubProcessGrantOrchestratorTest {
 
             try {
                 orchestrator.applyVerdictCeiling(
-                        target, verdict(VerdictType.SAFE), HASH,
+                        target, verdict(VerdictType.COMPLIANT), HASH,
                         new Permission[]{ new PropertyPermission("java.version", "read") },
                         new GrantPermission(new PropertyPermission("java.version", "read")),
                         false);
@@ -542,7 +542,7 @@ public class SubProcessGrantOrchestratorTest {
             // orchestrator call succeeds end-to-end through the real gate.
             caller.subject = subjectWith(admin);
             Permission[] returned = orchestrator.applyVerdictCeiling(
-                    target, verdict(VerdictType.SAFE), HASH,
+                    target, verdict(VerdictType.COMPLIANT), HASH,
                     new Permission[]{ new PropertyPermission("java.version", "read") },
                     new GrantPermission(new PropertyPermission("java.version", "read")),
                     false);
@@ -577,9 +577,9 @@ public class SubProcessGrantOrchestratorTest {
             new PropertyPermission("java.version", "read") };
 
         orchestrator.applyVerdictCeiling(
-                target, verdict(VerdictType.SAFE), HASH, declared, caller, false);
+                target, verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
         orchestrator.applyVerdictCeiling(
-                target, verdict(VerdictType.SAFE), OTHER_HASH, declared, caller, false);
+                target, verdict(VerdictType.COMPLIANT), OTHER_HASH, declared, caller, false);
 
         assertEquals(2, recording.grants.size());
         // Distinct digest-scoped grants are not equal to one another even
@@ -617,7 +617,7 @@ public class SubProcessGrantOrchestratorTest {
                 new GrantPermission(new PropertyPermission("java.version", "read"));
         Permission[] declared = new Permission[]{
             new PropertyPermission("java.version", "read") };
-        RegistryVerdict v = verdictAt(VerdictType.SAFE, 1_000L);
+        RegistryVerdict v = verdictAt(VerdictType.COMPLIANT, 1_000L);
 
         // First application: genuinely new (no prior generation recorded for
         // this target+hash) -- must succeed.
@@ -659,10 +659,10 @@ public class SubProcessGrantOrchestratorTest {
             new PropertyPermission("java.version", "read") };
 
         orchestrator.applyVerdictCeiling(
-                target, verdictAt(VerdictType.SAFE, 1_000L), HASH, declared, caller, false);
+                target, verdictAt(VerdictType.COMPLIANT, 1_000L), HASH, declared, caller, false);
         // Strictly later timestamp: a genuine re-verdict, not a replay.
         orchestrator.applyVerdictCeiling(
-                target, verdictAt(VerdictType.SAFE, 2_000L), HASH, declared, caller, false);
+                target, verdictAt(VerdictType.COMPLIANT, 2_000L), HASH, declared, caller, false);
 
         assertEquals("a strictly-fresher re-verdict for the same target+hash"
                 + " must be accepted, not treated as a replay",
@@ -690,10 +690,10 @@ public class SubProcessGrantOrchestratorTest {
             new PropertyPermission("java.version", "read") };
 
         orchestrator.applyVerdictCeiling(
-                target, verdictAt(VerdictType.SAFE, 5_000L), HASH, declared, caller, false);
+                target, verdictAt(VerdictType.COMPLIANT, 5_000L), HASH, declared, caller, false);
         // An OLDER timestamp than what's already been applied: refused.
         orchestrator.applyVerdictCeiling(
-                target, verdictAt(VerdictType.SAFE, 4_000L), HASH, declared, caller, false);
+                target, verdictAt(VerdictType.COMPLIANT, 4_000L), HASH, declared, caller, false);
     }
 
     /**
@@ -721,7 +721,7 @@ public class SubProcessGrantOrchestratorTest {
                 new GrantPermission(new PropertyPermission("java.version", "read"));
         Permission[] declared = new Permission[]{
             new PropertyPermission("java.version", "read") };
-        RegistryVerdict sameVerdict = verdictAt(VerdictType.SAFE, 42L);
+        RegistryVerdict sameVerdict = verdictAt(VerdictType.COMPLIANT, 42L);
 
         // Record a generation for (targetA, HASH).
         orchestrator.applyVerdictCeiling(targetA, sameVerdict, HASH, declared, caller, false);
@@ -758,7 +758,7 @@ public class SubProcessGrantOrchestratorTest {
                 new GrantPermission(new PropertyPermission("java.version", "read"));
         Permission[] declared = new Permission[]{
             new PropertyPermission("java.version", "read") };
-        RegistryVerdict v = verdictAt(VerdictType.SAFE, 7L);
+        RegistryVerdict v = verdictAt(VerdictType.COMPLIANT, 7L);
 
         // First attempt: target not registered yet -- fails closed, upstream
         // of the freshness gate's own downstream effects.
@@ -813,13 +813,13 @@ public class SubProcessGrantOrchestratorTest {
 
         // Genuine verdict at t=1000: succeeds.
         orchestrator.applyVerdictCeiling(
-                target, verdictAt(VerdictType.SAFE, 1_000L), HASH, declared, caller, false);
+                target, verdictAt(VerdictType.COMPLIANT, 1_000L), HASH, declared, caller, false);
         assertEquals(1, recording.grants.size());
 
         // Forged verdict at t=1001 -- fresher than the recorded generation,
         // which is exactly why the freshness check ALONE would have let it
         // through; the signature-verification gate must catch it instead.
-        RegistryVerdict forged = forgedVerdictAt(VerdictType.SAFE, 1_001L);
+        RegistryVerdict forged = forgedVerdictAt(VerdictType.COMPLIANT, 1_001L);
         assertFalse("test sanity: the forged verdict's signature must not"
                 + " actually verify",
                 forged.verifySignature(registryKeys.getPublic(), SIG_ALG));
@@ -860,7 +860,7 @@ public class SubProcessGrantOrchestratorTest {
 
         try {
             orchestrator.applyVerdictCeiling(
-                    target, forgedVerdictAt(VerdictType.SAFE, 1L), HASH, declared, caller, false);
+                    target, forgedVerdictAt(VerdictType.COMPLIANT, 1L), HASH, declared, caller, false);
             fail("a forged verdict must be refused even as a first-ever"
                     + " application, with no prior generation to compare against");
         } catch (SecurityException expected) {
@@ -889,7 +889,7 @@ public class SubProcessGrantOrchestratorTest {
         Permission[] declared = new Permission[]{
             new PropertyPermission("java.version", "read") };
 
-        RegistryVerdict wrongKeySigned = wrongKeySignedVerdictAt(VerdictType.SAFE, 1L);
+        RegistryVerdict wrongKeySigned = wrongKeySignedVerdictAt(VerdictType.COMPLIANT, 1L);
         assertFalse("test sanity: a genuine signature from the WRONG key must"
                 + " not verify against the registry's real public key",
                 wrongKeySigned.verifySignature(registryKeys.getPublic(), SIG_ALG));

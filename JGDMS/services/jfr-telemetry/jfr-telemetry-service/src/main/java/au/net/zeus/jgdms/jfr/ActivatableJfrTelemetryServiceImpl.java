@@ -68,11 +68,11 @@ import org.apache.river.start.lifecycle.LifeCycle;
  * <ul>
  *   <li>{@code pinnedNanosThreshold} ({@code long}, default
  *       {@link JfrTelemetryServiceImpl#DEFAULT_PINNED_NANOS_THRESHOLD}) —
- *       cumulative carrier-thread-pinned nanoseconds before DANGEROUS verdict
+ *       cumulative carrier-thread-pinned nanoseconds before NON_COMPLIANT verdict
  *       is submitted</li>
  *   <li>{@code eventCountThreshold} ({@code long}, default
  *       {@link JfrTelemetryServiceImpl#DEFAULT_EVENT_COUNT_THRESHOLD}) —
- *       event count before DANGEROUS verdict is submitted</li>
+ *       event count before NON_COMPLIANT verdict is submitted</li>
  *   <li>{@code sweepIntervalMinutes} ({@code int}, default
  *       {@link JfrTelemetryServiceImpl#DEFAULT_SWEEP_INTERVAL_MINUTES}) —
  *       minutes between aggregation-state sweeps</li>

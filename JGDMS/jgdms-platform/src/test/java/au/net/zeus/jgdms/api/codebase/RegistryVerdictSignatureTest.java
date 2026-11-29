@@ -80,7 +80,7 @@ public class RegistryVerdictSignatureTest {
     public void genuineSignature_verifies() throws Exception {
         Uri[] urls = { new Uri("urn:sha256:abc123"), new Uri("https://host/a.jar") };
         long ts = System.currentTimeMillis();
-        RegistryVerdict rv = signedVerdict(urls, VerdictType.SAFE, ts,
+        RegistryVerdict rv = signedVerdict(urls, VerdictType.COMPLIANT, ts,
                 registryKeys.getPrivate());
 
         assertTrue("genuine signature must verify against the registry public key",
@@ -91,7 +91,7 @@ public class RegistryVerdictSignatureTest {
     public void wrongKey_doesNotVerify() throws Exception {
         Uri[] urls = { new Uri("https://host/a.jar") };
         long ts = System.currentTimeMillis();
-        RegistryVerdict rv = signedVerdict(urls, VerdictType.SAFE, ts,
+        RegistryVerdict rv = signedVerdict(urls, VerdictType.COMPLIANT, ts,
                 registryKeys.getPrivate());
 
         assertFalse("signature must NOT verify against an unrelated public key",
@@ -100,16 +100,16 @@ public class RegistryVerdictSignatureTest {
 
     @Test
     public void tamperedVerdictType_doesNotVerify() throws Exception {
-        // Sign as DANGEROUS, then present a verdict object that claims SAFE with
-        // the DANGEROUS signature — the classic "flip the verdict" forgery.
+        // Sign as NON_COMPLIANT, then present a verdict object that claims COMPLIANT with
+        // the NON_COMPLIANT signature — the classic "flip the verdict" forgery.
         Uri[] urls = { new Uri("https://host/evil.jar") };
         long ts = System.currentTimeMillis();
-        byte[] dangerousSig = sign(registryKeys.getPrivate(),
-                canonicalBytes(urls, VerdictType.DANGEROUS, ts));
+        byte[] nonCompliantSig = sign(registryKeys.getPrivate(),
+                canonicalBytes(urls, VerdictType.NON_COMPLIANT, ts));
         RegistryVerdict forged =
-                new RegistryVerdict(urls, VerdictType.SAFE, ts, dangerousSig);
+                new RegistryVerdict(urls, VerdictType.COMPLIANT, ts, nonCompliantSig);
 
-        assertFalse("a SAFE verdict bearing a DANGEROUS signature must be rejected",
+        assertFalse("a COMPLIANT verdict bearing a NON_COMPLIANT signature must be rejected",
                 forged.verifySignature(registryKeys.getPublic(), SIG_ALG));
     }
 
@@ -118,9 +118,9 @@ public class RegistryVerdictSignatureTest {
         Uri[] urls = { new Uri("https://host/a.jar") };
         long ts = System.currentTimeMillis();
         byte[] sig = sign(registryKeys.getPrivate(),
-                canonicalBytes(urls, VerdictType.SAFE, ts));
+                canonicalBytes(urls, VerdictType.COMPLIANT, ts));
         RegistryVerdict forged =
-                new RegistryVerdict(urls, VerdictType.SAFE, ts + 1000L, sig);
+                new RegistryVerdict(urls, VerdictType.COMPLIANT, ts + 1000L, sig);
 
         assertFalse("altering the timestamp must invalidate the signature",
                 forged.verifySignature(registryKeys.getPublic(), SIG_ALG));
@@ -131,11 +131,11 @@ public class RegistryVerdictSignatureTest {
         Uri[] signedUrls = { new Uri("https://host/a.jar") };
         long ts = System.currentTimeMillis();
         byte[] sig = sign(registryKeys.getPrivate(),
-                canonicalBytes(signedUrls, VerdictType.SAFE, ts));
+                canonicalBytes(signedUrls, VerdictType.COMPLIANT, ts));
         // Present a DIFFERENT url set with the signature over the original.
         Uri[] forgedUrls = { new Uri("https://host/b.jar") };
         RegistryVerdict forged =
-                new RegistryVerdict(forgedUrls, VerdictType.SAFE, ts, sig);
+                new RegistryVerdict(forgedUrls, VerdictType.COMPLIANT, ts, sig);
 
         assertFalse("altering a codebase URL must invalidate the signature",
                 forged.verifySignature(registryKeys.getPublic(), SIG_ALG));
@@ -144,7 +144,7 @@ public class RegistryVerdictSignatureTest {
     @Test
     public void garbageSignature_failsClosed() throws Exception {
         Uri[] urls = { new Uri("https://host/a.jar") };
-        RegistryVerdict rv = new RegistryVerdict(urls, VerdictType.SAFE,
+        RegistryVerdict rv = new RegistryVerdict(urls, VerdictType.COMPLIANT,
                 System.currentTimeMillis(), new byte[]{ 9, 9, 9, 9 });
 
         assertFalse("a garbage signature must fail closed (no exception)",
@@ -161,17 +161,17 @@ public class RegistryVerdictSignatureTest {
         Uri b = new Uri("https://host/b.jar");
         long ts = System.currentTimeMillis();
         byte[] sig = sign(registryKeys.getPrivate(),
-                canonicalBytes(new Uri[]{ a, b }, VerdictType.SAFE, ts));
+                canonicalBytes(new Uri[]{ a, b }, VerdictType.COMPLIANT, ts));
 
         RegistryVerdict reordered =
-                new RegistryVerdict(new Uri[]{ b, a }, VerdictType.SAFE, ts, sig);
+                new RegistryVerdict(new Uri[]{ b, a }, VerdictType.COMPLIANT, ts, sig);
 
         assertFalse("reordering the codebase URLs must invalidate the signature",
                 reordered.verifySignature(registryKeys.getPublic(), SIG_ALG));
 
         // Sanity: the SAME order that was signed still verifies.
         RegistryVerdict inOrder =
-                new RegistryVerdict(new Uri[]{ a, b }, VerdictType.SAFE, ts, sig);
+                new RegistryVerdict(new Uri[]{ a, b }, VerdictType.COMPLIANT, ts, sig);
         assertTrue("the signed URL order must verify",
                 inOrder.verifySignature(registryKeys.getPublic(), SIG_ALG));
     }
@@ -180,7 +180,7 @@ public class RegistryVerdictSignatureTest {
     public void nullKey_throwsNpe() throws Exception {
         RegistryVerdict rv = signedVerdict(
                 new Uri[]{ new Uri("https://host/a.jar") },
-                VerdictType.SAFE, System.currentTimeMillis(),
+                VerdictType.COMPLIANT, System.currentTimeMillis(),
                 registryKeys.getPrivate());
         rv.verifySignature(null, SIG_ALG);
     }
@@ -189,7 +189,7 @@ public class RegistryVerdictSignatureTest {
     public void emptyAlgorithm_throwsIae() throws Exception {
         RegistryVerdict rv = signedVerdict(
                 new Uri[]{ new Uri("https://host/a.jar") },
-                VerdictType.SAFE, System.currentTimeMillis(),
+                VerdictType.COMPLIANT, System.currentTimeMillis(),
                 registryKeys.getPrivate());
         rv.verifySignature(registryKeys.getPublic(), "");
     }
@@ -199,17 +199,53 @@ public class RegistryVerdictSignatureTest {
      * is signed as its constant name, so the signed octets do not depend on the
      * declaration order of {@link VerdictType}.  The expected octets are
      * hand-encoded DER, not produced by {@code DerTbs}.
+     *
+     * <p>This golden carries the signed name, so it changed with the pre-1.0
+     * rename of {@code SAFE} to {@code COMPLIANT} (RL-JGDMS-0271): the verdict
+     * is now a 9-octet string, so the verdict TLV grows from 6 to 11 octets and
+     * the TBS SEQUENCE length from {@code 1B} to {@code 20}.  The two goldens
+     * below pin the other two constants the same way.
      */
     @Test
     public void signedContent_goldenLayout_signsVerdictByName() {
         byte[] expected = JarAnalysisReportSignatureTest.hex(
-                "30 1B",                                    // TBS SEQUENCE
+                "30 20",                                    // TBS SEQUENCE
                 "30 10",                                    //   SEQUENCE OF codebaseUrls
                 "0C 0E 68 74 74 70 3A 2F 2F 61 2F 78 2E 6A 61 72",
                                                             //     "http://a/x.jar"
-                "0C 04 53 41 46 45",                        //   verdict "SAFE"
+                "0C 09 43 4F 4D 50 4C 49 41 4E 54",         //   verdict "COMPLIANT"
                 "02 01 01");                                //   timestamp 1
         assertArrayEquals(expected, RegistryVerdict.signedContent(
-                new String[]{ "http://a/x.jar" }, VerdictType.SAFE, 1L));
+                new String[]{ "http://a/x.jar" }, VerdictType.COMPLIANT, 1L));
+    }
+
+    /** As the golden above, for {@code NON_COMPLIANT} (13 octets, TBS length 36). */
+    @Test
+    public void signedContent_goldenLayout_signsNonCompliantByName() {
+        byte[] expected = JarAnalysisReportSignatureTest.hex(
+                "30 24",                                    // TBS SEQUENCE
+                "30 10",                                    //   SEQUENCE OF codebaseUrls
+                "0C 0E 68 74 74 70 3A 2F 2F 61 2F 78 2E 6A 61 72",
+                                                            //     "http://a/x.jar"
+                "0C 0D 4E 4F 4E 5F 43 4F 4D 50 4C 49 41 4E 54",
+                                                            //   verdict "NON_COMPLIANT"
+                "02 01 01");                                //   timestamp 1
+        assertArrayEquals(expected, RegistryVerdict.signedContent(
+                new String[]{ "http://a/x.jar" }, VerdictType.NON_COMPLIANT, 1L));
+    }
+
+    /** As the golden above, for {@code INCONCLUSIVE} (12 octets, TBS length 35). */
+    @Test
+    public void signedContent_goldenLayout_signsInconclusiveByName() {
+        byte[] expected = JarAnalysisReportSignatureTest.hex(
+                "30 23",                                    // TBS SEQUENCE
+                "30 10",                                    //   SEQUENCE OF codebaseUrls
+                "0C 0E 68 74 74 70 3A 2F 2F 61 2F 78 2E 6A 61 72",
+                                                            //     "http://a/x.jar"
+                "0C 0C 49 4E 43 4F 4E 43 4C 55 53 49 56 45",
+                                                            //   verdict "INCONCLUSIVE"
+                "02 01 01");                                //   timestamp 1
+        assertArrayEquals(expected, RegistryVerdict.signedContent(
+                new String[]{ "http://a/x.jar" }, VerdictType.INCONCLUSIVE, 1L));
     }
 }

@@ -570,7 +570,7 @@ public class ClinitBlockingVisitorTest {
     /**
      * End-to-end: a JAR containing only the corrupted class from
      * {@link #buildClassThatThrowsMidClinitBody()} must not be reported
-     * {@code CLEAN} / {@code SAFE} — it must receive the same fail-secure
+     * {@code CLEAN} / {@code COMPLIANT} — it must receive the same fail-secure
      * verdict as any other unparseable class ({@code BLOCKING} +
      * {@code MISSING_CONSTRUCTOR}), proving the whole pipeline (not just
      * {@code indexClass} in isolation) routes the failure through the
@@ -607,7 +607,7 @@ public class ClinitBlockingVisitorTest {
         assertEquals(ClinitVerdict.BLOCKING, car.getClinitVerdict());
         assertEquals(au.net.zeus.jgdms.api.codebase.AtomicSerialVerdict.MISSING_CONSTRUCTOR,
                 car.getAtomicVerdict());
-        assertEquals(au.net.zeus.jgdms.api.codebase.VerdictType.DANGEROUS,
+        assertEquals(au.net.zeus.jgdms.api.codebase.VerdictType.NON_COMPLIANT,
                 report.deriveVerdictType());
     }
 

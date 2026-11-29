@@ -100,10 +100,10 @@ public class JfrTelemetryServiceImpl implements JfrTelemetryService {
     // Constants
     // -------------------------------------------------------------------------
 
-    /** Default total pinned duration (ns) before a DANGEROUS verdict is submitted. */
+    /** Default total pinned duration (ns) before a NON_COMPLIANT verdict is submitted. */
     public static final long DEFAULT_PINNED_NANOS_THRESHOLD = 30_000_000_000L; // 30 s
 
-    /** Default total event count before a DANGEROUS verdict is submitted. */
+    /** Default total event count before a NON_COMPLIANT verdict is submitted. */
     public static final long DEFAULT_EVENT_COUNT_THRESHOLD = 100L;
 
     /** Default sweep interval: 60 minutes between aggregation resets. */
@@ -219,10 +219,10 @@ public class JfrTelemetryServiceImpl implements JfrTelemetryService {
     private final ConcurrentHashMap<String, ClientRateState> clientRates =
             new ConcurrentHashMap<String, ClientRateState>();
 
-    /** Threshold: cumulative pinned ns before DANGEROUS verdict is submitted. */
+    /** Threshold: cumulative pinned ns before NON_COMPLIANT verdict is submitted. */
     private final long pinnedNanosThreshold;
 
-    /** Threshold: event count before DANGEROUS verdict is submitted. */
+    /** Threshold: event count before NON_COMPLIANT verdict is submitted. */
     private final long eventCountThreshold;
 
     /** Sweep interval in minutes. */

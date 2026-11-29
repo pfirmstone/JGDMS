@@ -18,7 +18,7 @@
 package au.net.zeus.jgdms.api.codebase;
 
 /**
- * The outcome of a codebase safety assessment performed by a
+ * The outcome of a codebase compliance analysis performed by a
  * {@link BytecodeAnalysisEngine}.
  *
  * <p>A {@code VerdictType} is derived from a {@link JarAnalysisReport} that the
@@ -28,7 +28,10 @@ package au.net.zeus.jgdms.api.codebase;
  * clients.
  *
  * <p>Constants are signed by name (JGDMS-STD-006 &sect;7.4), so a constant must
- * never be renamed.
+ * never be renamed after 1.0.  The constants were renamed once, before 1.0 and
+ * before any release: {@code SAFE} became {@code COMPLIANT} and
+ * {@code DANGEROUS} became {@code NON_COMPLIANT} (RL-JGDMS-0271).  No alias or
+ * compatibility shim exists, and no verdict signed under an old name verifies.
  *
  * @since 3.1.1
  * @author Peter Firmstone
@@ -39,24 +42,30 @@ public enum VerdictType {
     /**
      * The codebase passed all checks performed by the analysis engine.
      * The registry requires verdicts from a quorum of independent engines
-     * before issuing a {@code SAFE} {@link RegistryVerdict}.
+     * before issuing a {@code COMPLIANT} {@link RegistryVerdict}.
+     *
+     * <p>{@code COMPLIANT} means only that the code passed the analysis checks.
+     * It is not a guarantee against malicious code: the checks are meant to
+     * catch vulnerabilities that unintended developer error creates, and
+     * defence against deliberately malicious code is the job of system
+     * isolation (RL-JGDMS-0270).
      */
-    SAFE,
+    COMPLIANT,
 
     /**
-     * The codebase failed one or more checks.  A single {@code DANGEROUS}
+     * The codebase failed one or more checks.  A single {@code NON_COMPLIANT}
      * verdict from any engine is sufficient for the registry to immediately
-     * publish a {@code DANGEROUS} {@link RegistryVerdict} (fail-safe
+     * publish a {@code NON_COMPLIANT} {@link RegistryVerdict} (fail-safe
      * semantics).  A {@link CrashReport} submitted by a Phoenix crash
-     * reporter is also treated as an implicit {@code DANGEROUS} verdict.
+     * reporter is also treated as an implicit {@code NON_COMPLIANT} verdict.
      */
-    DANGEROUS,
+    NON_COMPLIANT,
 
     /**
      * The analysis engine could not reach a definitive conclusion for this
      * codebase (e.g. network error while downloading the JARs, or a class of
      * bytecode patterns that the engine does not yet handle).  An
-     * {@code INCONCLUSIVE} verdict does not count toward the {@code SAFE}
+     * {@code INCONCLUSIVE} verdict does not count toward the {@code COMPLIANT}
      * quorum.
      */
     INCONCLUSIVE
