@@ -308,6 +308,60 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     }
 
     // -------------------------------------------------------------------------
+    // admitVerdictType — fail-closed: only an exact COMPLIANT is compliant
+    // (RL-JGDMS-0271).  A well-formed RegistryVerdict has three constants and
+    // never a null type, so checkVerdictForJar cannot reach the final branch
+    // today; these two tests reach it through the package-private decision
+    // method.  Runtime tier: fast unit tests.
+    // -------------------------------------------------------------------------
+
+    /**
+     * A {@code null} type is not {@link VerdictType#COMPLIANT} and is refused.
+     * This fails if the final branch is a bare {@code else} that accepts: the
+     * old code treated every type that was not NON_COMPLIANT or INCONCLUSIVE as
+     * compliant, {@code null} included.
+     */
+    @Test
+    public void admitVerdictType_nullType_refusedFailClosed() {
+        try {
+            PreferredProxyCodebaseProvider.admitVerdictType(null, FAKE_HASH, PATH);
+            fail("a null verdict type must be refused, not accepted as COMPLIANT");
+        } catch (IOException ex) {
+            assertTrue("Exception message should say fail-closed",
+                    ex.getMessage().contains("fail-closed"));
+            assertTrue("Exception message should contain hash",
+                    ex.getMessage().contains(FAKE_HASH));
+            assertTrue("Exception message should contain path",
+                    ex.getMessage().contains(PATH));
+        }
+    }
+
+    /**
+     * Every {@link VerdictType} constant is decided explicitly: COMPLIANT and
+     * INCONCLUSIVE are admitted, NON_COMPLIANT and any constant added later are
+     * refused.  Vacuous for the "added later" half until a fourth constant
+     * exists; it then fails if the new constant is accepted without the code
+     * and this test naming it.
+     */
+    @Test
+    public void admitVerdictType_everyConstant_onlyCompliantAndInconclusiveAdmitted() {
+        PreferredProxyCodebaseProvider.setInconclusiveStrictMode(false);
+        for (VerdictType type : VerdictType.values()) {
+            boolean admitted;
+            try {
+                PreferredProxyCodebaseProvider.admitVerdictType(type, FAKE_HASH, PATH);
+                admitted = true;
+            } catch (IOException ex) {
+                admitted = false;
+            }
+            boolean mayBeAdmitted = type == VerdictType.COMPLIANT
+                    || type == VerdictType.INCONCLUSIVE;
+            assertEquals(new StringBuilder("admission of ").append(type).toString(),
+                    mayBeAdmitted, admitted);
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // checkVerdictForJar — null verdict (not yet audited)
     // -------------------------------------------------------------------------
 

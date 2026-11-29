@@ -1592,6 +1592,9 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      *       proceed with a {@code WARNING} log entry only.</li>
      *   <li>{@link VerdictType#NON_COMPLIANT} — throw {@link IOException}; logged
      *       at {@code SEVERE}.</li>
+     *   <li>Any other type, or {@code null} — throw {@link IOException}; logged
+     *       at {@code SEVERE}.  Only an exact {@link VerdictType#COMPLIANT}
+     *       proceeds as compliant (fail-closed; see {@link #admitVerdictType}).</li>
      *   <li>{@code null} return (no verdict yet) — throw {@link IOException};
      *       logged at {@code WARNING}.</li>
      *   <li>{@link RemoteException} — registry unreachable; retry with
@@ -1604,8 +1607,9 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * @param contentHash lowercase SHA-256 hex digest of the JAR
      * @param path        the codebase annotation string (used in messages)
      * @return {@code true} if the verdict is {@link VerdictType#INCONCLUSIVE},
-     *         otherwise {@code false}
-     * @throws IOException if the verdict is absent, NON_COMPLIANT, or the
+     *         {@code false} if it is {@link VerdictType#COMPLIANT}
+     * @throws IOException if the verdict is absent, NON_COMPLIANT, of an
+     *                     unrecognised type, or the
      *                     registry is unreachable; or if the verdict is
      *                     INCONCLUSIVE and strict mode is enabled but the
      *                     caller does not hold the required
@@ -1676,7 +1680,34 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     + "); codebase refused: " + path);
         }
         checkVerdictFreshness(verdict, contentHash, path);
-        VerdictType type = verdict.getVerdict();
+        return admitVerdictType(verdict.getVerdict(), contentHash, path);
+    }
+
+    /**
+     * The load decision for a verdict whose signature, content-hash binding and
+     * freshness {@link #checkVerdictForJar} has already verified.
+     *
+     * <p>Fail-closed: only an exact {@link VerdictType#COMPLIANT} proceeds as
+     * compliant.  A {@code null} type, or a type this client does not know (a
+     * constant added to {@link VerdictType} later), is refused, because the
+     * client cannot say what it means (RL-JGDMS-0271).  A well-formed
+     * {@link RegistryVerdict} carries one of three constants and never
+     * {@code null}, so the final branch cannot be reached through
+     * {@link #checkVerdictForJar} today.  This method is package-private so a
+     * test can reach it.
+     *
+     * @param type        the verified verdict's type; may be {@code null}
+     * @param contentHash lowercase SHA-256 hex digest of the JAR
+     * @param path        the codebase annotation string (used in messages)
+     * @return {@code true} for {@link VerdictType#INCONCLUSIVE} (tolerated),
+     *         {@code false} for {@link VerdictType#COMPLIANT}
+     * @throws IOException for {@link VerdictType#NON_COMPLIANT}, for any
+     *         unrecognised type or {@code null}, or for INCONCLUSIVE when strict
+     *         mode is enabled and the caller lacks the {@link INCONCLUSIVEPermit}
+     */
+    static boolean admitVerdictType(VerdictType type,
+                                    String contentHash,
+                                    String path) throws IOException {
         if (type == VerdictType.NON_COMPLIANT) {
             logger.log(Level.SEVERE,
                     "JAR verdict is NON_COMPLIANT (SHA-256: {0}); codebase refused: {1}",
@@ -1711,10 +1742,17 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 }
             }
             return true;
-        } else {
-            // COMPLIANT
+        } else if (type == VerdictType.COMPLIANT) {
             logger.log(Level.FINEST,
                     "JAR verdict is COMPLIANT (SHA-256: {0})", contentHash);
+        } else {
+            logger.log(Level.SEVERE,
+                    "Unrecognised verdict type {0} (SHA-256: {1}); codebase refused (fail-closed): {2}",
+                    new Object[]{type, contentHash, path});
+            throw new IOException(new StringBuilder(128)
+                    .append("Unrecognised verdict type ").append(type)
+                    .append(" for JAR (SHA-256: ").append(contentHash)
+                    .append("); codebase refused (fail-closed): ").append(path).toString());
         }
         return false;
     }
