@@ -36,8 +36,8 @@
 --      maxSlicePayload 1048576, maxBodyBytes 8388608.
 --   2. Section 7.4: ClassAnalysisResult is now the real record (the OCTET STRING stub
 --      is gone); RegistryVerdict.verdict is the UTF8String constant name, not an
---      INTEGER (enums by name; RL-JGDMS-0197); codebaseUrls comments say "locations
---      only" (RL-JGDMS-0253).
+--      INTEGER (enums by name; decisions board 2026-11-20, freeze decision 7);
+--      codebaseUrls comments say "locations only" (RL-JGDMS-0253).
 --   3. Section 7.7.1: EntrySchemaRecord.fields is SIZE(0..maxFields) (board E2).
 --   4. Sections 7.7.2, 7.7.4, 7.7.5 moved to a PROVISIONAL block (Appendix D,
 --      RL-JGDMS-0195): hashAlgorithm INTEGER (1); attributes and attributeTemplates
@@ -48,6 +48,14 @@
 --   6. EntryRep-v2 amendment productions added: EntryRepV2Body, SchemaEntry (no digest
 --      field, board E4), FieldSlice.
 --   Compile counts: see JGDMS-STD-006-v0.13-validation.md, section 7.
+--
+-- DESIGN-GAP FIX PASS (2026-11-29, after the Opus review of the freeze edit pass):
+--   1. One constraint changed: FieldSlice valueSchemaDigest SIZE(0..32) -> SIZE(0 | 32).
+--   2. Comments only: codebaseUrls key rule ([PROPOSED - operator], spec section 7.4);
+--      enums-by-name citation; stale [PROPOSED] note on the chain ceilings; an END banner
+--      for the PROVISIONAL block; EntryRep-v2 block status (freeze decision 18); the [15]
+--      registration reference (spec section 7.9.2).
+--   No type was added or removed. Counts: validation.md section 7.5.
 --
 -- VALIDATION FINDING (type-model-pinning pass, 2026-07-05): the section 3.12
 -- AnyElement CHOICE's collection arms (canonicalCollection/orderedCollection)
@@ -169,12 +177,11 @@ maxSlicePayload      INTEGER ::= 1048576   -- 1 MiB
 maxBodyBytes         INTEGER ::= 8388608   -- 8 MiB, total EntryRepV2Body DER length
 
 -- Section 4.5 chain ceilings (T6 base adoption; section 7.8 "Chain integrity and
--- ceilings" block). NOTE ON STATUS MARKERS: the spec's section 4.5 table currently
--- annotates these two rows "[PROPOSED]" while the identical values are RATIFIED
--- for the stream layer (Appendix C section C.8, Peter 2026-07-21) and the section
--- 7.8 integrity block is marked NORMATIVE — the residual [PROPOSED] marker
--- appears to be stale; flagged in the validation report rather than silently
--- resolved here. Both are INCLUSIVE bounds, metered DURING the chain-decode loop
+-- ceilings" block). STATUS: both rows of the spec's section 4.5 table read RATIFIED
+-- (Peter, 2026-07-21 / T6 merge 2026-07-24), the same values as the stream layer
+-- (Appendix C section C.8). An earlier note here reported a stale "[PROPOSED]"
+-- marker on those rows; that marker is gone (validation report section 7.3, row 2,
+-- CLOSED). Both are INCLUSIVE bounds, metered DURING the chain-decode loop
 -- (the ceiling-breaching record is the last one parsed), at EVERY chain decode
 -- site: the top-level MarshalledInstanceRecord.schemaBytes and each nested
 -- @AtomicSerial field record's embedded chain.
@@ -339,7 +346,7 @@ AnalysisRequest ::= SEQUENCE {
 -- ClassAnalysisResult.serialForm() (spec section 7.4): className, clinitVerdict,
 -- atomicVerdict, constrainableProxyVerdict, blockingCallPath, cycleParticipants.
 -- A declared enum field is written as the UTF8String of its Java constant name
--- (decisions board 2026-11-20, enums by name; RL-JGDMS-0197). This replaces the
+-- (decisions board 2026-11-20, freeze decision 7: enums by name). This replaces the
 -- earlier OCTET STRING stub, which the spec text had already superseded.
 ClassAnalysisResult ::= SEQUENCE {
     className                  UTF8String,    -- internal binary name; equals the paired classNames[i]
@@ -356,13 +363,20 @@ JarAnalysisReport ::= SEQUENCE {
     classResults         SEQUENCE (SIZE(0..maxCollection)) OF ClassAnalysisResult,
     engineSignature      OCTET STRING,
     declaredPermissions  SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
-    -- locations only; the trust key is the content digest, not a URL (RL-JGDMS-0253)
+    -- locations only; the trust key is contentHash, not a URL (RL-JGDMS-0253).
+    -- A digest inside one of these URLs is not a key of the report
+    -- ([PROPOSED - operator] key rule, spec section 7.4; section 10, item 22).
     codebaseUrls         SEQUENCE (SIZE(0..maxCollection)) OF UTF8String
 }
 
 RegistryVerdict ::= SEQUENCE {
-    -- locations only; a verdict is keyed by the code's digest, not by a URL
-    -- (RL-JGDMS-0253). For httpmd the digest is appended to the URL.
+    -- A verdict is keyed by the code's digest, not by a URL (RL-JGDMS-0253).
+    -- This record has no digest field, so the digest travels inside a URL: the
+    -- content address urn:sha256:<hex>, or an httpmd URL (digest appended to the
+    -- URL). Which URL forms carry a key, and what a record with no key means, is
+    -- the [PROPOSED - operator] key rule of spec section 7.4 (section 10, item 22):
+    -- an httpmd digest outside the section 4.3 allow-list keys nothing, and a
+    -- record with no key binds no artifact and is never applied as SAFE.
     codebaseUrls  SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
     verdict       UTF8String,     -- VerdictType constant name, never an ordinal
     timestamp     INTEGER,
@@ -370,8 +384,9 @@ RegistryVerdict ::= SEQUENCE {
 }
 
 CrashReport ::= SEQUENCE {
-    -- locations only; a condemnation is keyed by the code's digest, not by a URL
-    -- (RL-JGDMS-0253). For httpmd the digest is appended to the URL.
+    -- A condemnation is keyed by the code's digest, not by a URL (RL-JGDMS-0253).
+    -- This record has no digest field; see the RegistryVerdict comment above and
+    -- the [PROPOSED - operator] key rule of spec section 7.4 (section 10, item 22).
     codebaseUrls   SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
     exitCode       INTEGER,
     incarnation    INTEGER,
@@ -855,7 +870,19 @@ ServiceTemplateRecord ::= SEQUENCE {
 }
 
 -- ============================================================================
+-- ============================================================================
+-- END OF THE PROVISIONAL BLOCK (Appendix D, Sidecar Registrar Records).
+--   The ten types above, EntryFieldValue to ServiceTemplateRecord, are provisional.
+--   Nothing below this banner is provisional under RL-JGDMS-0195.
+-- ============================================================================
+-- ============================================================================
+
+-- ============================================================================
 -- EntryRep-v2 amendment (JGDMS-STD-006-Appendix-EntryRep-v2-DRAFT.md, section A.1).
+-- STATUS: freeze decision 18. Whether the amendment is an integral part of 1.0 is
+-- not yet ruled by the operator (spec section 10, item 28). The three types below
+-- and the three ceilings maxSchemaTable, maxSlicePayload and maxBodyBytes are
+-- conditional on that decision. They are not part of the PROVISIONAL block above.
 -- Added by the 2026-11-29 freeze edit pass (review finding X5: these productions were
 -- absent from the module). Grammar only: the decode rules of amendment sections A.2,
 -- A.4 and A.9 (strict ascending order of the computed digest, completeness, no
@@ -878,7 +905,7 @@ SchemaEntry ::= SEQUENCE {
 FieldSlice ::= CHOICE {
     absent  [0] IMPLICIT NULL,
     value   [1] IMPLICIT SEQUENCE {
-        valueSchemaDigest  OCTET STRING (SIZE(0..32)),
+        valueSchemaDigest  OCTET STRING (SIZE(0 | 32)),   -- exactly 0 or exactly 32 octets
         payload            OCTET STRING (SIZE(0..maxSlicePayload))
     }
 }
@@ -915,8 +942,9 @@ maxDedupTableBytes         INTEGER ::= 1048576  -- sum of stored chain bytes per
 -- once: wire bytes 8F 01 01 for version 1 (this appendix). A stream not
 -- beginning with it, a duplicate, a content length != 1, or an unknown version
 -- octet is a hard reject; there is no unversioned form. Tag [15] is the next
--- free object-stream item tag after [0]-[14] (STD-008 section 15.2/15.2.1;
--- registration there pending, Appendix C section C.13.3 item 2).
+-- free object-stream item tag after [0]-[14]. The item tags are registered in
+-- spec section 7.9 and 7.9.1 (moved from STD-008 section 15.2/15.2.1 by
+-- RL-JGDMS-0254), and [15] itself in spec section 7.9.2.
 StreamFormatVersion ::= [15] IMPLICIT OCTET STRING (SIZE(1))
 
 streamFormatVersion1 StreamFormatVersion ::= '01'H

@@ -424,6 +424,16 @@ OK 78 types
 The expected output is therefore now `OK 62 types` (STD-006 alone) and `OK 78 types`
 (both modules).
 
+**What the counts include.** Both counts include types that are not in the frozen 1.0
+core. Of the 62 STD-006 types, 10 are the provisional Appendix D types (`EntryFieldValue`,
+`EntryRecord`, `JeriEndpointRecord`, `TypeDescriptor`, `OperationDescriptor`,
+`ServiceSpecRecord`, `ProxyDescriptor`, `ServiceItemRecord`, `EntryTemplate`,
+`ServiceTemplateRecord`; RL-JGDMS-0195), and 3 are the EntryRep-v2 types (`EntryRepV2Body`,
+`SchemaEntry`, `FieldSlice`), whose status is freeze decision 18, not yet ruled. That
+leaves 49 types that are neither provisional nor conditional (62 − 10 − 3). The 10 and the
+3 were counted with `grep` between the module's banners; the tool prints only the total. A
+count of 62 is therefore not evidence about the size of the frozen core.
+
 **The count was predicted before the run** (in the commit message of `b6c0b2ee7`):
 type assignments counted by `grep -c -E '^[A-Z][A-Za-z0-9]* +::='` were 59 before the
 edit pass (equal to the recorded 59) and 62 after (+3: `EntryRepV2Body`, `SchemaEntry`,

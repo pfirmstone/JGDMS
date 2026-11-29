@@ -175,8 +175,11 @@ ServiceTemplateRecord ::= SEQUENCE {
 
 ## D.4 Open items (this appendix is not frozen)
 
-These items are recorded, not decided. None blocks STD-006 1.0, because this appendix is
-outside the frozen core (RL-JGDMS-0195).
+These items are recorded, not decided. This appendix is outside the frozen core
+(RL-JGDMS-0195), so none of them blocks STD-006 1.0, with one exception. The core record
+`UnicastResponseRecord` (STD-006 §7.7.8) has a field of type `ProxyDescriptor` (§D.2). It
+cannot freeze ahead of its own field type, so the status of `ProxyDescriptor` does block
+that one core record until the operator rules (STD-006 §10, item 25).
 
 1. **Array-valued `EntryWireField` (freeze decision 11).** Undecided. The decisions board
    of 2026-11-20 found the premise "the built `SchemaGenerator` rejects arrays" false: it
@@ -189,3 +192,11 @@ outside the frozen core (RL-JGDMS-0195).
 4. **Duplicates in the `SET OF` fields.** `attributes` and `attributeTemplates` are
    octet-sorted. Whether a duplicate element is accepted has not been ruled.
 5. **Code.** No Java code reads or writes these records. They freeze when code exists.
+6. **A zero-field entry cannot be encoded.** `EntrySchemaRecord.fields` is
+   `SIZE(0..maxFields)` (STD-006 §7.7.1), so a schema with no fields is valid. But
+   `EntryRecord.fieldValues` and `EntryTemplate.fieldValues` are `SIZE(1..maxFields)`, so no
+   record or template of that schema can be written. Either the lower bound becomes 0, or
+   the text says that a zero-field entry is refused. Not decided.
+7. **`EntryFieldValue` is an untagged `CHOICE`, and `present` is never checked for canonical
+   form.** A proposed fix is in STD-006 §10, item 32, marked [PROPOSED - operator]. Nothing
+   in §D.1 was changed for it.

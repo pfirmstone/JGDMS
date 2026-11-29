@@ -16,6 +16,16 @@ this is a latent bug in the existing formats. New §8.4 documents the OID namesp
 distinction. §10 item 4 promoted to a pre-implementation blocker. §15.5 cascade
 changes table updated.
 
+**Correction, 2026-11-29 (RL-JGDMS-0255, freeze decision 20, option (b)).** The signer's
+leaf certificate does **not** travel in the multicast announcement. The announcement
+carries a **certificate reference**: the digest of the signer's DER-encoded leaf
+certificate (`signerCertRef` in STD-006 §7.7.7). The verifier fetches the certificate over
+an authenticated connection, checks that its digest equals the reference, and discards the
+announcement otherwise. §2.1, §3, §5, §5.1, §5.2, §5.3, §8.5 and §10 item 6 below are
+corrected to say so. How the certificate is fetched is not defined yet (STD-006 §10,
+item 23), so the code samples below are not complete for that step. STD-006 §7.7.7 is the
+authority; where this document differs from it, STD-006 is right.
+
 **Prepared from:** Extended architectural discussion with Peter Firmstone,
 session context `Discussion_with_Claude_about_Subjects_Access_Control_Architecture
 _and_DER_JERI_AtomicSerial.txt`.
@@ -91,13 +101,17 @@ model is:
   from `SpiffeCredentialManager`).
 - Verification is PKIX chain validation against the CA cert, not direct lookup of
   the leaf cert.
-- The signer's leaf certificate must therefore travel with the multicast packet
-  so the verifier can validate the chain.
+- The verifier therefore needs the signer's leaf certificate to validate the chain.
+  The certificate does **not** travel in the multicast packet (RL-JGDMS-0255). The
+  packet carries a certificate reference, the digest of the leaf certificate, and the
+  verifier fetches the certificate over an authenticated connection.
 
 This means the multicast packet format for the SHA256withECDSA format is slightly
-different from DSA/RSA: it includes the encoded leaf certificate alongside the
-X500Principal name and signature. The verifier reconstructs the chain and validates
-it against the SPIRE trust bundle. **See §5.1 for the updated packet structure.**
+different from DSA/RSA: it includes the certificate reference alongside the
+X500Principal name and signature. The verifier fetches the certificate, checks that
+its digest equals the reference (and discards the announcement if it does not),
+then validates the chain against the SPIRE trust bundle. **See §5.1 for the updated
+packet structure.**
 
 ### 2.2 SVID rotation has no impact when trust is CA-based
 
@@ -178,8 +192,8 @@ jgdms-discovery-providers/src/main/java/
   spiffe/
     internal/
       SpiffeX500Provider.java    — NEW: extends X500Provider; CA-based trust
-      SpiffeMulticastClient.java — NEW: extends X500Client; reads cert from packet
-      SpiffeMulticastServer.java — NEW: extends X500Server; writes cert into packet
+      SpiffeMulticastClient.java — NEW: extends X500Client; reads the cert reference (digest) from the packet, fetches the cert
+      SpiffeMulticastServer.java — NEW: extends X500Server; writes the cert reference (digest) into the packet
     sha256withecdsa/
       Constants.java             — NEW: spiffe.SHA256withECDSA format constants
       Client.java                — NEW: MulticastClient wrapper
@@ -271,8 +285,9 @@ references differ.
 
 This is the architecturally significant phase. `SpiffeX500Provider` replaces the
 static trust-store cert lookup with PKIX CA-chain validation against the SPIRE
-trust bundle. `SpiffeMulticastServer` and `SpiffeMulticastClient` add the leaf
-certificate to the packet so receivers can validate the chain.
+trust bundle. `SpiffeMulticastServer` and `SpiffeMulticastClient` add a reference to
+the leaf certificate (its digest) to the packet. Receivers fetch the certificate over
+an authenticated connection and then validate the chain (RL-JGDMS-0255).
 
 Both `spiffe.SHA256withECDSA` and `spiffe.SHA512withECDSA` share the same
 `SpiffeX500Provider`, `SpiffeMulticastClient`, and `SpiffeMulticastServer`
@@ -285,18 +300,24 @@ The standard X500 packet is:
 [4B: data length][plaintext data...][principal name UTF-8][signature DER]
 ```
 
-For SPIFFE we need to include the signer's leaf certificate so the verifier can
-validate the chain. The updated packet for the SPIFFE format adds the DER-encoded
-leaf certificate after the principal name:
+For SPIFFE the verifier needs the signer's leaf certificate to validate the chain.
+The packet does not carry the certificate (RL-JGDMS-0255). It carries a certificate
+reference, the digest of the DER-encoded leaf certificate, after the principal name:
 
 ```
 [4B: data length][plaintext data...][principal name UTF-8]
-[2B: cert length][cert DER bytes][signature DER]
+[certificate reference: digest of the leaf cert][signature DER]
 ```
 
+The byte layout of the reference in this packet form is not defined here. In the DER
+form it is `signerCertRef [0] IMPLICIT DigestValue` (STD-006 §7.7.7), and the digest
+algorithm must be in the STD-006 §4.3 allow-list.
+
 This changes the `SigningBufferFactory` behaviour. The `SpiffeMulticastServer`
-(announcement encoder) must write the cert; the `SpiffeMulticastClient`
-(announcement decoder) must read and validate it.
+(announcement encoder) must write the reference. The `SpiffeMulticastClient`
+(announcement decoder) must read it, fetch the certificate over an authenticated
+connection, check that the certificate's digest equals the reference, and discard
+the announcement if the fetch fails or the digest differs.
 
 **Note**: This is a format-level change, not in the existing `X500Provider` base.
 Create `SpiffeMulticastServer`/`SpiffeMulticastClient` as subclasses that override
@@ -338,12 +359,17 @@ public abstract class SpiffeX500Provider extends X500Provider {
      * Overrides X500Provider.getCertificate() to use PKIX chain validation
      * against the SPIRE trust bundle rather than direct trust store lookup.
      *
-     * The leaf certificate arrives in the multicast packet (written by
-     * SpiffeMulticastServer). This method validates it against the trust bundle
-     * and returns it if valid.
+     * The leaf certificate does NOT arrive in the multicast packet (RL-JGDMS-0255).
+     * The packet carries a reference to it (its digest, written by
+     * SpiffeMulticastServer). The caller fetches the certificate over an
+     * authenticated connection and checks its digest against the reference BEFORE
+     * calling this method. This method validates the fetched certificate against
+     * the trust bundle and returns it if valid.
      *
      * @param principal the signer's X500Principal (from the packet)
-     * @param leafCert  the signer's leaf certificate (from the packet)
+     * @param leafCert  the signer's leaf certificate (fetched over an authenticated
+     *                  connection; its digest already checked against the reference
+     *                  in the packet)
      * @return the validated leaf certificate, or null if validation fails
      */
     protected Certificate validateSpiffeCert(X500Principal principal,
@@ -401,24 +427,31 @@ whether it is a functional interface or has multiple methods.
 ### 5.3 SpiffeMulticastServer and SpiffeMulticastClient
 
 These classes need to:
-- Write/read the leaf certificate bytes in the packet (§5.1 packet structure)
+- Write/read the certificate reference (the digest of the leaf certificate) in the
+  packet (§5.1 packet structure). The certificate itself is never in the packet
+  (RL-JGDMS-0255).
+- On the client: fetch the certificate over an authenticated connection, check that
+  its digest equals the reference, and discard the announcement if the fetch fails
+  or the digest differs. There is no fallback to an unauthenticated fetch.
 - Call `validateSpiffeCert(principal, leafCert)` instead of `getCertificate(p)`
 
-Override the `sign()` path in `SigningBufferFactory` to also write the leaf cert.
-Override the `decodeMulticastAnnouncement`/`decodeMulticastRequest` to read the
-cert before reading the signature.
+Override the `sign()` path in `SigningBufferFactory` to also write the reference.
+Override the `decodeMulticastAnnouncement` to read the reference before reading the
+signature. (The multicast **request** still carries the certificate itself in
+STD-006 §7.7.7; whether it also moves to a reference is not ruled, STD-006 §10
+item 23.)
 
 The `maxSignatureLength` in the `BufferInfo` reservation arithmetic must also
-account for `2 + maxCertLength` bytes. P-256 leaf certs are typically 400–600 bytes.
-Use a configurable `MAX_CERT_LEN` constant (e.g. 1024 bytes) and validate
-at read time.
+account for the length of the reference: a digest, 32 bytes for SHA-256, plus its
+framing. It no longer has to hold a 400–600 byte certificate.
 
-**Important**: The standard Jini multicast datagram is limited. Check that the
-packet fits within the configured datagram buffer size with the extra cert bytes.
-For small UDP MTUs (~1500 bytes) this may be tight. Consider whether the cert
-should only be included on the FIRST announcement after a rotation, with subsequent
-announcements omitting it (relying on the verifier's cert cache). Flag this as
-an [OPEN] if MTU constraints are an issue.
+**MTU: decided.** The standard Jini multicast datagram is limited, and a leaf
+certificate in every announcement would have been tight for small UDP MTUs
+(~1500 bytes). The operator chose a certificate reference plus a fetch
+(RL-JGDMS-0255, freeze decision 20, option (b)). The other two options, the
+certificate on the first announcement only and a minimum MTU, are not adopted.
+The fetch itself is still open: the connection, endpoint and request are not
+defined, and the bounds on fetching are not defined (STD-006 §10, item 23).
 
 ---
 
@@ -614,10 +647,11 @@ correct by RFC 5480 and is not affected by what the existing formats do.
 ### 8.5 `MAX_SIGNATURE_LEN` arithmetic in SigningBufferFactory
 
 `BufferInfo` in `X500Provider` reserves `principalName.length + maxSignatureLength`
-bytes at the tail of each datagram buffer. For the SPIFFE format with an inline
-cert, the reservation must grow to `principalName.length + maxCertLength + 2 +
-maxSignatureLength`. P-256 certs are typically 400–600 bytes; use 1024 as a safe
-maximum and verify it fits within the datagram MTU with a header space check.
+bytes at the tail of each datagram buffer. The SPIFFE announcement carries a
+certificate reference (a digest), not an inline certificate (RL-JGDMS-0255), so
+the reservation grows only by the length of the reference and its framing:
+`principalName.length + certRefLength + maxSignatureLength`. Verify it fits
+within the datagram MTU with a header space check.
 
 ### 8.6 Revocation must be disabled for PKIX validation
 
@@ -666,8 +700,8 @@ the service's policy file. Confirm the policy grant for
 | 1b | `spiffe/sha512withecdsa/Constants.java` | Trivial | Nothing |
 | 2a | `SpiffeX500Provider.validateSpiffeCert()` + `refreshTrustBundle()` | Medium | SECURITY_MODEL.md §8.3 |
 | 2b | `SpiffeX500Provider` `SvidRotationListener` registration | Low | 2a |
-| 2c | `SpiffeMulticastServer` — cert-carrying announcement/request encoder | Medium | 2a |
-| 2d | `SpiffeMulticastClient` — cert-reading/validating announcement decoder | Medium | 2a |
+| 2c | `SpiffeMulticastServer` — announcement encoder that carries a certificate reference (digest), not the certificate (RL-JGDMS-0255); request encoder | Medium | 2a |
+| 2d | `SpiffeMulticastClient` — announcement decoder that reads the reference, fetches the certificate over an authenticated connection, checks its digest and validates it | Medium | 2a |
 | 2e | `spiffe/sha256withecdsa/Client.java`, `Server.java` wrappers | Trivial | 1a, 2c, 2d |
 | 2f | `spiffe/sha512withecdsa/Client.java`, `Server.java` wrappers | Trivial | 1b, 2c, 2d |
 | 2g | Integration test: both formats announce/decode round-trip with PKIX | High | 2e, 2f |
@@ -714,8 +748,10 @@ needs updating before any credential-dependent code can be tested.
 5. **SPIFFE Subject DN in SPIRE config** — document the SPIRE registration entry
    format ensuring SVIDs include a non-empty Subject DN.
 
-6. **Datagram MTU constraint** — measure actual P-256 and P-384 SVID cert sizes.
-   Verify cert + principal name + signature fits within the configured datagram buffer.
+6. **Datagram MTU constraint** — DECIDED (RL-JGDMS-0255): the announcement carries a
+   certificate reference (digest), not the certificate. Verify reference + principal
+   name + signature fits within the configured datagram buffer. Still open: how the
+   certificate is fetched (STD-006 §10, item 23).
 
 7. **`UnicastResponse` construction from pre-built proxy stub** — confirm whether
    a subtype is needed for the `JeriEndpointRecord` client path.

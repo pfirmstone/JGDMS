@@ -102,7 +102,8 @@ SchemaEntry ::= SEQUENCE {
 FieldSlice ::= CHOICE {
     absent  [0] IMPLICIT NULL,                       -- entry-null field OR template wildcard (§A.4.5).
     value   [1] IMPLICIT SEQUENCE {
-        valueSchemaDigest  OCTET STRING (SIZE(0..32)),  -- the value's runtime class-chain leaf digest,
+        valueSchemaDigest  OCTET STRING (SIZE(0 | 32)), -- exactly 0 or exactly 32 octets (§A.6):
+                                                        -- the value's runtime class-chain leaf digest,
                                                         -- OR a 0-length OCTET STRING when the value has
                                                         -- no @AtomicSerial class in its hierarchy
                                                         -- (String/boxed/byte[]/enum/collection/bare
@@ -260,10 +261,11 @@ that don't implement RemoteMethodControl should be rejected").** The one rule ap
 `@AtomicSerial` object, an array element and a collection element. A dynamic proxy is admitted
 only if it implements `RemoteMethodControl` and is none of the refused kinds above; every
 other proxy is refused at encode and at decode. The decode check is enforced by a **walk of
-the schema** (class-free, in the same pass as the payload checks of §A.9, items 11 to 14)
+the schema** (class-free, in the same pass as the payload checks of §A.9, items 11 to 13)
 that covers the proxy **carrier record** (`DerProxySerializer`) as well as the `[8]`
 object-stream tags, because a nested proxy can reach the decoder through the carrier record
-and not through a top-level `[8]` item.
+and not through a top-level `[8]` item. The walk follows bytes the sender chose, to every
+depth. The bounds on its depth and element counts are not stated yet (§A.13, item 10).
 
 ### A.4.3 REJECTED TRAP — no chain-relative references in payloads
 
@@ -472,9 +474,10 @@ A conformant `EntryRepV2Body` decoder MUST reject, before acting on any partial 
     is EXCLUDED from matching (§A.4.6), this is the ONLY structural defence in the decoded
     body against a positional / class-confusion shift, and a decoder MUST reject a mismatch
     LOUDLY. (Normative in §A.8; enumerated here so a decoder implemented from §A.9 alone does
-    not omit it.) With the outer identity fields dropped (§A.11), the body's own chain is
-    the only statement of the entry's class, so this guard no longer compares the body with
-    itself alone.
+    not omit it.) This guard compares the body with its own chain. That is now sufficient:
+    with the outer identity fields dropped (§A.11) there is no outer copy of the identity
+    that could disagree with the body, so the body's own chain is the only statement of the
+    entry's class.
 11. **Payload is exactly one item (payload canonicity).** A `value` slice's `payload` that is
     empty, or carries a trailing item or any trailing octets after its one item.
 12. **Wrong shape for an empty `valueSchemaDigest`.** The payload's item must be a
@@ -484,14 +487,29 @@ A conformant `EntryRepV2Body` decoder MUST reject, before acting on any partial 
 13. **Wrong shape for a 32-byte `valueSchemaDigest`.** The payload must be one
     hierarchy-wrapper `SEQUENCE` (§7.8) whose per-class `SEQUENCE` count equals the length of
     the chain that digest names, checked class-free (no object is constructed to check it).
-14. **A `valueSchemaDigest` equal to the `entrySchemaDigest`** unless the two chains are
-    byte-identical.
+14. *(Withdrawn 2026-11-29: not a check on the body.)* The earlier text rejected "a
+    `valueSchemaDigest` equal to the `entrySchemaDigest` unless the two chains are
+    byte-identical". Inside the body that test can never fail. A digest names exactly one
+    `schemaTable` entry (§A.2, items 1 to 3), and a digest fixes its whole chain through the
+    `parentSchemaHash` links (§A.2, item 5). So an equal digest names the same `chainBytes`,
+    and there is no second chain to compare. The two chains that can differ are:
+    (a) the chain the slice names, and (b) the chain that belongs to the class of the value.
+    Chain (b) is known only to a layer that has the class, so the comparison is not
+    class-free and is not part of this list. The layer that has the class makes it: the
+    field-value decode (§A.12) admits the class that chain (a) names into the declared type
+    of the field before it constructs anything, and fails closed if the class is not
+    admissible. The 2026-11-20 review ran this case as probe P6 (a slice that names the
+    entry's own chain): the body decoded, and the value decode failed closed at class
+    admission. The admission rule itself is in STD-008 §16 and §17.1.1 (§A.13, item 12).
 
-Items 11 to 14 are normative text only: they change no valid encoding. They close the
+Items 11 to 13 are normative text only: they change no valid encoding. They close the
 decode-side holes the 2026-11-20 review ran against the code (a trailing item, a second
 shape of an `@AtomicSerial` value, a second null, an empty or garbage payload): such inputs
 decode to a value that no template can byte-match, and a frozen leniency is permanent. A
 class-free canonical re-encode check is RECOMMENDED as the implementation of items 11 to 13.
+
+Every check in this list is class-free. To make it, a decoder does not load, initialise or
+construct any class that the body names.
 
 A decoder MUST NOT attempt to reconstruct the entry, run `matches()`, or index the
 entry from a body that fails any of the above.
@@ -529,7 +547,10 @@ entry's `id` and the `body` itself.
    schema digest are **derived by the decoder from the verified body chain**: the chain the
    body's `entrySchemaDigest` names, after §A.2 and §A.9 have passed. This applies at the
    `GetArg` decode and at `restore`. A forged identity cannot be represented, because there is
-   no second copy of the identity to disagree with the body.
+   no second copy of the identity to disagree with the body. "Verified" here means that the
+   chain is consistent with itself (§A.2, §A.9). It does not mean that the class exists or
+   that its name is true: the store holds no class to compare with. A derived class name is
+   a label the sender stated. Matching rests on digests (item 2), never on a name alone.
 2. **Match precondition.** A template is compared with a candidate only if the template is
    match-any, or the template's `entrySchemaDigest` equals the digest of one record in the
    candidate's chain (so a superclass template can match a subclass candidate; this is why
@@ -547,6 +568,17 @@ carries the loader and the integrity setting. The board noted that `ResolutionCo
 (jgdms-der) cannot be that parameter's type, because the module that holds the SPI
 (jgdms-platform) does not depend on it, so a platform-level type is needed. Version 2 has no
 per-entry and no per-field codebase (§A.11; STD-006 §8.3).
+
+**Who wrote the value.** A space relays entries that other clients wrote. The reader
+authenticates the space, not the writer of an entry. So every field value is input from an
+unknown party, whatever trust the reader places in the space. The class named by a value's
+chain is the writer's choice among the classes the assigned loader can see. The defences
+are the ones every `@AtomicSerial` decode has: class admission into the declared field type
+before construction, the `DeSerializationPermission("ATOMIC")` gate, and the class's own
+`check(GetArg)` (STD-006 §3.12, fence 2).
+
+**No default loader.** What the decode does when the endpoint supplies no loader or no
+integrity setting is not stated. A proposed rule is in §A.13, item 11.
 
 ## A.13 Open points (not decided; none is applied above)
 
@@ -572,3 +604,35 @@ per-entry and no per-field codebase (§A.11; STD-006 §8.3).
    wiring obligation. Whether it is now done in the code was not checked.
 8. **`schemaTable` size.** §A.1 admits `SIZE(0..maxSchemaTable)`, but the entry chain is
    always required, so the table is never empty (review F13). Not changed.
+9. **Code-only follow-ups (Fable seat F4, F11 and F12 of the 2026-11-20 review,
+   `J:/entryrep-v2-review-2026-11-20/SYNTHESIS.md`).** These need a code change and no change
+   to this text. They are listed so that they are not lost. Their state in the code today
+   was not re-checked in this pass.
+   - **F4:** on the empty-digest arm the object is constructed before the declared-type
+     check runs. A defence layer is lost; the review showed no harmful payload.
+   - **F11:** `restore()` has no version probe, and it accepts a null body silently. §A.8
+     requires a loud refusal.
+   - **F12:** the encoder can emit a body that its own decoder refuses.
+10. **[PROPOSED - operator] Bounds of the class-free payload walk (§A.4.2, §A.9 items 11 to
+    13).** The walk follows sender-chosen bytes to every depth, on the store, before any
+    class is involved. §A.6 lists no depth bound and no element-count bound for it. A
+    payload of 1 MiB has room for many thousands of nested levels, and an earlier board
+    review overflowed a decoder's stack with about 5000 (Board Reviewer Guidance, G13). This
+    is inferred from the sizes; no walker exists yet to run it against. Proposed: the walk
+    counts depth exactly as the
+    class-bearing decode does and rejects at `maxNesting` (16); it rejects a collection or
+    array of more than `maxCollection` elements; it rejects before it descends or
+    allocates. These are the existing STD-006 §4.5 ceilings, applied to the walk. Not
+    decided, and not applied above.
+11. **[PROPOSED - operator] No default loader (§A.12).** §A.12 says the decode uses the
+    loader and integrity setting the endpoint assigned and never the thread-context loader.
+    It does not say what happens when none was assigned. Proposed: if the loader or the
+    integrity setting is missing, the decode fails. It does not fall back to the
+    thread-context loader, to the codec's own loader, or to a null (bootstrap) loader, and a
+    missing integrity setting is never read as "integrity not required". Not decided, and
+    not applied above.
+12. **The defence for the withdrawn §A.9 item 14 rests on a rule that is not frozen.** A
+    slice that names a chain which is not the chain of its value's class (review probe P6)
+    is stopped by class admission at field-value decode. That admission rule is in STD-008
+    §16 and §17.1.1, which wait for decisions D5 to D10. If those decisions change the
+    admission rule, this case must be looked at again. Nothing is decided here.
