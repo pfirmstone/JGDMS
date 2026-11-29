@@ -1457,7 +1457,7 @@ After the migration window, JOSS is removed from the wire entirely:
 - New and migrated deployments are DER-only; there is no `WireFormat.JAVA` negotiation to
   attack.
 - The SCAP `AtomicSerialComplianceVisitor` already flags non-`@AtomicSerial` classes as
-  `DANGEROUS` — precisely the classes that cannot ride the DER path — so the deprecation
+  `NON_COMPLIANT` — precisely the classes that cannot ride the DER path — so the deprecation
   pressure and the safety pipeline point the same way.
 - The Atomic-JOSS engine is retained **read-only** solely to migrate 3.X-persisted state
   (JOSS-atomic streams, recognised by their `0xAC 0xED` magic vs DER's `0x30`). It belongs in
@@ -1928,7 +1928,15 @@ carries only `codebaseUrls`. The rule below fixes all three points. It is normat
 operator has not ruled it, so it is marked **[PROPOSED - operator]** and listed in §10,
 item 22.
 
-A `SAFE` verdict is not a guarantee against malicious code: SCAP is meant to catch
+**`VerdictType` constants (RL-JGDMS-0271, 2026-11-29).** The constants are `COMPLIANT`,
+`NON_COMPLIANT` and `INCONCLUSIVE`. They replace `SAFE`, `DANGEROUS` and `INCONCLUSIVE`.
+The rename was made before the 1.0 freeze and carries no alias, because the constant name
+is what `RegistryVerdict.verdict` carries and signs (§7.4.1). Source at trunk `672ad0b5d` or
+earlier, including `66ab63b67` (the pin of the "As built" paragraph below), uses the old
+names. A condemnation of a digest is a separate state and not a `VerdictType` value
+(RL-JGDMS-0271); naming and modelling it is a separate change.
+
+A `COMPLIANT` verdict is not a guarantee against malicious code: SCAP is meant to catch
 vulnerabilities that unintended developer error creates, and defence against deliberately
 malicious code is the job of system isolation (RL-JGDMS-0270).
 
@@ -1949,23 +1957,23 @@ malicious code is the job of system isolation (RL-JGDMS-0270).
 >    - Every other URL carries no key. An `httpmd:` URL whose algorithm is outside the
 >      allow-list (`md5`, `sha1`, and so on) carries no key.
 > 3. **Binding, by valence.**
->    - A `SAFE` verdict binds exactly one key, as built (`bindsContentHash` requires exactly
+>    - A `COMPLIANT` verdict binds exactly one key, as built (`bindsContentHash` requires exactly
 >      one URL): its `codebaseUrls` has exactly one entry and that entry carries a key. A
->      `SAFE` verdict with no key, with a keyless entry, or with more than one entry
+>      `COMPLIANT` verdict with no key, with a keyless entry, or with more than one entry
 >      **binds no artifact**.
 >    - A condemnation whose entries all carry keys condemns each of those keys.
 >    - A condemnation with any keyless entry: the operator chooses. Either the registry
 >      rejects it, or it keeps the URL association as a deny-only measure.
-> 4. **The default is "not safe".** A record that binds no artifact MUST NOT be applied as
->    `SAFE` to any code. The absence of a verdict for a digest is not `SAFE`, and neither
->    is a verdict name the verifier does not know. `SAFE` is applied only when the signature
->    verifies, the verdict name is exactly `SAFE`, and the record's key equals the digest
+> 4. **The default is "not `COMPLIANT`".** A record that binds no artifact MUST NOT be applied as
+>    `COMPLIANT` to any code. The absence of a verdict for a digest is not `COMPLIANT`, and neither
+>    is a verdict name the verifier does not know. `COMPLIANT` is applied only when the signature
+>    verifies, the verdict name is exactly `COMPLIANT`, and the record's key equals the digest
 >    the verifier computed.
 > 5. **Condemnations.** A condemnation needs a key too. The party that reports a crash
 >    (`VerdictRegistryImpl.reportCrash`) or a pinning event
 >    (`VerdictRegistryImpl.reportPinning`, with the `PinningReport` built by
 >    `JfrTelemetryServiceImpl`) MUST state the key of the code it condemns. A
->    `CrashReport`, `PinningReport` or `DANGEROUS` verdict with a keyless entry is the case
+>    `CrashReport`, `PinningReport` or `NON_COMPLIANT` verdict with a keyless entry is the case
 >    that point 3 leaves to the operator.
 >
 > **Scope.** The rule applies on the verdict path: where a verifier asks a verdict registry
@@ -1975,27 +1983,27 @@ malicious code is the job of system isolation (RL-JGDMS-0270).
 
 **Why this form.** The shortest rule that fails closed is: the key is an allow-listed
 digest of the raw jar bytes; a digest outside the allow-list keys nothing; a record with no
-key is never `SAFE`. Points 1, 3 and 5 go further, for these reasons.
+key is never `COMPLIANT`. Points 1, 3 and 5 go further, for these reasons.
 
 - Point 1 makes the verifier's own measurement the key. A digest read from a URL was
   written by whoever wrote the URL.
-- Point 3 answers "which of two digests is the key" for `SAFE`: a `SAFE` verdict binds
+- Point 3 answers "which of two digests is the key" for `COMPLIANT`: a `COMPLIANT` verdict binds
   exactly one key, so the question never has to be answered. It also keeps a plain URL out
-  of a keyed `SAFE` record, where an implementation could read it as a second, URL-keyed
+  of a keyed `COMPLIANT` record, where an implementation could read it as a second, URL-keyed
   statement. A condemnation may name several keys, and each is condemned.
 - Point 5 stops a condemnation attaching to a name. Without it, a crash report or a
   pinning report with no digest is either stored under a URL, which the ruling excludes, or
   dropped without a trace.
 
-**As built (trunk `66ab63b67`; read in this pass, nothing was run).** `SAFE` verdicts
+**As built (trunk `66ab63b67`; read in this pass, nothing was run).** `COMPLIANT` verdicts
 already bind exactly one `urn:sha256` key, while URL-keyed condemnations exist on the crash
-and pinning paths. The registry issues a hash-keyed `SAFE` verdict with the single entry
+and pinning paths. The registry issues a hash-keyed `COMPLIANT` verdict with the single entry
 `urn:sha256:<hex>`. The client accepts it only if that entry is its whole URL set and the
 hash is the one the client computed, and the client refuses the codebase when the registry
 has no verdict for that hash. When no registry is configured, `resolve()` loads code with
 no verdict check (Scope, above). Point 2 for `httpmd:`, the keyless-condemnation case of
 point 3, and point 5 are **not** what the code does today: `reportCrash` and
-`reportPinning` store `DANGEROUS` under the URL set, and the stores and listeners listed in
+`reportPinning` store `NON_COMPLIANT` under the URL set, and the stores and listeners listed in
 §10, item 22 hold it by that key. No `src/main` code constructs a `CrashReport` today (a
 search for `new CrashReport(` finds only tests).
 
@@ -2057,6 +2065,9 @@ CrashReportTBS ::= SEQUENCE {
   Because the constant name is what is signed, a constant of `ClinitVerdict`,
   `AtomicSerialVerdict`, `ConstrainableProxyVerdict` or `VerdictType` MUST NOT be
   renamed, since a rename makes every stored signature over the old name fail to verify.
+  The rule holds from the 1.0 freeze. `VerdictType` was renamed once before it, `SAFE` to
+  `COMPLIANT` and `DANGEROUS` to `NON_COMPLIANT` (RL-JGDMS-0271); SCAP is unreleased
+  (§10, item 6), so no signature over an old name needs to verify.
 - The per-class `className` in `JarAnalysisReportTBS` is `classNames[i]`. A
   `ClassAnalysisResult` whose own `className` differs from the paired `classNames[i]`
   is rejected (at construction and on decoding), so no unsigned name is carried. A
@@ -3376,7 +3387,7 @@ stream that any intermediary could have substituted.
 
 `PreferredProxyCodebaseProvider` receives this URL list, downloads the JARs,
 and submits them to the VerdictRegistry before constructing any class loader.
-`LoadClassPermission` is granted (via `DynamicPolicyProvider`) only after a `SAFE`
+`LoadClassPermission` is granted (via `DynamicPolicyProvider`) only after a `COMPLIANT`
 verdict is confirmed, and only for a JAR whose SHA-256 matches a policy `DigestGrant`
 entry. The URL is a locator; the SHA-256 is the security-relevant identity.
 
@@ -3674,12 +3685,12 @@ Consolidated list of every **[OPEN]** above, for the next working session:
        or `PinningReport` takes its key from `codebaseUrls`, where only `urn:sha256:<hex>`
        and an allow-listed `httpmd:` digest carry one, and an `httpmd:` digest outside the
        allow-list keys nothing;
-    3. by valence: a `SAFE` verdict binds exactly one key, as built (`bindsContentHash`
+    3. by valence: a `COMPLIANT` verdict binds exactly one key, as built (`bindsContentHash`
        requires exactly one URL); a condemnation whose entries all carry keys condemns each
        key; for a condemnation with any keyless entry the operator chooses, either to reject
        it or to keep the URL association as deny-only;
-    4. a record that binds no artifact MUST NOT be applied as `SAFE`, and no verdict is not
-       `SAFE`;
+    4. a record that binds no artifact MUST NOT be applied as `COMPLIANT`, and no verdict is not
+       `COMPLIANT`;
     5. a condemnation needs a key too, whether it comes from a crash report or from a
        pinning report.
 
@@ -3688,22 +3699,22 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     rule does not reach that case.
 
     What the code does today (trunk `66ab63b67`; read in this pass, not run):
-    - `SAFE` verdicts already bind exactly one `urn:sha256` key
+    - `COMPLIANT` verdicts already bind exactly one `urn:sha256` key
       (`VerdictRegistryImpl.issueHashVerdict`, `PreferredProxyCodebaseProvider.bindsContentHash`
       and `checkVerdictForJar`).
     - The `httpmd:` handler takes any name that `MessageDigest.getInstance` accepts, so
       `md5` passes (`net.jini.url.httpmd.Handler`).
     - URL-keyed condemnations exist on two paths. A `CrashReport` is URL-keyed: the registry
-      stores `DANGEROUS` under the URL set, then condemns every content hash that an engine
-      report listed under one of those URLs, and forces `DANGEROUS` on the next hash
+      stores `NON_COMPLIANT` under the URL set, then condemns every content hash that an engine
+      report listed under one of those URLs, and forces `NON_COMPLIANT` on the next hash
       reported under a condemned URL (`VerdictRegistryImpl.reportCrash`,
       `condemnHashesForUri`, `submitReport`). The pinning path does the same:
       `VerdictRegistryImpl.reportPinning` takes a `PinningReport` (built by
-      `JfrTelemetryServiceImpl`) and stores `DANGEROUS` under its URL set. The URL in an
+      `JfrTelemetryServiceImpl`) and stores `NON_COMPLIANT` under its URL set. The URL in an
       engine report is the unsigned `AnalysisRequest.originalUri` (`JarAnalyzer`). So a URL
       that someone attached to a good artifact can condemn it, and the same bad bytes under
       a new URL are not condemned.
-    - The stores that hold a URL-keyed `DANGEROUS` verdict are: `publishedVerdicts` and its
+    - The stores that hold a URL-keyed `NON_COMPLIANT` verdict are: `publishedVerdicts` and its
       `PublishedVerdictRecord` persistence, which is replayed at recovery;
       `ReadReplicaVerdictRegistry.storeVerdict`, which keeps any verdict that is not a single
       `urn:sha256` entry under the URL key; `getVerdict(Set<Uri>)`, which looks a verdict up
@@ -3819,12 +3830,12 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     compression name. No number is chosen here.
 34. §7.4 — **[PROPOSED - operator] Replay of an old verdict.** A `RegistryVerdict` carries a
     `timestamp`, but STD-006 states no freshness or precedence rule. A signed verdict is
-    self-contained, so a relay, a replica or a cache can present an old `SAFE` after the
-    registry has issued `DANGEROUS` for the same key. As built, the client's maximum
-    verdict age is off unless a property sets it, and the registry keeps `DANGEROUS`
+    self-contained, so a relay, a replica or a cache can present an old `COMPLIANT` after the
+    registry has issued `NON_COMPLIANT` for the same key. As built, the client's maximum
+    verdict age is off unless a property sets it, and the registry keeps `NON_COMPLIANT`
     permanent per content hash (helper lookup, not re-read here). Proposed: for one key, a
-    verifier never lets an older verdict replace a newer one and never lets `SAFE` replace
-    `DANGEROUS`; and a maximum verdict age applies by default. Whether this rule belongs
+    verifier never lets an older verdict replace a newer one and never lets `COMPLIANT` replace
+    `NON_COMPLIANT`; and a maximum verdict age applies by default. Whether this rule belongs
     here or in STD-002 is also the operator's call.
 
     **Operator rulings, 2026-11-29** (they answer the age part of the proposal; the
