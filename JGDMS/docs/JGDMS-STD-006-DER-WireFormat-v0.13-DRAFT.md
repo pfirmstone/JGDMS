@@ -14,7 +14,7 @@
 **Supersedes (on completion):** the Java-serialization-based JERI wire encoding
 **Integral parts:** **Appendix C — Stream Schema Dedup**
 (`JGDMS-STD-006-Appendix-C-Stream-Schema-Dedup-v0.1-DRAFT.md`, internal version
-0.3-DRAFT; standalone file pending merge) is a **NORMATIVE, MANDATORY** part of this
+0.3-DRAFT; **kept as a separate file, letter C — RL-JGDMS-0133, freeze decision 19**) is a **NORMATIVE, MANDATORY** part of this
 standard — **RATIFIED by Peter, 2026-07-21**: dedup is the sole stream form of the
 released DER object-stream format (one record sequence, one stream encoding; no
 non-dedup variant exists). Every conformant implementation of this standard's object
@@ -23,12 +23,39 @@ dedup grammar is malformed and MUST be rejected. Appendix C's ceilings compose w
 §4.5's table; its record-level canonical full forms (non-stream contexts:
 `MarshalledInstance` capture, persistence) are defined in Appendix C §C.5.3–§C.5.4.
 
+**Other parts (status pending).** The **EntryRep-v2 amendment**
+(`JGDMS-STD-006-Appendix-EntryRep-v2-DRAFT.md`, sections numbered A.n) is an amendment to
+this standard. Whether it is an integral part of 1.0 is freeze decision 18, which is not yet
+ruled by the operator; the decisions board and the review seats treat it as integral to 1.0.
+There is no Appendix B. **Appendix D — Sidecar Registrar Records**
+(`JGDMS-STD-006-Appendix-D-Sidecar-Registrar-Records-v0.1-PROVISIONAL.md`) is
+**PROVISIONAL** and is not part of the frozen core (RL-JGDMS-0195).
+
+> **Freeze edit pass (2026-11-29, spec text only).** Applied: RL-JGDMS-0133 (freeze
+> decisions 2, 3, 4, 6, 14, 15, 16, 17, 19, 22; decision 6 as superseded by RL-JGDMS-0196),
+> RL-JGDMS-0192 to RL-JGDMS-0196, the decisions-board and EntryRep-review items recorded
+> as agreed, RL-JGDMS-0253 (§7.4 wording), RL-JGDMS-0254 (STD-008 §15.2.x and §17.3.x moved
+> to §7.9 and §7.6.2), RL-JGDMS-0255 (§7.7.7) and RL-JGDMS-0256
+> (`asn1/JGDMS-STD-006-v0.13-validation.md`). Not decided in this pass: where
+> `maxScalarBytes` lives, `-0.0` handling, canonical field-value bytes (R6), and decisions
+> D5 to D10. Items still open are listed in §10.
+
+> **Design-gap fix pass (2026-11-29, spec text only; after the Opus review of the freeze
+> edit pass).** It decides nothing. Text marked **[PROPOSED - operator]** is a proposed
+> rule that waits for the operator: the §7.4 key rule (§10, item 22), the §7.7.7 fetch
+> bounds (§10, item 23), the §8.3 loader paragraph (§10, item 29(a)), and §10 items 30 to
+> 37. §10 item 29 asks the operator one question (whether the `[7]` and `[9]` byte
+> encodings move here from STD-008). The wording-only changes (the fail-closed wording in
+> §7.7.7 and the §4.5 `maxNesting` row) state refusals that the existing rules already
+> imply. Every new obligation is marked **[PROPOSED - operator]**.
+
 > **Editorial note (v0.13-DRAFT):** This is a working scaffold. Sections marked
 > **[OPEN]** require Peter's knowledge of the exact field layout of the current
 > implementation. Sections marked **[PROPOSED]** are design suggestions for
-> discussion, not settled decisions. ASN.1 modules are illustrative and not yet
-> validated against an ASN.1 compiler (§4.5 makes compiler validation the next
-> gating action).
+> discussion, not settled decisions. The ASN.1 module compiles under asn1tools 0.167.0
+> (see `asn1/JGDMS-STD-006-v0.13-validation.md`). That tool does not enforce `SIZE`. An
+> independent compiler (asn1c) is required before 1.0 (RL-JGDMS-0256); downloading it
+> needs the operator's yes.
 >
 > **Naming/structure pass (2026-07-06)** — **RATIFIED by Peter:** (1) the wire format
 > is named **ATOMIC DER** (names the `@AtomicSerial` object model it encodes); the
@@ -45,7 +72,7 @@ dedup grammar is malformed and MUST be rejected. Appendix C's ceilings compose w
 > (registrant): `zeusProjectServices → jgdms(1) → atomicDer(1) → wireTypes(1)`, with
 > `TypedWireObject` typeIds under `…atomicDer.wireTypes`. `<PEN>` (written `999999`) is
 > a clearly-marked PLACEHOLDER; Zeus Project Services Pty Ltd will register an IANA PEN
-> and it MUST be replaced before v1.0.
+> and it MUST be replaced before v1.0. **[SUPERSEDED 2026-11-18: the PEN is 66213 (§4.4).]**
 >
 > **Ratified follow-ups (2026-07-06).** §7.4 **SCAP signature TBS = canonical DER of
 > the signed fields** (RATIFIED): each signed record's to-be-signed content is
@@ -59,6 +86,7 @@ dedup grammar is malformed and MUST be rejected. Appendix C's ceilings compose w
 > (RATIFIED): the mandatory `hashAlgorithm` version tag makes the scheme self-describing
 > (`1` = ATOMIC DER `SHA-256(DER(EntrySchemaRecord))`, `2` = legacy RULE-7 64-bit;
 > unknown = reject; match within one algorithm only; enumerant numbers still to pin).
+> **[Value `2` WITHDRAWN 2026-11-21: `hashAlgorithm` admits only `1`, RL-JGDMS-0196; §7.7.1.]**
 > §7.6 **`Throwable` = the SAFE SUBSET** (RATIFIED): only inert data travels —
 > `className` (name string), `message`, `stackTrace`, `suppressed[]`, `cause` (nested
 > `ThrowableRecord`s, `[0]`/`[1]` context-tagged for distinct-tag validity). The as-built
@@ -348,7 +376,7 @@ fixes a collection field's element order from the declared type's own `equals` c
 (a canonical order where `equals` is order-independent, the preserved order where it is
 not — §3.8 "Encounter order and serialized equality"), so serialized byte-equality tracks
 *value* equality. That is what lets DER bytes serve as a value-equality proxy for Jini
-Entry byte-matching (§7.7.2), the content-address digests (§7.8), and signature stability
+Entry byte-matching (EntryRep-v2 amendment §A.4; sidecar Appendix D §D.1), the content-address digests (§7.8), and signature stability
 — none of which Java serialization can support on a `Set`/`Map` field.
 
 ### 2.2 Relationship to the Cross-Runtime Goal
@@ -472,6 +500,12 @@ may index into it. Its indices resolve only into already-completed, immutable en
 — never into the object graph under construction — so it does not reintroduce
 deferred construction or cycles. If that strict ordering cannot be guaranteed, the
 table is abandoned in favour of repeating the records (§8).
+
+**[First exception WITHDRAWN — §8.3 stays absolute, RL-JGDMS-0192, 2026-11-21.]** No
+codebase annotation, codebase table or URL dictionary exists at any level (§8.3), so there
+is nothing for this exception to admit. The paragraph above is kept only because the second
+exception below argues against its condition; the second exception is still pending the
+STD-006 owner's acceptance (freeze decision 1, still open; §10, item 27).
 
 **Second permitted exception (proposed for STD-011 v0.2; pending the STD-006 owner's
 acceptance): the STD-011 binding list.** An STD-011 expression (DETERMINISTIC CEL) is a
@@ -599,7 +633,7 @@ byte-equality is order-sensitive. This produces a byte-vs-`equals` **tension onl
 non-rederivable history, so their serialized byte-equality is **stricter** than their
 in-memory `equals` — two instances that are `equals` but were built in different
 insertion orders serialise to different octets and will not compare byte-equal (and
-will not match under §7.7.2 Entry byte-matching). This is the correct behaviour for a
+will not match under Entry byte-matching (EntryRep-v2 amendment §A.4; sidecar Appendix D §D.1)). This is the correct behaviour for a
 type whose insertion order is significant; a field that instead wants order-independent
 equality on the wire must be declared as a plain (non-sequenced, canonicalised)
 `Set`/`Map`, whose canonical form makes serialized byte-equality coincide with
@@ -891,7 +925,7 @@ AnyElement ::= CHOICE {
     scalarShort          [2]  IMPLICIT INTEGER,
     scalarInt            [3]  IMPLICIT INTEGER,
     scalarLong           [4]  IMPLICIT INTEGER,
-    scalarFloat          [5]  IMPLICIT OCTET STRING,   -- IEEE-754 32-bit, strict-canonical (§7.6, STD-008 §17.3.1)
+    scalarFloat          [5]  IMPLICIT OCTET STRING,   -- IEEE-754 32-bit, strict-canonical (§7.6, §7.6.2.1)
     scalarDouble         [6]  IMPLICIT OCTET STRING,   -- IEEE-754 64-bit, strict-canonical
     scalarChar           [7]  IMPLICIT INTEGER,         -- Unicode codepoint (BMP non-surrogate)
     scalarString         [8]  IMPLICIT UTF8String,
@@ -1019,7 +1053,8 @@ it requires a code change only to be *produced* by the current `SchemaGenerator`
 All wire objects are encoded using ASN.1 **DER** (X.690). Integers are encoded as
 ASN.1 `INTEGER`; the legacy big-endian fixed-width counters in the current format
 (e.g. `subjectCount : u16`, `domainCount : 4B BE`) are replaced by `INTEGER` with a
-schema `SIZE`/value constraint expressing the same ceiling. **[PROPOSED]**
+schema `SIZE`/value constraint expressing the same ceiling. **[RATIFIED — RL-JGDMS-0133,
+2026-11-20, freeze decision 15; already the practice throughout §7]**
 
 ### 4.2 String Encoding
 
@@ -1143,17 +1178,29 @@ out-of-range tag a hard decode reject.
 (X.690 §11.5) requires a component equal to its `DEFAULT` value to be *omitted*
 from the encoding; an implementation that encodes it explicitly produces
 non-canonical bytes that silently break the two places byte equality is
-load-bearing — `EntryRecord` template matching (§7.7.2) and every signed record.
+load-bearing — the sidecar `EntryRecord` template matching (Appendix D §D.1) and every signed record.
 Rather than rely on all implementations honouring the omission rule, fields that
 previously carried `DEFAULT` are mandatory. (`OPTIONAL` in `@AtomicSerial` object
 modules is likewise being removed — §11 note — for the independent reason that the
 `GetArg` layer owns optionality.)
 
-**Profile size ceilings [PROPOSED — confirm numbers].** Design principle 5 requires
-every variable-length field to have a schema- or profile-declared maximum; a bare
-`SIZE(0..MAX)` satisfies neither. The following named ceilings are the profile
-bounds for every `MAX` occurrence in §7; a conforming decoder (JVM or not) enforces
-them identically, rejecting before allocation. §7.2/§7.3's certificate- and
+**Profile size ceilings [RATIFIED — RL-JGDMS-0133, operator, 2026-11-20: freeze decisions 2, 3
+and 4].** Design principle 5 requires every variable-length field to have a schema- or
+profile-declared maximum; a bare `SIZE(0..MAX)` satisfies neither. The following named
+ceilings are the profile bounds for every `MAX` occurrence in §7; a conforming decoder
+(JVM or not) enforces them identically, rejecting before allocation. **Exception: the
+EntryRep-v2 rows.** "Before allocation" is not claimed for `maxSlicePayload` and
+`maxBodyBytes`: a decoder may copy a slice's octets before it checks `maxSlicePayload`, and
+`maxBodyBytes` is checked on a body the caller has already read into memory, so the reader
+upstream must impose its own bound (amendment §A.6). Those rows, and the `EntryRepV2Body`
+entry in the `maxFields` row, apply only if the amendment is part of 1.0. That is freeze
+decision 18, which the operator has not ruled (§10, item 28). The numbers in the
+rows `maxFields`, `maxCollection`, `maxDomains`, `maxCerts`, `maxCertLen` and `maxDigestLen`
+equal the constants in the built codecs (`AtomicSerialSchemaRecord.MAX_FIELDS`,
+`ObjectCodec.MAX_COLLECTION`, `RemoteContextCodec.MAX_DOMAINS`/`MAX_DIGEST_LEN`/`MAX_CERT_LEN`,
+DirtyChai `DigestCodeSource`); the rows `maxGroups`, `maxKnownServiceIds`, `maxOperations`,
+`maxParameters` and `maxInterfaces` have no code constant yet and are ratified as written.
+`maxNesting` is 16 as `ObjectCodec.MAX_NESTING` and the `DerInputLimits` default already are. §7.2/§7.3's certificate- and
 domain-count ceilings are merged into this same table (`maxDomains`/`maxCerts`/
 `maxCertLen`/`maxDigestLen`) rather than kept as separate per-section names — the
 `UrlCodeSourceRecord` and `DigestCodeSourceRecord` certificate paths share one bound.
@@ -1167,7 +1214,8 @@ obligation.
 
 | Constant | Value | Applies to |
 |---|---|---|
-| `maxFields` | 65535 | `AtomicSerialSchemaRecord.fields`, `EntrySchemaRecord.fields`, `EntryRecord.fieldValues`, `EntryTemplate.fieldValues` |
+| `maxFields` | 65535 | `AtomicSerialSchemaRecord.fields`, `EntrySchemaRecord.fields`, `EntryRepV2Body.fields` (EntryRep-v2 amendment; conditional on freeze decision 18); and, provisionally, `EntryRecord.fieldValues` and `EntryTemplate.fieldValues` (Appendix D) |
+| `maxNesting` | 16 | decode nesting depth, `MAX_NESTING`. Counted on entry to every nested `@AtomicSerial` record (typed field or `Any` arm). The other steps that count against it are defined in §3.12 (the four decoder fences) and §7.6 (`MarshalledObject`); this row does not restate them. The built codec also counts a collection nested in a collection and a proxy's invocation handler (`ObjectCodec`, trunk `66ab63b67`); those two steps are not yet normative in one place (§10, item 36). A step that would exceed the ceiling is rejected before allocation. **RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision 2).** |
 | `maxCollection` | 65536 | §7.6 collection-field element/entry count — the six discipline types `CanonicalSet`/`CanonicalMultiset`/`CanonicalMap`/`OrderedSetField`/`ListField`/`OrderedMapField` (`SIZE(0..maxCollection)`, inclusive; per-type schemas MAY declare tighter bounds). Enforced by **every** decoder, JVM and non-JVM (built codec, branch der-collection-codec). |
 | `maxStackFrames` | 2048 | `ThrowableRecord.stackTrace` — **RATIFIED (Peter, 2026-07-24, item 21)** |
 | `maxCauseDepth` | **12** | `ThrowableRecord.cause` nesting — **RATIFIED (Peter, 2026-07-24, item 21; was proposed 64)**: under the nested-`@AtomicSerial` carrier realization (`DerThrowableForm`) each cause level consumes one codec nesting level and `MAX_NESTING`=16 makes 64 structurally unreachable; a consistency test pins `maxCauseDepth + 2 ≤ MAX_NESTING`. Capture truncates with an explicit marker (boundary class + message preserved); decode rejects over-ceiling wire fail-secure |
@@ -1177,7 +1225,11 @@ obligation.
 | `maxKnownServiceIds` | 256 | `MulticastRequestRecord.knownServiceIds` (datagram-bounded anyway) |
 | `maxOperations` | 1024 | `ServiceSpecRecord.operations` |
 | `maxParameters` | 255 | `OperationDescriptor.parameters` |
-| `maxInterfaces` | 64 | `ServiceTemplateRecord.requiredInterfaces` |
+| `maxInterfaces` | 64 | `ServiceTemplateRecord.requiredInterfaces` (Appendix D, provisional) |
+| `maxAttributes` | 64 | `ServiceItemRecord.attributes` and `ServiceTemplateRecord.attributeTemplates` (Appendix D, provisional). A profile choice: Jini sets no limit. Agreed by the decisions board (2026-11-20, freeze decision 13). |
+| `maxSchemaTable` | 256 | `EntryRepV2Body.schemaTable` entry count (EntryRep-v2 amendment §A.6; number RATIFIED, Peter; **conditional on freeze decision 18**) |
+| `maxSlicePayload` | 1048576 | `FieldSlice.value.payload` length, 1 MiB (EntryRep-v2 amendment §A.6; number RATIFIED, Peter; **conditional on freeze decision 18**). Not claimed "before allocation" (§A.6). |
+| `maxBodyBytes` | 8388608 | total `EntryRepV2Body` DER length, 8 MiB (EntryRep-v2 amendment §A.6; number RATIFIED, Peter; **conditional on freeze decision 18**). Not claimed "before allocation": the upstream reader must bound the read (§A.6). |
 | `maxDomains` | 4096 | `AccessControlContextRecord.domains` (§7.2) |
 | `maxCerts` | 100 | `UrlCodeSourceRecord.certificates` (§7.2) and `DigestCodeSourceRecord.certificates` (§7.3) — shared bound |
 | `maxCertLen` | 65536 | per-certificate `OCTET STRING` length, both §7.2 and §7.3 certificate paths |
@@ -1209,6 +1261,7 @@ fallback.
 ```asn1
 maxFields          INTEGER ::= 65535
 maxCollection      INTEGER ::= 65536
+maxNesting         INTEGER ::= 16      -- RATIFIED (RL-JGDMS-0133): decode nesting depth, MAX_NESTING
 maxStackFrames     INTEGER ::= 2048
 maxCauseDepth      INTEGER ::= 12   -- ratified 2026-07-24 (item 21); see §4.5 table note
 maxSuppressedPerNode INTEGER ::= 32
@@ -1218,6 +1271,10 @@ maxKnownServiceIds INTEGER ::= 256
 maxOperations      INTEGER ::= 1024
 maxParameters      INTEGER ::= 255
 maxInterfaces      INTEGER ::= 64
+maxAttributes      INTEGER ::= 64      -- profile ceiling, not a Jini limit (Appendix D)
+maxSchemaTable     INTEGER ::= 256     -- EntryRep-v2 amendment §A.6 (conditional on freeze decision 18)
+maxSlicePayload    INTEGER ::= 1048576 -- EntryRep-v2 amendment §A.6 (conditional on freeze decision 18)
+maxBodyBytes       INTEGER ::= 8388608 -- EntryRep-v2 amendment §A.6 (conditional on freeze decision 18)
 maxDomains         INTEGER ::= 4096
 maxCerts           INTEGER ::= 100     -- shared: UrlCodeSourceRecord and DigestCodeSourceRecord cert paths
 maxCertLen         INTEGER ::= 65536
@@ -1242,7 +1299,7 @@ EXPLICIT is chosen as the defensive default, for two reasons:
    spec editor forgets to write `IMPLICIT`.
 2. X.680 §31.2.7 forbids `IMPLICIT` tagging of a `CHOICE` or `ANY` alternative unless
    that alternative itself carries an explicit tag. Every `CHOICE` in this standard
-   (`ReducingDomainRecord` §7.2, `ProxyDescriptor` §7.7.4, `EntryFieldValue` §7.7.2)
+   (`ReducingDomainRecord` §7.2, `ProxyDescriptor` Appendix D §D.2, `EntryFieldValue` Appendix D §D.1)
    already tags each arm explicitly, so `EXPLICIT TAGS` forecloses this hazard for
    any future `CHOICE` arm without relying on every editor remembering the rule.
 
@@ -1358,10 +1415,11 @@ The two directions of a 3.X ↔ 4.0 mixed deployment:
   JOSS unless it *requires* `MarshallingFormat.ATOMIC_DER`, in which case the call correctly fails
   fast.
 
-> **[OPEN — dual-export]** A no-full-shutdown 3.X→4.0 upgrade needs a single 4.0 service to
+> **[DEFERRED past 1.0 — RL-JGDMS-0133, freeze decision 22; changes no wire byte]**
+> A no-full-shutdown 3.X→4.0 upgrade needs a single 4.0 service to
 > offer a JOSS proxy *and* a DER proxy concurrently, so old and new clients both reach it
 > during the window. Whether the export path supports concurrent dual-export is unconfirmed;
-> the `InvocationLayerFactory` is one-per-export.
+> the `InvocationLayerFactory` is one-per-export. The test is deferred past 1.0.
 >
 > **[TO CONFIRM]** That no `AtomicDer` export path bakes a `MarshallingFormat` object into a
 > transmitted proxy's constraints. If none does, `MarshallingFormat` never travels and is
@@ -1429,10 +1487,10 @@ well the current field layout is captured in available documentation.
 | 6.12 | Substituted standard types (boxed primitives, `URI`/`URL`, `Date`, `UID`, `MarshalledObject`, `StackTraceElement`, `X500Principal`, `Permission`, `Throwable`, `Properties`) | Cross-cutting | `AtomicMarshalOutputStream.replaceObject()` | drafted §7.6 |
 | — | Collections (`Map`/`Set`/`List`) | Cross-cutting | `AtomicMarshal*` carriers | **collapsed to native `SEQUENCE OF` — no wire type (§3.8, §7.6)** |
 | 6.13 | `EntrySchemaRecord` | Jini Entry identity | STD-005 `entryForm()` / `EntryClass.computeSerialEntryHash()` | drafted §7.7.1 |
-| 6.14 | `EntryRecord` | Jini Entry instance | STD-005 `@SerialEntry` / `EntryRep` | drafted §7.7.2 |
+| 6.14 | `EntryRecord` | Jini Entry instance | STD-005 `@SerialEntry` / `EntryRep` | provisional, Appendix D §D.1 |
 | 6.15 | `ServiceID` | Jini service identity | `net.jini.core.lookup.ServiceID` | drafted §7.7.3 |
-| 6.16 | `ProxyDescriptor` / `JeriEndpointRecord` / `ServiceSpecRecord` | Non-JVM service participation | `DynamicProxyCodebaseAccessor` / new | drafted §7.7.4 |
-| 6.17 | `ServiceItemRecord` / `EntryTemplate` / `ServiceTemplateRecord` | Jini registration / lookup | `net.jini.core.lookup.ServiceItem` / `ServiceTemplate` | drafted §7.7.5 |
+| 6.16 | `ProxyDescriptor` / `JeriEndpointRecord` / `ServiceSpecRecord` | Non-JVM service participation | `DynamicProxyCodebaseAccessor` / new | provisional, Appendix D §D.2 |
+| 6.17 | `ServiceItemRecord` / `EntryTemplate` / `ServiceTemplateRecord` | Jini registration / lookup | `net.jini.core.lookup.ServiceItem` / `ServiceTemplate` | provisional, Appendix D §D.3 |
 | 6.18 | `LeaseRecord` / `LeaseRenewalRecord` / `LeaseCancellationRecord` | Jini leasing | `net.jini.core.lease.Lease` | drafted §7.7.6 |
 | 6.19 | `MulticastAnnouncementRecord` / `MulticastRequestRecord` | Jini multicast discovery | `X500Server` / `X500Client` / `EndpointBasedProvider` | drafted §7.7.7 |
 | 6.20 | `UnicastResponseRecord` | Jini unicast discovery response | `EndpointBasedServer.writeUnicastResponse()` / `Plaintext.writeUnicastResponse()` | drafted §7.7.8 |
@@ -1471,7 +1529,7 @@ UserSubjectBlock ::= SEQUENCE {
 }
 ```
 
-**Notes / [OPEN]:**
+**Notes:**
 - **Order is significant at two levels** (§3.8): the outer `subjects` sequence is
   outermost-first so `subjects[0]` remains the primary user (`Subject.current()`),
   and the inner `principals` sequence preserves SPIFFE/X.509 chain order. Both are
@@ -1480,7 +1538,8 @@ UserSubjectBlock ::= SEQUENCE {
 - Principal class name is currently a trust-sensitive field validated against the
   `PRINCIPAL_CTORS` allow-list on the receiving side (STD-003 / context_8). The
   schema does not enforce the allow-list — that remains a `check()`-layer/dispatcher
-  concern. **Confirm this stays in the validation layer, not the schema.**
+  concern. **[RATIFIED — RL-JGDMS-0133, 2026-11-20, freeze decision 16: `PRINCIPAL_CTORS`
+  stays in the validation layer, not the schema.]**
 
 ### 7.2 Authorization: AccessControlContext and reducing domains
 
@@ -1647,13 +1706,12 @@ and identity are exactly what this record models:
   `MAX_CERT_BYTES`=64 KiB (`maxCertLen`), `MAX_DIGEST_BYTES`=512 (`maxDigestLen`). The
   source stream also enforces `count ≥ 0` and per-cert `length ≥ 0`; the schema `SIZE`
   bounds subsume these.
-- **Cert-type tag (source detail not yet in the record).** `writeExternal` writes, per
-  certificate, `getEncoded()` **and** `cert.getType()`, and `readExternal` **rejects any
-  type but `"X.509"`**. Since the record already fixes the certificate as an X.509
-  `OCTET STRING` (opaque octets, below), the per-cert type string is redundant on the
-  DER wire and is intentionally dropped; a decoder treats every `certificates` element
-  as X.509 DER. **[PROPOSED — confirm dropping the per-cert type string is acceptable;**
-  it carries no identity information the digest/URI don't already fix.]
+- **Cert-type tag.** `writeExternal` writes, per certificate, `getEncoded()` **and**
+  `cert.getType()`, and `readExternal` **rejects any type but `"X.509"`**. Since the record
+  already fixes the certificate as an X.509 `OCTET STRING` (opaque octets, below), the
+  per-cert type string is redundant on the DER wire and is dropped; a decoder treats every
+  `certificates` element as X.509 DER. **[RATIFIED — RL-JGDMS-0133, 2026-11-20, freeze
+  decision 16]** It carries no identity information the digest/URI don't already fix.
 
 Remaining field-encoding confirmations (unchanged, now source-backed):
 - Certificate encoding (**NORMATIVE**): each certificate is an opaque `OCTET STRING`
@@ -1766,7 +1824,9 @@ across implementations.
 > conferred without a further check), so none requires the §7.5 string-reparse
 > treatment. `declaredPermissions` is the one to keep an eye on: it stays structured
 > **only because it is under the engine signature**; were it ever carried unsigned it
-> would fall under the §7.5 principle. **[PROPOSED — confirm this classification.]**
+> would fall under the §7.5 principle. **[RATIFIED — RL-JGDMS-0133, 2026-11-20, freeze
+decision 14: `declaredPermissions` stays structured DER because the engine signature covers
+it.]**
 
 **Confirmed serial forms (source):**
 
@@ -1792,6 +1852,9 @@ JarAnalysisReport ::= SEQUENCE {
     -- declaredPermissions: textual policy-permission strings, SIGNED (safe structured);
     -- fed to the policy parser downstream, not granted by decoding (see classification).
     declaredPermissions  SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
+    -- locations only; the trust key is contentHash, not a URL (RL-JGDMS-0253).
+    -- A digest inside one of these URLs is not a key of the report
+    -- ([PROPOSED - operator] key rule, below).
     codebaseUrls         SEQUENCE (SIZE(0..maxCollection)) OF UTF8String
 }
 
@@ -1811,6 +1874,11 @@ ClassAnalysisResult ::= SEQUENCE {
 -- RegistryVerdict.serialForm(): codebaseUrls String[], verdict VerdictType,
 -- timestamp long, signature byte[]. Registry-signed.
 RegistryVerdict ::= SEQUENCE {
+    -- A verdict is keyed by the code's digest, not by a URL (RL-JGDMS-0253).
+    -- This record has no digest field, so the digest travels inside a URL:
+    -- the content address urn:sha256:<hex>, or an httpmd URL (the digest is
+    -- appended to the URL). Which URL forms carry a key, and what a record
+    -- with no key means, is the [PROPOSED - operator] key rule, below.
     codebaseUrls  SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
     verdict       UTF8String,            -- VerdictType constant name
     timestamp     INTEGER,               -- epoch-millis (long), consistent with §7.6 Date
@@ -1820,6 +1888,9 @@ RegistryVerdict ::= SEQUENCE {
 -- CrashReport.serialForm(): codebaseUrls String[], exitCode int, incarnation long,
 -- stderrSummary String, signature byte[]. Phoenix-signed.
 CrashReport ::= SEQUENCE {
+    -- A condemnation is keyed by the code's digest, not by a URL (RL-JGDMS-0253).
+    -- This record has no digest field; see the RegistryVerdict comment above and
+    -- the [PROPOSED - operator] key rule, below.
     codebaseUrls   SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
     exitCode       INTEGER,
     incarnation    INTEGER,              -- long
@@ -1836,6 +1907,97 @@ SignedObject ::= SEQUENCE {
     }
 }
 ```
+
+**Codebase trust is keyed by digest, not by URL (RL-JGDMS-0253, 2026-11-29).** In these
+records a URL names a **location** only: where a codebase was fetched from. A URL is never
+the key of a trust decision, a verdict or a condemnation. Those are keyed by the code's
+**digest**, and the verdict registry stores and looks up verdicts and condemnations by
+digest. For `JarAnalysisReport` the digest is the `contentHash`. For the `httpmd:` URL form
+the digest is appended to the URL, so the URL carries the digest while still serving only
+as the location. The reason is §8.1: the same URL can serve different bytes, so a verdict
+keyed by URL would attach to a name and not to an artifact. The ruling changes no field and
+no byte of any record.
+
+The ruling does not say which digest is the key, which algorithms may be used, or what a
+record with no digest means. Until those three points are fixed, the rule does not fail
+closed: the `httpmd:` handler accepts any `MessageDigest` name, `md5` included; a
+`JarAnalysisReport` can carry a `contentHash` and an `httpmd:` digest at once; and
+`RegistryVerdict` and `CrashReport` have no digest field at all. The JFR `PinningReport`
+(`reportPinning`, built by `JfrTelemetryServiceImpl`) is not a §7.4 record, but it also
+carries only `codebaseUrls`. The rule below fixes all three points. It is normative and the
+operator has not ruled it, so it is marked **[PROPOSED - operator]** and listed in §10,
+item 22.
+
+A `SAFE` verdict is not a guarantee against malicious code: SCAP is meant to catch
+vulnerabilities that unintended developer error creates, and defence against deliberately
+malicious code is the job of system isolation (RL-JGDMS-0270).
+
+> **Proposed key rule [PROPOSED - operator].**
+>
+> 1. **The key.** The key of a verdict or a condemnation is a digest over the raw
+>    (unpacked) jar bytes, under an algorithm in the §4.3 allow-list. The verifier computes
+>    that digest itself, from the bytes it is about to load. A digest stated by a URL or by
+>    a record is a claim: the verifier compares it with the computed value and never uses it
+>    in place of the computed value.
+> 2. **Where the key is carried.**
+>    - `JarAnalysisReport`: the key is `contentHash`. Its `codebaseUrls` are locations, and
+>      a digest inside one of them is not a key of the report.
+>    - `RegistryVerdict`, `CrashReport` and `PinningReport`: the key is the digest that
+>      `codebaseUrls` carries. Two URL forms carry a digest: the content address
+>      `urn:sha256:<hex>`, and an `httpmd:` URL whose digest algorithm is in the §4.3
+>      allow-list.
+>    - Every other URL carries no key. An `httpmd:` URL whose algorithm is outside the
+>      allow-list (`md5`, `sha1`, and so on) carries no key.
+> 3. **Binding, by valence.**
+>    - A `SAFE` verdict binds exactly one key, as built (`bindsContentHash` requires exactly
+>      one URL): its `codebaseUrls` has exactly one entry and that entry carries a key. A
+>      `SAFE` verdict with no key, with a keyless entry, or with more than one entry
+>      **binds no artifact**.
+>    - A condemnation whose entries all carry keys condemns each of those keys.
+>    - A condemnation with any keyless entry: the operator chooses. Either the registry
+>      rejects it, or it keeps the URL association as a deny-only measure.
+> 4. **The default is "not safe".** A record that binds no artifact MUST NOT be applied as
+>    `SAFE` to any code. The absence of a verdict for a digest is not `SAFE`, and neither
+>    is a verdict name the verifier does not know. `SAFE` is applied only when the signature
+>    verifies, the verdict name is exactly `SAFE`, and the record's key equals the digest
+>    the verifier computed.
+> 5. **Condemnations.** A condemnation needs a key too. The party that reports a crash
+>    (`VerdictRegistryImpl.reportCrash`) or a pinning event
+>    (`VerdictRegistryImpl.reportPinning`, with the `PinningReport` built by
+>    `JfrTelemetryServiceImpl`) MUST state the key of the code it condemns. A
+>    `CrashReport`, `PinningReport` or `DANGEROUS` verdict with a keyless entry is the case
+>    that point 3 leaves to the operator.
+>
+> **Scope.** The rule applies on the verdict path: where a verifier asks a verdict registry
+> about the jar it is about to load. When no registry is configured, `resolve()` loads code
+> with no verdict check, gated only by BootstrapPermission and per-jar digest grants when server principals are pinned (`PreferredProxyCodebaseProvider.java:2239-2376`), and the rule does
+> not reach that case.
+
+**Why this form.** The shortest rule that fails closed is: the key is an allow-listed
+digest of the raw jar bytes; a digest outside the allow-list keys nothing; a record with no
+key is never `SAFE`. Points 1, 3 and 5 go further, for these reasons.
+
+- Point 1 makes the verifier's own measurement the key. A digest read from a URL was
+  written by whoever wrote the URL.
+- Point 3 answers "which of two digests is the key" for `SAFE`: a `SAFE` verdict binds
+  exactly one key, so the question never has to be answered. It also keeps a plain URL out
+  of a keyed `SAFE` record, where an implementation could read it as a second, URL-keyed
+  statement. A condemnation may name several keys, and each is condemned.
+- Point 5 stops a condemnation attaching to a name. Without it, a crash report or a
+  pinning report with no digest is either stored under a URL, which the ruling excludes, or
+  dropped without a trace.
+
+**As built (trunk `66ab63b67`; read in this pass, nothing was run).** `SAFE` verdicts
+already bind exactly one `urn:sha256` key, while URL-keyed condemnations exist on the crash
+and pinning paths. The registry issues a hash-keyed `SAFE` verdict with the single entry
+`urn:sha256:<hex>`. The client accepts it only if that entry is its whole URL set and the
+hash is the one the client computed, and the client refuses the codebase when the registry
+has no verdict for that hash. When no registry is configured, `resolve()` loads code with
+no verdict check (Scope, above). Point 2 for `httpmd:`, the keyless-condemnation case of
+point 3, and point 5 are **not** what the code does today: `reportCrash` and
+`reportPinning` store `DANGEROUS` under the URL set, and the stores and listeners listed in
+§10, item 22 hold it by that key. No `src/main` code constructs a `CrashReport` today (a
+search for `new CrashReport(` finds only tests).
 
 **Signature TBS = canonical DER of the signed fields (RATIFIED Peter, 2026-07-06).**
 Each signed SCAP record carries its signature **inline** as a `byte[]` field
@@ -1898,11 +2060,14 @@ CrashReportTBS ::= SEQUENCE {
 - The per-class `className` in `JarAnalysisReportTBS` is `classNames[i]`. A
   `ClassAnalysisResult` whose own `className` differs from the paired `classNames[i]`
   is rejected (at construction and on decoding), so no unsigned name is carried. A
-  verifier MUST also reject a report whose `classNames` contain a duplicate.
+  verifier MUST also reject a report whose `classNames` contain a duplicate. A report
+  whose `classNames` and `classResults` differ in length is rejected too: an unpaired name
+  would be an unsigned name. (The code already rejects it, `JarAnalysisReport.check`,
+  trunk `66ab63b67`; this sentence records that rule, it does not add one.)
 - RL-JGDMS-0197: every field a signed record carries is covered by its signature, so an
-  altered `ClassAnalysisResult` field cannot pass signature verification, and
-  enumerations are signed by name so a reordered enum declaration does not change the
-  signed octets.
+  altered `ClassAnalysisResult` field cannot pass signature verification. Enumerations are
+  signed by name (decisions board, 2026-11-20, freeze decision 7), so a reordered enum
+  declaration does not change the signed octets.
 
 (`AnalysisRequest` is **unsigned**; its integrity is self-verifying — `check(GetArg)`
 re-hashes the unpacked jar and rejects a mismatched `contentHash` — so it has no TBS
@@ -2046,8 +2211,8 @@ The irreducible substituted types requiring their own DER form:
 | Type | Current serializer | Proposed DER form | Status |
 |---|---|---|---|
 | `Byte`/`Short`/`Integer`/`Long` | boxed-primitive serializers | `INTEGER` (value-bounded) | [PROPOSED] |
-| `Float`/`Double` | boxed-primitive serializers | `OCTET STRING` of IEEE-754 bits (4/8 bytes, big-endian), strict-canonical | **[RESOLVED — STD-008 §17.3.1]** |
-| `Character` | `CharSerializer` | `INTEGER` (Unicode codepoint; BMP non-surrogate) | **[RESOLVED — STD-008 §17.3.2]** |
+| `Float`/`Double` | boxed-primitive serializers | `OCTET STRING` of IEEE-754 bits (4/8 bytes, big-endian), strict-canonical | **[RESOLVED — §7.6.2.1]** |
+| `Character` | `CharSerializer` | `INTEGER` (Unicode codepoint; BMP non-surrogate) | **[RESOLVED — §7.6.2.2]** |
 | `Boolean` | `BooleanSerializer` | `BOOLEAN` | [PROPOSED] |
 | `Properties` | `PropertiesSerializer` | `SEQUENCE OF SEQUENCE { key UTF8String, value UTF8String }` (behavioural; unordered — canonicalise, §3.8) | **[RESOLVED — values are always `String`; see note]** |
 | `URL` | `URLSerializer` | `UTF8String` = `URL.toString()` external form (locator, no DNS) | **[RESOLVED — external-form string, no URL/URI cross-normalisation; see note]** |
@@ -2061,15 +2226,16 @@ The irreducible substituted types requiring their own DER form:
 | `Permission` | *(none — `PermissionSerializer` DELETED 2026-06: reflective-gadget removal, JOSS engine audit)* | **NOT a structured DER type.** Either does not travel at all, or travels as its **textual string form** (`PermissionTextForm ::= UTF8String`) **re-parsed** through the trusted parser on decode | **[RATIFIED (Peter, 2026-07-06) — string-form + reparse; structured form withdrawn; see note]** |
 | `Throwable` | `ThrowableSerializer` | bounded `ThrowableRecord` safe subset (name/message/stackTrace/suppressed/cause) — NO reflective reconstruction, NO `clazz`/`perm`; see below | **[RATIFIED (Peter, 2026-07-06) — safe subset; reflective path excluded]** |
 | `AccessControlContext` | `RemoteContextCodec` (jgdms-jeri) | §7.2 `AccessControlContextRecord` (reducing domains, codebases only) | reconciled §7.2 |
+| `Uuid` (`net.jini.id.Uuid`) | `UuidSerializer` | `OCTET STRING (SIZE(16))`, the same form as `ServiceID` (§7.7.3): the 128 bits in network byte order | **[RESOLVED — agreed by the decisions board, 2026-11-20 (freeze decision 9)]** |
 
-**`Float` / `Double` / `Character` (strict-canonical, per STD-008 §17.3).** The boxed
+**`Float` / `Double` / `Character` (strict-canonical, per §7.6.2).** The boxed
 wrappers use the same canonical wire form as the primitive `float` / `double` / `char`
 types: `Float`/`Double` as a fixed-width IEEE-754 `OCTET STRING` (4 / 8 bytes,
 big-endian) and `Character` as a DER `INTEGER` Unicode codepoint. Canonicalisation is
 symmetric — the encoder emits the canonical quiet-NaN (`0x7FC00000` /
 `0x7FF8000000000000`) and `+0.0`, and the decoder *rejects* non-canonical NaN, `-0.0`
 bits, wrong length, and surrogate / supplementary-plane codepoints fail-secure
-(STD-008 §17.3.1–.2). ASN.1 `REAL` is not used.
+(§7.6.2.1–.2). ASN.1 `REAL` is not used.
 
 **`X500Principal` (verbatim, not re-encoded).** Although an X.501 `Name` is DER-native,
 it MUST be carried as opaque octets — the exact bytes of `X500Principal.getEncoded()` —
@@ -2116,12 +2282,8 @@ collection fields inside the nested payload remain subject to their §4.5 `SIZE`
 ceilings (`maxCollection`, `maxFields`, `maxStackFrames`/`maxCauseDepth` for a nested
 `Throwable`, etc.). A nested frame that would exceed `MAX_NESTING`, or whose inner
 fields exceed their §4.5 caps, is **rejected before allocation** (fail-secure,
-principle 6). **NOTE — `MAX_NESTING` has no numeric value in §4.5 yet:** the fence is
-named normatively in §3.12 but §4.5's ceiling table does not assign it a number.
-Recommend adding `maxNesting` to the §4.5 table (a small value, e.g. 16–64, sufficient
-for any legitimate `MarshalledObject`/`Any` nesting) and binding this rule to it;
-**flagged for Peter to set the number** (consistent with the other [PROPOSED] §4.5
-ceilings, open item 21).
+principle 6). `MAX_NESTING` is the §4.5 ceiling `maxNesting` = 16 (**RATIFIED**,
+RL-JGDMS-0133, 2026-11-20, freeze decision 2).
 
 **`URL` / `URI` / `File` / `UID` / `Properties` / `StackTraceElement` (RESOLVED from
 source).**
@@ -2212,7 +2374,7 @@ constructor runs, with attacker-supplied arguments" shape the format exists to r
   Nothing here selects a constructor or conveys authority. `suppressed[]` and `cause`
   nest `ThrowableRecord`s and their depth is bounded by `maxCauseDepth` / `MAX_NESTING`
   (§3.12, §4.5); `stackTrace` by `maxStackFrames`; `suppressed[]` count by
-  `maxCollection`.
+  `maxSuppressedPerNode`.
 
 The bound numbers are **RATIFIED (Peter, 2026-07-24 — open item 21 CLOSED)**:
 `maxStackFrames`=2048, `maxCauseDepth`=12, `maxSuppressedPerNode`=32,
@@ -2236,18 +2398,17 @@ the carried class name; typed rebuild happens only at the trusted client seam.
   omitted**: `net.jini.id.Uuid` (`UuidSerializer`) and an internal `Marker`
   (`MarkerSerializer`, a stream-internal control marker, not application data).
   Collections (`Map`/`Set`/`List`/`Collection`) are also substituted but collapse to
-  native `SEQUENCE OF`/`SET OF` per §3.8 (no wire type). **[PROPOSED — add `Uuid`** as a
-  `SEQUENCE { mostSig INTEGER, leastSig INTEGER }` or a 16-byte `OCTET STRING` (it is
-  two `long`s); note `net.jini.core.lookup.ServiceID` (§7.7.3) is already a 16-byte
-  `OCTET STRING` UUID, so `Uuid` should reuse that form. `Marker` is stream-internal
-  and does **not** need a §7.6 wire type — confirm it never escapes as a field value.]
+  native `SEQUENCE OF`/`SET OF` per §3.8 (no wire type). **`Uuid` is a 16-byte `OCTET STRING`,
+  the form `net.jini.core.lookup.ServiceID` (§7.7.3) already has** (table row above;
+  agreed by the decisions board, 2026-11-20, freeze decision 9). `Marker` is stream-internal
+  and does **not** need a §7.6 wire type. **[OPEN — whether it ever escapes as a field value is not
+  confirmed: no production `Marker` serializer was found, only a test fixture.]**
 - `Float`/`Double`/`Character`: **RESOLVED** — IEEE-754 bits / codepoint `INTEGER`
-  (STD-008 §17.3).
+  (§7.6.2).
 - `Date`: **RATIFIED 2026-07-06** — epoch-millis `INTEGER`.
 - `Permission`: **RATIFIED 2026-07-06** — string-form + reparse; not structured.
 - `MarshalledObject`: **RATIFIED 2026-07-06** — nested `MarshalledInstanceRecord` bound
-  to `MAX_NESTING` + §4.5 size caps (needs a `maxNesting` number — see the
-  `MarshalledObject` note above and open item 21).
+  to `MAX_NESTING` + §4.5 size caps (`maxNesting` = 16, §4.5).
 - `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`: **RESOLVED from source**
   (see the note block above).
 - `Throwable`: **RATIFIED 2026-07-06** — the bounded `ThrowableRecord` safe subset
@@ -2278,7 +2439,7 @@ the code and SOW cite (previously cited but unwritten); cite it as **STD-006 §7
    contains the affected type. An addition MUST be treated as a **versioned schema
    change**: reviewed by the board, released as a coordinated version bump, and rolled
    out so interoperating nodes share the same registered set (a value's `schemaDigest`,
-   and hence Entry byte-matching §7.7.2 and signatures over the value, must be identical
+   and hence Entry byte-matching (EntryRep-v2 amendment §A.4; Appendix D §D.1) and signatures over the value, must be identical
    across nodes of the same JGDMS version regardless of extra classpath jars).
 
 3. **An interface-keyed serializer is explicitly a wire-compatibility change.** A
@@ -2315,6 +2476,75 @@ the code and SOW cite (previously cited but unwritten); cite it as **STD-006 §7
    reconstruct; a genuinely `Object`/broad-interface-typed slot is a documented residual
    still governed only by the ATOMIC gate + `check(GetArg)`.
 
+### 7.6.2 `float`, `double`, `char` — strict canonicalisation (S7.6 deferral LIFTED)
+
+> **Moved from STD-008 §17.3 (RL-JGDMS-0254, 2026-11-29).** No rule changed and no trunk
+> text was dropped. Apart from section numbers, these are the rewordings (compared with
+> STD-008 at trunk `66ab63b67`): (1) the section title, which was "Float / double / char —
+> S7.6 deferral LIFTED (strict canonicalization)"; (2) the first sentence below, which read
+> "STD-006 §7.6 deferred these types."; (3) this note, which is new. The `-0.0` rule in
+> §7.6.2.1 and §7.6.2.3 is carried as written. The operator has not decided `-0.0`
+> handling in this pass, so it is not ratified here (§10, item 24).
+
+Earlier drafts of §7.6 deferred these types. **Lifted 2026-06-14** (Peter, after the
+Entry-matching-determinism discussion: a `MarshalledInstance`'s wire bytes serve as the
+Entry-matching key, so any non-canonical encoding lets a hostile sender or a benign
+platform variation defeat template matching — *even within Java*).
+
+The wire **must be byte-identical for the same value across all languages and senders**.
+That demands **strict canonicalization on the encoder AND strict rejection of non-canonical
+patterns on the decoder** (a lenient decoder doesn't help cross-sender matching since
+Entry matching is on transmitted bytes, not on decode/re-encode).
+
+#### 7.6.2.1 `float` / `double` — IEEE-754 in OCTET STRING
+
+- **Wire:** OCTET STRING of exactly 4 bytes (`float`) or 8 bytes (`double`), big-endian,
+  IEEE-754. A different length is rejected fail-secure (`DerException`).
+- **Schema wireType:** `"float"` / `"double"` (matching the existing short-name convention).
+- **Canonical NaN** (MUST be emitted; non-canonical NaN bit patterns MUST be rejected):
+  - `float`: `0x7FC00000` (sign=0, exp=`0xFF`, mantissa MSB=1, rest=0).
+  - `double`: `0x7FF8000000000000` (same shape, 64-bit).
+  - This is the quiet-NaN bit pattern every mainstream language produces by default
+    (Java `Float.NaN` / Rust `f32::NAN.to_bits()` / C `NAN` macro all match), so no peer
+    pays a conversion cost in the common case.
+- **Canonical zero:** `+0.0` (`0x00000000` / `0x0000000000000000`) is the wire form;
+  `-0.0` bits (`0x80000000` / `0x8000000000000000`) MUST be rejected on decode. Encoders
+  MAP `-0.0` to `+0.0` on encode (consistent with Java's `==` semantics for zero).
+- **Infinity** (`0x7F800000` / `0xFF800000`; resp. 64-bit) is unique by construction — no
+  canonicalization needed; both `±∞` are accepted.
+- **Subnormals** are each unique values — no canonicalization needed.
+
+#### 7.6.2.2 `char` — Unicode codepoint as INTEGER
+
+- **Wire:** DER INTEGER carrying the Unicode codepoint.
+- **Schema wireType:** `"char"`.
+- **Range:** `[0, 0xFFFF]` with surrogate range `[0xD800, 0xDFFF]` excluded. A `char` is a
+  BMP non-surrogate codepoint. Supplementary-plane characters (`> 0xFFFF`) don't fit in a
+  Java `char` and MUST be carried in a `String` field. Surrogate code units (which Java
+  *permits* in `char` but which are *not* valid Unicode codepoints) are rejected at the
+  encoder (the wire is clean — the leaky abstraction stays on Java's side).
+- DER INTEGER is already canonical (minimum-length two's complement, no leading zero
+  bytes), so no extra canonicalization is needed beyond the range check.
+
+#### 7.6.2.3 Security review items (MUST be tested as discriminating wire invariants)
+
+For each lifted type, the wire invariant is enforced *symmetrically* — encoder produces
+the canonical form, decoder rejects everything else. The test suite MUST cover, per type:
+
+1. Canonical pattern accepted (positive control).
+2. **Non-canonical NaN bit pattern rejected** on decode (the headline guarantee).
+3. `-0.0` bits rejected on decode; `-0.0` Java value canonicalized to `+0.0` on encode
+   (so a `-0.0` field and a `+0.0` field produce byte-identical wire forms).
+4. Wrong OCTET STRING length rejected on decode (3 bytes for `float`, 7 bytes for
+   `double`, etc.).
+5. Surrogate codepoint rejected on encode and on decode.
+6. Determinism: encoding the same value twice yields byte-identical bytes; encoding
+   distinct-but-equal values (e.g. two `Float.NaN`s; `+0.0` and `-0.0`) also yields
+   byte-identical bytes.
+
+These are discriminating tests — they fail if a future implementer silently relaxes
+canonicalization on either side.
+
 ### 7.7 Jini Discovery/Registration Wire Types (sidecar / non-JVM Registrar records)
 
 These types enable a ServiceRegistrar to be implemented in any language — including
@@ -2323,15 +2553,16 @@ generation for non-JVM services. They depend on `EntrySchemaRecord` for type
 identity and on §7.6 scalar types for field value encoding. See STD-005 Appendix B
 for the relationship to the `@SerialEntry` validation contract.
 
-> **Scope note (RATIFIED — Peter, Q1).** These are the **sidecar** records for the
-> non-JVM / cross-runtime Registrar path. In particular the §7.7.2 `EntryRecord` /
-> §7.7.5 `EntryTemplate` are the **scalar-only sidecar** Entry records; they are a
-> **distinct** record from the Outrigger JavaSpace whole-entry `EntryRepV2Body` defined
-> in the EntryRep-v2 amendment (`JGDMS-STD-006-Appendix-EntryRep-v2-DRAFT.md`). The two
-> are for two subsystems, never share a decode surface, and are **intentionally not
-> tag-discriminated** — so the numeric collision between the sidecar
-> `EntryRecord.hashAlgorithm = 2` and `EntryRepV2Body.version = 2` is harmless by
-> construction (see amendment §A.0). Do not conflate them.
+> **Scope note (RL-JGDMS-0195, 2026-11-21).** The sidecar records of §7.7.2, §7.7.4 and
+> §7.7.5 (`EntryRecord`, `EntryTemplate`, `ServiceItemRecord`, `ServiceTemplateRecord`,
+> `ProxyDescriptor` and the records under it) no Java code reads or writes. They have left
+> the 1.0 core for the provisional Appendix D
+> (`JGDMS-STD-006-Appendix-D-Sidecar-Registrar-Records-v0.1-PROVISIONAL.md`). They freeze
+> only once code implements them. They are a **distinct** record from the Outrigger
+> JavaSpace whole-entry `EntryRepV2Body` of the EntryRep-v2 amendment
+> (`JGDMS-STD-006-Appendix-EntryRep-v2-DRAFT.md`): two subsystems, never sharing a decode
+> surface, and **intentionally not tag-discriminated** (see amendment §A.0). §7.7.1,
+> §7.7.3 (`ServiceID`), §7.7.6, §7.7.7 and §7.7.8 stay in the core.
 
 #### 7.7.1 Entry Schema Identity
 
@@ -2351,11 +2582,18 @@ EntrySchemaRecord ::= SEQUENCE {
     -- superclassHash absent when direct superclass is Object.
     -- When present: SHA-256(DER(superclass EntrySchemaRecord)), computed recursively.
     superclassHash  OCTET STRING (SIZE(32)) OPTIONAL,
-    -- ORDER-SIGNIFICANT (§3.8): field[i] corresponds to fieldValues[i] in EntryRecord.
-    -- Any reordering changes the hash and creates a distinct type identity.
-    fields          SEQUENCE (SIZE(1..maxFields)) OF EntryWireFieldDef   -- §4.5
+    -- ORDER-SIGNIFICANT (§3.8): field[i] corresponds to fieldValues[i] in EntryRecord
+    -- (Appendix D). Any reordering changes the hash and creates a distinct type identity.
+    -- SIZE(0..): a class with no usable fields has a zero-field record; every
+    -- AbstractEntry-derived entry has one (decisions board, 2026-11-20, E2).
+    fields          SEQUENCE (SIZE(0..maxFields)) OF EntryWireFieldDef   -- §4.5
 }
 ```
+
+`fields` admits zero fields. The decisions board (2026-11-20, E2) relaxed `SIZE(1..)` to
+`SIZE(0..)` so that this record and the §7.8 `AtomicSerialSchemaRecord` (which is
+`SIZE(0..maxFields)`) agree: `net.jini.entry.AbstractEntry` has no usable fields, so every
+entry chain that reaches it contains a zero-field record.
 
 **Schema hash computation** (computable by any DER node):
 
@@ -2368,103 +2606,32 @@ computed recursively up the inheritance chain until `Object`. For the common cas
 of single-level inheritance (direct superclass is `Object`), `superclassHash` is
 absent and the computation is simply `SHA-256(DER(EntrySchemaRecord))`.
 
-**[PROPOSED — migration strategy is Peter's call; the algorithm difference is now
-source-confirmed] Hash algorithm migration.** Confirmed against
-`org.apache.river.reggie.proxy.EntryClass.computeSerialEntryHash` (reggie-dl) and the
-parallel `EntryRep.computeSerialEntryHash` (outrigger-dl). The as-built STD-005 RULE-7
-hash is:
+**One hash algorithm: `hashAlgorithm` admits only `1` (RL-JGDMS-0196, 2026-11-21).** The
+entry schema hash is `SHA-256(DER(EntrySchemaRecord))`: a full 32-byte hash over canonical
+DER, with a recursive 32-byte `superclassHash`. This is the ATOMIC DER scheme and the only
+one on the wire. The as-built Reggie/Outrigger hash
+(`EntryClass.computeSerialEntryHash`: SHA-256 over `writeUTF` framing, truncated to a
+64-bit `long`) is not a wire algorithm. It cannot fit `OCTET STRING (SIZE(32))`, and no
+producer of it remains on the DER wire.
 
-- `MessageDigest.getInstance("SHA-256")` over, via `DataOutputStream`:
-  `writeLong(superclass.hash)` (the parent's **64-bit** hash) `+ writeUTF(className) +`
-  for each field `writeUTF(fieldName) + writeUTF(typeName)`;
-- then **truncated to the first 8 bytes → a 64-bit `long`** (`hash += (digest[i] & 0xFF)
-  << (i*8)` for `i` in `0..7`).
+The hash-algorithm version tag that Option B (RATIFIED, Peter, 2026-07-06) introduced stays
+as the field `hashAlgorithm INTEGER (1)` of the sidecar `EntryRecord` and `EntryTemplate`
+(Appendix D). It is mandatory and has no `DEFAULT` (§4.5). Value `1` means ATOMIC DER. A
+decoder MUST reject any other value, and never compares hashes across algorithms. Options
+A and C of the earlier drafts are not adopted, and the value-`2` enumerant of Option B is
+withdrawn. There is no deployed Registrar hash on the DER wire to migrate from.
 
-So the framing is Java `writeUTF`/`writeLong`, and the *output* is a 64-bit truncated
-value whose `superclassHash` is itself the parent's 64-bit hash written via
-`writeLong`. (A legacy `"SHA"`/SHA-1 path, `computeHash`, still exists for the
-pre-`@SerialEntry` `EntryField` form; SHA-256 was adopted "because SHA-1 may be removed
-from future JDK releases.")
+#### 7.7.2 Entry Instances (moved to Appendix D, PROVISIONAL)
 
-The DER-format `EntrySchemaRecord` hash is `SHA-256(DER(EntrySchemaRecord))` — a full
-**32-byte** hash over **canonical DER** framing (not `writeUTF`), with `superclassHash`
-a full 32-byte recursive hash. This is a genuine, breaking change to type identity on
-**three** axes at once — digest width (8 vs 32 bytes), framing (`writeUTF` vs DER), and
-the recursive `superclassHash` width — so a DER node and a legacy Registrar compute
-different identities for the same `@SerialEntry` class. Three migration options:
-
-| Option | Mechanism | Impact |
-|---|---|---|
-| A | Registrar stores both hash forms during transition | No client changes; Registrar complexity increases |
-| B | `EntryRecord` carries a hash-algorithm version tag | Clean versioning; requires client and Registrar changes |
-| C | DER Registrar only (new deployment); legacy Registrar retained for existing entries | No migration; two Registrar types coexist |
-
-**RATIFIED (Peter, 2026-07-06): Option B.**
-
-**Option B restated (normative).** The wire carries an explicit **hash-algorithm
-version tag** as a field on every hashed record, so the hash scheme is self-describing
-and both the legacy 64-bit-truncated `writeUTF` hash and the ATOMIC DER
-`SHA-256(DER(EntrySchemaRecord))` hash can coexist and be told apart by inspection —
-never inferred. Concretely:
-
-- The version tag is the existing **`hashAlgorithm INTEGER (1..255)`** field already
-  present in `EntryRecord` (§7.7.2) and `EntryTemplate` (§7.7.5) — it is **mandatory,
-  no `DEFAULT`** (§4.5), so it is always transmitted and a divergent encoder cannot
-  silently omit it.
-- **Enumerant assignment (normative, closed set — unknown value is a fail-secure
-  reject, principle 6):**
-  - `hashAlgorithm = 1` → **ATOMIC DER**: `SHA-256(DER(EntrySchemaRecord))`, the full
-    32-byte hash over canonical DER with a recursive 32-byte `superclassHash` (§7.7.1).
-    This is the ATOMIC DER format's own scheme and the value a DER-native node writes.
-  - `hashAlgorithm = 2` → **legacy RULE-7**: the as-built SHA-256-over-`writeUTF`
-    scheme truncated to a 64-bit `long`, with a recursive 64-bit `superclassHash`
-    (source: `EntryClass.computeSerialEntryHash`). Reserved for interop with a legacy
-    Registrar's existing entries during transition; a DER-native node MUST NOT *emit*
-    it, but MUST recognise it on decode.
-  - other values → reserved; a decoder MUST reject an unrecognised `hashAlgorithm`.
-- **Matching is within one algorithm only.** Because Jini template matching is byte
-  equality on `schemaHash` (§7.7.2), an `EntryTemplate` and a stored `EntryRecord`
-  match **only when their `hashAlgorithm` values are equal** (already required by the
-  §7.7.5 comment "must match algorithm in stored `EntryRecord`"). A cross-algorithm
-  comparison is never attempted — the version tag makes that boundary explicit rather
-  than a silent mismatch.
-
-This makes the algorithm explicit in the wire format (the cleanest long-term choice)
-and is why the field is `INTEGER (1..255)` rather than a `DEFAULT`ed or absent value.
-Options A and C are not adopted. **The enumerant numbers above are [PROPOSED — confirm]
-(they need to be pinned before interop, like the other §4.5/enumerant numbers, open
-item 21); the *mechanism* — Option B, version tag in `hashAlgorithm` — is ratified.**
-
-#### 7.7.2 Entry Instances (sidecar `EntryRecord` — scalar-only, non-JVM Registrar)
-
-```asn1
-EntryFieldValue ::= CHOICE {
-    absent  NULL,          -- null field: wildcard in EntryTemplate, absent value in EntryRecord
-    present OCTET STRING   -- DER-encoded field value per §7.6 scalar types
-}
-
-EntryRecord ::= SEQUENCE {
-    -- MANDATORY, no DEFAULT (§4.5): under DER a DEFAULT-valued component must be
-    -- omitted, and a divergent encoder would silently break the byte-equality
-    -- matching rule below.
-    hashAlgorithm   INTEGER (1..255),               -- Option B version tag (§7.7.1, RATIFIED): 1 = ATOMIC DER SHA-256(DER(EntrySchemaRecord)), 2 = legacy RULE-7 64-bit; unknown = reject
-    schemaHash      OCTET STRING (SIZE(32)),        -- identifies the @SerialEntry class
-    -- ORDER-SIGNIFICANT (§3.8): fieldValues[i] corresponds to fields[i]
-    -- in the EntrySchemaRecord identified by schemaHash.
-    fieldValues     SEQUENCE (SIZE(1..maxFields)) OF EntryFieldValue   -- §4.5
-}
-```
-
-**Field-value matching.** Jini template matching uses `null` as wildcard and exact
-equality for non-null fields. Since DER is canonical, equality is byte equality on
-the `present OCTET STRING` value. A non-JVM Registrar performs matching with a
-byte-string comparison and never needs to decode or understand the field type. This
-holds because:
-- DER canonical encoding guarantees: same value → same bytes.
-- `EntryWireField` types are immutable value types (`String`, `Integer`, etc.)
-  whose DER encoding is deterministic.
+Moved to Appendix D §D.1 (`JGDMS-STD-006-Appendix-D-Sidecar-Registrar-Records-v0.1-PROVISIONAL.md`)
+by RL-JGDMS-0195. The sidecar `EntryFieldValue` and `EntryRecord` records are provisional
+and are not part of the frozen 1.0 core.
 
 #### 7.7.3 Service Identity
+
+`ServiceID` stays in the core. §7.7.6, §7.7.7 and §7.7.8 use it, and §7.6 `Uuid` reuses its
+form. (RL-JGDMS-0195 lists §7.7.3 among the sidecar sections; this definition is kept here
+so that no core record depends on a provisional type for `ServiceID`.)
 
 ```asn1
 ServiceID ::= OCTET STRING (SIZE(16))
@@ -2472,110 +2639,19 @@ ServiceID ::= OCTET STRING (SIZE(16))
 -- Generated once at service export; stable for the lifetime of the service instance.
 ```
 
-#### 7.7.4 Proxy Descriptor
+#### 7.7.4 Proxy Descriptor (moved to Appendix D, PROVISIONAL)
 
-A service registered by a non-JVM node may either speak JERI DER natively, or
-describe its interface for proxy factory code generation. `ProxyDescriptor`
-accommodates both patterns.
+Moved to Appendix D §D.2 (`JGDMS-STD-006-Appendix-D-Sidecar-Registrar-Records-v0.1-PROVISIONAL.md`)
+by RL-JGDMS-0195. The `ProxyDescriptor`, `JeriEndpointRecord`, `ServiceSpecRecord`,
+`OperationDescriptor` and `TypeDescriptor` records are provisional and are not part of the
+frozen 1.0 core. §7.7.8 `UnicastResponseRecord` still names `ProxyDescriptor`; see the
+open item at the end of §7.7.8.
 
-```asn1
-JeriEndpointRecord ::= SEQUENCE {
-    spiffeId    UTF8String (SIZE(1..2048)),  -- SPIFFE ID URI; used to verify TLS identity
-    host        UTF8String (SIZE(1..253)),   -- hostname or IP
-    port        INTEGER (1..65535),
-    tlsRequired BOOLEAN                      -- MANDATORY, no DEFAULT (§4.5)
-}
+#### 7.7.5 ServiceItem and ServiceTemplate (moved to Appendix D, PROVISIONAL)
 
-TypeDescriptor ::= SEQUENCE {
-    typeName  UTF8String (SIZE(1..1024)),  -- Java type name or primitive ("int", "java.lang.String")
-    nullable  BOOLEAN                      -- MANDATORY, no DEFAULT (§4.5)
-}
-
-OperationDescriptor ::= SEQUENCE {
-    name        UTF8String (SIZE(1..255)),
-    -- ORDER-SIGNIFICANT (§3.8): parameter order is part of the method signature.
-    parameters  SEQUENCE (SIZE(0..maxParameters)) OF TypeDescriptor,   -- §4.5
-    returnType  TypeDescriptor
-}
-
-ServiceSpecRecord ::= SEQUENCE {
-    -- Desired Java interface name; proxy factory generates this interface.
-    interfaceName  UTF8String (SIZE(1..1024)),
-    -- ORDER-SIGNIFICANT (§3.8): operation order determines generated interface layout.
-    operations     SEQUENCE (SIZE(1..maxOperations)) OF OperationDescriptor,   -- §4.5
-    -- Protocol identifier: "coap", "mqtt", "http", "jeri-der", etc.
-    protocol       UTF8String (SIZE(1..255)),
-    -- Protocol-specific endpoint URI (e.g. "coap://[::1]:5683/sensor").
-    endpoint       UTF8String (SIZE(1..2048))
-}
-
-ProxyDescriptor ::= CHOICE {
-    jeriEndpoint  [0] IMPLICIT JeriEndpointRecord,  -- device speaks JERI DER natively
-    serviceSpec   [1] IMPLICIT ServiceSpecRecord    -- proxy factory bridge
-}
-```
-
-**Proxy factory integration.** When a `serviceSpec` descriptor is received, the
-proxy factory service:
-1. Generates a Java proxy JAR implementing the described interface (translating
-   Java method calls to the device's native protocol).
-2. Submits the JAR to the SCAP pipeline.
-3. Serves it via `DynamicProxyCodebaseAccessor` after a `SAFE` verdict.
-4. Issues a `DigestGrant` + `LoadClassPermission` so client JVMs can load it through
-   the normal `PreferredProxyCodebaseProvider` path.
-
-Client JVMs discover the service, receive the `ServiceItemRecord`, and load the
-generated proxy exactly as they would any other JGDMS proxy — SCAP, `DigestGrant`,
-and `LoadClassPermission` apply unchanged.
-
-#### 7.7.5 ServiceItem and ServiceTemplate
-
-```asn1
-ServiceItemRecord ::= SEQUENCE {
-    serviceId   ServiceID,
-    -- behavioural; unordered (§3.8): a Jini attribute set is order-independent, so
-    -- no element position here is order-significant. [PROPOSED — align to §3.8/§7.6:
-    -- an unordered collection is a canonicalise case, so this SHOULD be a SET OF (tag
-    -- 0x31), octet-sorted under Option A, so two encoders of the same attribute set
-    -- produce byte-identical ServiceItemRecords (matters for content-addressing and
-    -- Entry byte-matching). Kept SEQUENCE OF here pending Peter's ratification of the
-    -- tag flip, since it is a byte-on-the-wire change to a fixed §7.7 record.]
-    attributes  SEQUENCE (SIZE(0..64)) OF EntryRecord,  -- 64 = Jini spec attribute limit
-    proxy       ProxyDescriptor
-}
-
-EntryTemplate ::= SEQUENCE {
-    hashAlgorithm INTEGER (1..255),               -- Option B version tag (§7.7.1); MANDATORY, no DEFAULT (§4.5); MUST equal the stored EntryRecord's hashAlgorithm to match
-    schemaHash    OCTET STRING (SIZE(32)),        -- identifies the @SerialEntry class to match
-    -- ORDER-SIGNIFICANT (§3.8): fieldValues[i] matches fields[i].
-    -- absent = wildcard (matches any value including null).
-    -- present = must byte-match the stored EntryRecord fieldValues[i].
-    fieldValues   SEQUENCE (SIZE(1..maxFields)) OF EntryFieldValue   -- §4.5
-}
-
--- Context tags per §4.5 distinct-tag rule: requiredInterfaces and
--- attributeTemplates are both SEQUENCE OF (tag 0x30) and both OPTIONAL --
--- untagged they are indistinguishable when only one is present.
-ServiceTemplateRecord ::= SEQUENCE {
-    serviceId           [0] IMPLICIT ServiceID OPTIONAL,
-    -- Interface hashes: schemaHash of each required service interface.
-    -- [PROPOSED] Interface type identity is a DIFFERENT notion from @SerialEntry
-    -- schema identity: reggie's ServiceType/EntryClass hash the CLASS (name +
-    -- superclass hash), not an entryForm() field list, and a service INTERFACE has
-    -- no serialForm()/entryForm() at all. The 32-byte width here presumes a
-    -- SHA-256(class-name)-style identity; whichever scheme is chosen (a) MUST be the
-    -- same one the Registrar indexes interfaces under, and (b) inherits the §7.7.1
-    -- hash-migration decision (legacy 64-bit truncated vs DER 32-byte). Confirm the
-    -- interface-identity scheme and its width against the Registrar's interface index
-    -- before pinning 32 bytes here.
-    requiredInterfaces  [1] IMPLICIT SEQUENCE (SIZE(0..maxInterfaces)) OF OCTET STRING (SIZE(32)) OPTIONAL,   -- §4.5
-    -- behavioural; unordered (§3.8): an attribute-template set is order-independent
-    -- (mirrors ServiceItemRecord.attributes). [PROPOSED — same as
-    -- ServiceItemRecord.attributes: SHOULD become a SET OF (0x31) octet-sorted under
-    -- Option A; kept SEQUENCE OF pending Peter's ratification of the byte-level flip.]
-    attributeTemplates  [2] IMPLICIT SEQUENCE (SIZE(0..64)) OF EntryTemplate OPTIONAL    -- same 64 ceiling as ServiceItemRecord.attributes
-}
-```
+Moved to Appendix D §D.3 (`JGDMS-STD-006-Appendix-D-Sidecar-Registrar-Records-v0.1-PROVISIONAL.md`)
+by RL-JGDMS-0195. The `ServiceItemRecord`, `EntryTemplate` and `ServiceTemplateRecord`
+records are provisional and are not part of the frozen 1.0 core.
 
 #### 7.7.6 Lease Records
 
@@ -2618,10 +2694,10 @@ in how trust is established for the signature.
 
 #### Format variants
 
-| Format name | Trust model | Leaf cert in packet | Use case |
+| Format name | Trust model | Signer certificate in the announcement | Use case |
 |---|---|---|---|
-| `net.jini.discovery.x500.SHA256withECDSA` | Static trust store (leaf cert lookup) | No | Non-SPIFFE ECDSA deployments; compatible with existing `X500Provider` infrastructure |
-| `net.jini.discovery.spiffe.SHA256withECDSA` | PKIX CA-chain validation against SPIRE trust bundle | Yes — required for chain validation | SPIFFE-attested Registrars and embedded sidecar Registrars |
+| `net.jini.discovery.x500.SHA256withECDSA` | Static trust store (leaf cert lookup) | None | Non-SPIFFE ECDSA deployments; compatible with existing `X500Provider` infrastructure |
+| `net.jini.discovery.spiffe.SHA256withECDSA` | PKIX CA-chain validation against SPIRE trust bundle | A certificate reference (its digest) only, never the certificate. The verifier fetches the certificate over an authenticated connection (RL-JGDMS-0255). | SPIFFE-attested Registrars and embedded sidecar Registrars |
 
 The `net.jini.discovery.x500.SHA256withDSA` and `net.jini.discovery.x500.SHA256withRSA`
 formats (existing) are unaffected and not defined here.
@@ -2648,15 +2724,41 @@ detect and log a clear error (not a cryptic exception) if the Subject DN is empt
 #### CA-based trust and SVID rotation
 
 For `net.jini.discovery.spiffe.*` formats, the verifier does NOT require the
-signer's leaf certificate in a static trust store. The leaf certificate travels
-in the packet and is validated via PKIX chain validation against the SPIRE trust
+signer's leaf certificate in a static trust store. **The announcement carries a
+certificate reference, not the certificate (RL-JGDMS-0255, 2026-11-29, freeze decision
+20, option (b)).** The reference is the digest of the signer's DER-encoded leaf
+certificate (`signerCertRef`, a `DigestValue`, §4.3; its algorithm is in the §4.3
+allow-list, and any other algorithm is a decode failure). The verifier **fetches the
+certificate over an authenticated connection** — never from the datagram or any
+unauthenticated channel — and MUST check that the digest of the fetched certificate equals
+the reference before it uses the certificate; otherwise the announcement is discarded. The
+verifier computes that digest itself, over the DER bytes it fetched, under the algorithm the
+reference names. If the certificate cannot be fetched over an authenticated connection, the
+announcement is discarded: there is no fallback to an unauthenticated fetch, or to any
+certificate not fetched over an authenticated connection for this reference (caching:
+§10 item 23(d)). The fetched certificate is then
+validated via PKIX chain validation against the SPIRE trust
 bundle (`X509Certificate[]` from `SpiffeCredentialManager.getTrustBundle()` —
 **CONFIRMED**: `public X509Certificate[] getTrustBundle()` at
 `au.zeus.jdk.authorization.spire.SpiffeCredentialManager` line 293, DirtyChai
 `java.base`; the method name in this spec is correct). This
 makes hourly SVID rotation transparent: the CA certificate is stable, and any SVID
 issued by the same SPIRE CA is accepted throughout its lifetime without any
-trust-store update. See §8.2 for the relationship to `SpiffeCredentialManager`.
+trust-store update. If PKIX validation fails, the announcement is discarded. See §8.2 for
+the relationship to `SpiffeCredentialManager`. This
+section does not define the connection, endpoint or request by which the certificate is
+fetched (§10, item 23).
+
+A `net.jini.discovery.spiffe.*` announcement with no `signerCertRef` is discarded, and so is
+a `net.jini.discovery.x500.*` announcement that carries one (the field is REQUIRED for the
+first and ABSENT for the second, as the record below states).
+
+Two gaps remain open and are put to the operator. First, a certificate that validates
+against the trust bundle proves that the signer is *some* workload of the trust domain;
+nothing here binds
+the signer to the Registrar role (§10, item 30). Second, the fetch means that an
+unauthenticated datagram can make a verifier open a connection before it has checked any
+signature; the bounds on that are not defined (§10, item 23).
 
 PKIX revocation checking MUST be disabled (`PKIXParameters.setRevocationEnabled(false)`)
 since SPIFFE SVIDs are short-lived and have no CRL distribution points.
@@ -2675,12 +2777,15 @@ MulticastAnnouncementRecord ::= SEQUENCE {
     serviceId       ServiceID,                       -- stable Registrar identity
     -- X500Principal Subject DN of the signer (MUST be non-empty; see above)
     signerPrincipal UTF8String,
-    -- DER-encoded X.509 leaf certificate of the signer.
+    -- Certificate REFERENCE of the signer: the digest of its DER-encoded X.509 leaf
+    -- certificate (RL-JGDMS-0255). The certificate itself is NOT in the announcement;
+    -- the verifier fetches it over an authenticated connection and checks its digest
+    -- against this reference.
     -- REQUIRED for net.jini.discovery.spiffe.* formats (PKIX chain validation).
     -- ABSENT for net.jini.discovery.x500.* formats (trust store model).
-    -- [0] IMPLICIT context tag (§4.5): untagged, an absent signerCert makes the
+    -- [0] IMPLICIT context tag (§4.5): untagged, an absent signerCertRef makes the
     -- signature OCTET STRING indistinguishable from it.
-    signerCert      [0] IMPLICIT OCTET STRING OPTIONAL,
+    signerCertRef   [0] IMPLICIT DigestValue OPTIONAL,
     -- DER-encoded signature over the TBS content (see "TBS content" below --
     -- includes the format name and protocol version, which are NOT transmitted).
     -- Format: output of java.security.Signature.sign() with SHA256withECDSA
@@ -2727,7 +2832,7 @@ MulticastAnnouncementTbs ::= SEQUENCE {
     groups          SEQUENCE (SIZE(0..maxGroups)) OF UTF8String,
     serviceId       ServiceID,
     signerPrincipal UTF8String,
-    signerCert      [0] IMPLICIT OCTET STRING OPTIONAL
+    signerCertRef   [0] IMPLICIT DigestValue OPTIONAL   -- certificate reference (digest), RL-JGDMS-0255
 }
 
 MulticastRequestTbs ::= SEQUENCE {
@@ -2744,10 +2849,12 @@ MulticastRequestTbs ::= SEQUENCE {
 
 The signer computes the applicable `SEQUENCE` once and signs its octets; the verifier
 reconstructs the identical `SEQUENCE` from the packet-header format name/version and
-the received fields, and verifies. The embedded `signerCert` is opaque octets (§3.8)
-and contributes its verbatim bytes (with its `[0]` context tag as encoded), so a
-non-strict-DER leaf certificate cannot break an otherwise-valid announcement
-signature. (Same canonical-DER rule as the SCAP signature input, §7.4.1.)
+the received fields, and verifies. In the announcement the `signerCertRef` is the digest
+reference to the signer's certificate (RL-JGDMS-0255) and contributes its encoded bytes
+(with its `[0]` context tag as encoded). A request's embedded `signerCert` is opaque octets
+(§3.8) and contributes its verbatim bytes (with its `[0]` context tag as encoded), so a
+non-strict-DER leaf certificate cannot break an otherwise-valid request signature. (Same
+canonical-DER rule as the SCAP signature input, §7.4.1.)
 
 **Replay (NORMATIVE note).** These records carry no freshness field, and
 `sequenceNumber` monotonicity is advisory (it survives neither Registrar restart nor
@@ -2761,14 +2868,16 @@ replayed packet can achieve is directing a client to attempt a connection that t
 fails authentication (an availability nuisance, in line with the existing Jini
 multicast threat model).
 
-**[OPEN] MTU constraint.** The existing Jini multicast datagram is tuned for
-~512–1500 byte UDP payloads. Including a DER-encoded leaf certificate (typically
-400–600 bytes for P-256) may push the announcement close to or over the MTU on
-some network paths. Measure actual SVID cert sizes from the deployed SPIRE instance
-before finalising. If the cert makes the datagram too large, consider: (a) sending
-the cert only on the first announcement after a rotation, (b) a cert reference
-(principal + serial number) with a separate cert-fetch step, or (c) a minimum MTU
-requirement for the `net.jini.discovery.spiffe.*` format.
+**MTU constraint — DECIDED (RL-JGDMS-0255, 2026-11-29, freeze decision 20, option (b)).**
+The existing Jini multicast datagram is tuned for ~512–1500 byte UDP payloads. A
+DER-encoded P-256 SVID leaf certificate (typically 400–600 bytes, an estimate that was not
+measured on the deployed SPIRE instance) would push an announcement close to or over that
+budget. The announcement therefore carries a certificate reference (its digest,
+`signerCertRef`) and the verifier fetches the certificate over an authenticated connection.
+The two other options are not adopted: the certificate on the first announcement only, and
+a minimum MTU requirement for the `net.jini.discovery.spiffe.*` format. The multicast
+**request** record keeps its `signerCert` field; the ruling names announcements, and
+whether a request also moves to a reference is not ruled (§10, item 23).
 
 ### 7.7.8 Unicast Discovery Response
 
@@ -2809,7 +2918,7 @@ UnicastResponseRecord ::= SEQUENCE {
     -- ORDER-SIGNIFICANT (§3.8): group membership order preserved
     groups      SEQUENCE (SIZE(0..maxGroups)) OF UTF8String,   -- §4.5
     serviceId   ServiceID,
-    -- ProxyDescriptor CHOICE (§7.7.4):
+    -- ProxyDescriptor CHOICE (Appendix D §D.2, PROVISIONAL):
     --   [0] JeriEndpointRecord — Registrar speaks JERI DER natively
     --   [1] ServiceSpecRecord  — embedded device; proxy factory bridge
     proxy       ProxyDescriptor
@@ -2845,6 +2954,12 @@ the TLS peer identity on first connect (the constraints carried by the
 exact `AtomicILFactory` construction arguments (server constraints, permission class,
 loader) for the Registrar stub on the DER client path; `SslEndpoint.getInstance` itself
 is confirmed.]**
+
+**[OPEN] Dependency on a provisional type.** `UnicastResponseRecord.proxy` is a
+`ProxyDescriptor`, which moved to the provisional Appendix D §D.2 (RL-JGDMS-0195). The
+ruling names §7.7.2 to §7.7.5 only. Until the operator rules whether §7.7.8 also becomes
+provisional or `ProxyDescriptor` is promoted into the core, `UnicastResponseRecord` cannot
+freeze ahead of its own field type (§10, item 25).
 
 ### 7.8 MarshalledInstance
 
@@ -2989,6 +3104,229 @@ defaults handle divergence.
 schema), then invokes the `(GetArg)` constructor chain. Unrequested fields are
 stored in `GetArg` memory until construction completes, then released for GC.
 
+### 7.9 DER object stream: item tags and boxed scalars (ObjectOutput contract)
+
+> **Moved from STD-008 §15.2 (RL-JGDMS-0254, 2026-11-29).** The byte encoding of the
+> object-stream items is wire-format material and lives here. No rule changed and no trunk
+> text was dropped. Apart from section numbers and cross-references, these are the
+> rewordings (compared with STD-008 at trunk `66ab63b67`): (1) the section title, which was
+> "What rides which channel (ObjectOutput contract)"; (2) "with STD-006 DER primitives"
+> became "with the DER primitives of this standard"; (3) in §7.9.1, "STD-006's `AnyElement
+> CHOICE`" became "The `AnyElement CHOICE` of §3.12"; (4) in §7.9.1, the sentence "No ASN.1
+> module accompanies this document …, so there is no `.asn1` grammar to update for this
+> increment" was replaced by a statement of what the STD-006 module carries (`[15]` and the
+> field-level `AnyElement`) and does not carry (item tags `[0]`-`[14]` and `[16]`); (5) in
+> §7.9.3, the sentence that records the COLL-1 ratification is new; (6) this note is new.
+> The admission rules for enum, array, proxy and nested-object items stay in STD-008 §16
+> and §17.1.1 until the operator decides D5-D10. The byte encodings of the `[7]` and `[9]`
+> items are still in STD-008 §17.1 and §17.2 (§10, item 29). The `-0.0` rule inherited
+> through §7.6.2.1 (the `[12]`/`[13]` boxed items below) is not ratified in this pass (§10,
+> item 24).
+
+- **Primitives** go through the TYPED methods (`writeInt`/`readInt`, `writeBoolean`, …) —
+  the JERI dispatcher reads arguments using the method's declared parameter types, so
+  primitives are not self-describing. Encoded directly with the DER primitives of this standard:
+  boolean→BOOLEAN, byte/short/int/long→INTEGER (range-checked, `WireTypes`),
+  `writeUTF`/String→UTF8String, `write(byte[])`→OCTET STRING. `float`/`double`/`char` were
+  originally **deferred in §7.6 (S7.6)**, but that deferral was **LIFTED 2026-06-14** —
+  see §7.6.2 for the strict-canonicalization design (IEEE-754 OCTET STRING /
+  Unicode-codepoint INTEGER) that now ships on this same typed channel.
+- **Objects** go through `writeObject`/`readObject` (self-describing). Each is one
+  DER-tagged item (a CHOICE keyed by context tag):
+  - `[0]` NULL — null reference.
+  - `[1]` an `@AtomicSerial` object: the §7.8 `MarshalledInstanceRecord` (embedded schema
+    + payload) — self-describing class + data-independent decode. Construction MUST validate
+    `@AtomicSerial` (reuse `SchemaGenerator`/`ObjectCodec`); a non-`@AtomicSerial`,
+    non-value object is **rejected** (`UnsupportedOperationException` / fail-secure — the
+    restricted model).
+  - `[3]` String (UTF8String), `[5]` `byte[]` (OCTET STRING), `[7]` enum constant
+    (STD-008 §17.1), `[8]` a bare `java.lang.reflect.Proxy`, `[9]` a top-level value array
+    (STD-008 §17.2).
+  - `[16]` a top-level `Collection`/`Map` **VALUE** — see **§7.9.3** below (COLL-1).
+    Emitted ONLY by the typed `writeCollection(coll, declaredToken)` entry point; the untyped
+    `writeObject` still **rejects** a bare collection (`@AtomicSerial`-restricted) — a bare
+    collection has no declared discipline, so the caller MUST supply the token.
+  - `[2]`/`[4]`/`[6]`/`[10]`-`[14]` boxed scalars — see **§7.9.1** immediately below.
+    (This numbering supersedes an earlier draft note that named `[2]` "reserved, NOT used"
+    and `[4]` "a boxed primitive" singular/unallocated; `[2]` is now assigned per §7.9.1
+    and there was never a decode-time special case pinned to that specific numeral — see
+    §7.9.1's security-rationale paragraph.)
+  - `[15]` the **stream-format version octet** (`8F 01 01`) — **NOT an object item**: the
+    mandatory FIRST TLV of every DER object stream, registered in **§7.9.2** below
+    (STD-006 Appendix C §C.5.2). A `[15]` anywhere other than first-TLV position — a
+    second one, or one presented as an item — is rejected by the `readObject` catch-all.
+  - Anything else (arbitrary `Serializable`, a plain `Object` graph, …) is **rejected**
+    (`UnsupportedOperationException` / fail-secure). There is no back-reference tag in the
+    grammar at all (STD-008 §15.3): any context tag number this codec does not explicitly
+    recognise — including a would-be back-reference marker — is rejected fail-secure.
+
+#### 7.9.1 Boxed scalar top-level items (increment; unblocks A1)
+
+**Motivation.** Outrigger wraps each `Entry` field in its own top-level
+`MarshalledInstance` (`EntryRep.java:338`/`:406`, `SOW-Entry-ATOMIC-DER-Migration.md` §2.2);
+a field whose declared type is a boxed primitive (`Integer`, `Long`, `Boolean`, …) therefore
+reaches `writeObject` as a **top-level** item, not as a declared-type field inside an
+`@AtomicSerial` record. Before this increment every such value fell through to the final
+`@AtomicSerial`-restricted branch and threw `UnsupportedOperationException` — the exact gap
+that SOW's A1 names as blocking. Reggie has the identical shipped gap on any entry field of
+a boxed-scalar type. This increment is the gating fix; wiring Outrigger's/Reggie's
+per-field marshalling to use it is out of scope here (that SOW's A1/A3 own that wiring).
+
+**Tag allocation.** Eight DISTINCT context tags, one per boxed type:
+
+| Tag    | Type        | Wire content |
+|--------|-------------|--------------|
+| `[2]`  | `Boolean`   | canonical BOOLEAN octet (`0x00`/`0xFF`) |
+| `[4]`  | `Byte`      | canonical minimal INTEGER content |
+| `[6]`  | `Short`     | canonical minimal INTEGER content |
+| `[10]` | `Integer`   | canonical minimal INTEGER content |
+| `[11]` | `Long`      | canonical minimal INTEGER content |
+| `[12]` | `Float`     | canonical 4-byte IEEE-754 OCTET STRING content (§7.6.2.1 rules) |
+| `[13]` | `Double`    | canonical 8-byte IEEE-754 OCTET STRING content (§7.6.2.1 rules) |
+| `[14]` | `Character` | canonical Unicode-codepoint INTEGER content (§7.6.2.2 rules) |
+
+`[2]`/`[4]`/`[6]` fill the gaps the original `[0]`/`[1]`/`[3]`/`[5]`/`[7]`/`[8]`/`[9]`
+allocation left unused; `[10]`-`[14]` is a contiguous run for the remaining five boxed
+types once the gaps ran out. All eight are **PRIMITIVE** (non-constructed) tags — a boxed
+scalar carries a single inert value, never a nested TLV.
+
+**Why eight tags, not one shared "boxed primitive" tag.** `byte`/`short`/`int`/`long` all
+encode on the wire as the identical DER INTEGER content (a minimal two's-complement byte
+string); at top level there is no schema to consult, so the context tag is the ONLY type
+carrier. A single shared tag could not tell a boxed `Integer` holding `5` apart from a
+boxed `Long` holding `5` on decode — exactly the distinct-tag hazard board guidance §2.1 H2
+calls out. Each boxed type therefore gets its own tag and MUST decode back to that exact
+box (an `Integer` never decodes as a `Long`), satisfying byte-for-byte type preservation.
+
+**Canonical encoding — reuses the existing typed-primitive writers, one encoding per
+value (H1).** `byte`/`short`/`int`/`long` reuse the same minimal two's-complement content
+`writeByte`/`writeShort`/`writeInt`/`writeLong` already produce; `float`/`double` reuse the
+§7.6.2.1 canonical IEEE-754 content (canonical NaN, `-0.0`→`+0.0`); `char` reuses the
+§7.6.2.2 codepoint-INTEGER content (BMP, non-surrogate). A boxed value and its
+declared-type field-level counterpart are therefore never given two different encodings of
+the same value — required for Outrigger's byte-compare entry matching
+(`MarshalledInstance.equals`/`hashCode` compare/hash `payloadBytes` only, §2.3 of the
+Entry-ATOMIC-DER SOW).
+
+**Canonical decode — reject, not tolerate (fail-secure, H1/principle 6).** Decode applies
+the identical canonical-form checks the corresponding typed-primitive reader already
+enforces: non-minimal INTEGER (non-minimal leading `0x00`/`0xFF`) rejected; a BOOLEAN octet
+other than `0x00`/`0xFF` rejected; a `float`/`double` OCTET STRING of the wrong length, a
+non-canonical `-0.0` bit pattern, or a non-canonical NaN bit pattern rejected (§7.6.2.1);
+an out-of-range or surrogate codepoint rejected (§7.6.2.2); a decoded value outside the
+target box's numeric range (e.g. a `[4]` boxed-`Byte` item whose INTEGER content decodes to
+`200`) rejected.
+
+**Security rationale — a deliberate, narrow relaxation, not a general one.** The top-level
+`@AtomicSerial`-restriction (§7.9 above) exists because an arbitrary `Serializable`/
+`Object` graph is a gadget surface: unbounded class graph, attacker-controlled
+constructors/`readObject`, no schema to bound decode. A boxed scalar is categorically
+different — it is an **inert VALUE** with no object graph, no constructor to run beyond
+e.g. `Integer.valueOf`/`Boolean.valueOf` (no attacker-influenced work), and no
+`readObject`/gadget surface — the same admission category the format already grants
+`String` (`[3]`) and `byte[]` (`[5]`) above. This increment extends that existing,
+already-admitted category to the remaining scalar VALUE types; it does **NOT** admit
+arbitrary `Serializable`, does **NOT** add a new constructed/object-graph tag, and does
+**NOT** relax the `@AtomicSerial`-restricted fallthrough for anything that is not one of
+the named value-kinds.
+
+**Relationship to §3.12's `AnyElement` scalar tags (a DIFFERENT namespace).**
+The `AnyElement CHOICE` of §3.12 (the `ObjectCodec`/field-level polymorphic-slot scheme) also
+numbers its scalar arms `[0]`-`[9]` (`scalarBoolean [0]` … `scalarBytes [9]`). That is a
+separate grammar, decoded only for a polymorphic **field** value nested inside an
+already-identified `@AtomicSerial` record's own payload bytes — never for a top-level
+stream item. The two numeric spaces happen to overlap (e.g. this increment's `[2]`
+boxed-`Boolean` vs. `AnyElement`'s `scalarShort [2]`) but no decoder ever reads one
+grammar's tag against the other's meaning: `DerObjectStreamCodec.readObject` only ever
+dispatches on the outermost item of a `writeObject`/`readObject` call; `AnyElement` bytes
+only ever appear inside a payload already routed there by `ObjectCodec`'s own decoder. This
+section is prose-normative. The ASN.1 module (`asn1/JGDMS-STD-006-v0.13.asn1`) carries the
+`[15]` `StreamFormatVersion` (Appendix C stream layer) and the field-level `AnyElement`; it
+does not carry the object-stream item tags `[0]`-`[14]` and `[16]`.
+
+**Tests (`DerObjectStreamBoxedScalarTest`, `jgdms-der`).** Round-trip type-preservation for
+all eight boxed types; byte-identical determinism (same value ⇒ same bytes, both across
+independent encode calls and across genuinely distinct object instances); canonical-form
+REJECT probes (non-minimal INTEGER, non-canonical BOOLEAN, wrong OCTET STRING length,
+non-canonical NaN/`-0.0`, out-of-range decoded value, surrogate codepoint, unassigned
+context tag); a String/enum top-level regression confirming the pre-existing paths are
+unchanged; and the A1-motivating end-to-end case — a boxed `Integer`/`Long`/`Boolean`
+through a full `ATOMIC_DER` `MarshalledInstance` round-trip, with two independently
+constructed equal values asserted to produce byte-identical payloads (the property
+Outrigger's byte-compare matching needs).
+
+#### 7.9.2 Tag `[15]` — the stream-format version octet (STD-006 Appendix C §C.5.2)
+
+**Registration (closes Appendix C §C.13.3 item 2; T2, 2026-07-24).** Context tag `[15]`
+(tag byte `0x8F`, PRIMITIVE) is allocated as the **stream-format version octet**: the
+mandatory first TLV of every DER object stream, content exactly one octet naming the
+stream-format version (Appendix C = version `0x01`; wire bytes `8F 01 01`). It was the
+next free value after the object-stream item tags `[0]`–`[14]` above, confirmed
+unallocated at registration time.
+
+- It is **not an object item** and never rides `writeObject`/`readObject`: it is stream
+  framing, emitted once at stream open and verified/consumed at stream open. A stream
+  that does not begin with it (including the superseded pre-dedup trunk encoding, whose
+  first TLV is an item tag), a version TLV with content length ≠ 1, an unknown version
+  octet, a second `[15]`, or a `[15]` in item position is a **hard reject** — there is
+  no unversioned form and no fallback (Appendix C §C.5.2, §C.9).
+- Version `0x01` **means** the Appendix C grammar at every chain site (mandatory
+  per-stream schema-chain dedup: `DedupMarshalledInstanceRecord` at the `[1]` item and
+  `DedupNestedAtomicRecord` at nested sites, first-occurrence `fullChain [0]` /
+  subsequent `chainRef [1]` under the pinned rule). A future grammar revision assigns
+  `0x02`; it never reuses `0x01`.
+- The **record-level capture context** (the standalone `MarshalledInstance` capture
+  path, Appendix C §C.1.2 item 3) is not an object stream: it carries no `[15]` TLV and
+  no dedup productions — §7.8's canonical record-level forms only.
+- Future item-tag allocations in this registry continue from `[17]` (`[16]` is assigned to
+  the top-level collection VALUE item, §7.9.3 below).
+
+#### 7.9.3 Tag `[16]` — top-level `Collection`/`Map` VALUE (COLL-1)
+
+**Motivation.** The enabling layer for collection-valued entry match-contract fields: a bare
+`Collection`/`Map` reaching `writeObject` as a top-level item today dies at the
+`@AtomicSerial`-only fallthrough. COLL-1 lifts that **narrowly**, via a *typed* entry point
+`writeCollection(coll, declaredToken)` that emits a new self-describing item `[16]
+CTX_COLLECTION` (constructed context tag, single-byte `0xB0`). The untyped `writeObject`
+is **unchanged** — it still rejects a bare collection, because a bare collection carries no
+declared ordering discipline and the discipline is not sniffable from the runtime instance
+(STD-006 §3.8). Only the token-supplied path emits `[16]`.
+
+**Content.** Modelled byte-for-byte on the `[9]` array item:
+`content = UTF8String(collectionWireType) ++ collectionTLV`, where `collectionTLV` is
+**exactly** `ObjectCodec.encodeCollection(value, token, …)` — an ASN.1 `SET OF` (outer
+`0x31`) for the CANONICALISE disciplines (`set:`/`bag:`/`map:`) or a `SEQUENCE OF` (outer
+`0x30`) for the PRESERVE disciplines (`orderedset:`/`list:`/`orderedmap:`), Option-A tagging
+per STD-006 §3.8.
+
+**Decode** parses the token, validates its grammar, cross-checks the Option-A outer tag
+against the token (a `set:` token over a `0x30` body is a lying encoding → reject), then
+delegates to `ObjectCodec.decodeCollection`, reusing its full defensive stack unchanged:
+attacker-token depth guard (`MAX_NESTING`), element-count cap (`MAX_COLLECTION`),
+strictly-ascending / non-decreasing §11.6 order enforcement + duplicate rejection for the
+canonicalise disciplines, and gated element reconstruction into immutable wrappers with
+**zero methods invoked on any decoded element** (an `@AtomicSerial` element passes the same
+`DeSerializationPermission("ATOMIC")` / `check(GetArg)` door as any other nested record — no
+second door).
+
+**Canonical crux (G1).** The `[16]` encoding is a **pure function of `(declaredToken,
+value)`**: under a canonicalise token the same multiset yields identical bytes across senders
+and implementations (octet-sorted §11.6); under a preserve token the transmitted order *is*
+the value. This is what lets a collection later serve as a match-contract field slice, and it
+is byte-identical to the same value carried as a collection **field** inside an
+`@AtomicSerial` record (one encoding per value, H1). Because the encoding must not depend on
+stream position, the `[16]` interior is **excluded from schema-chain dedup** — see STD-006
+Appendix C §C.6.5a. **[COLL-1 RATIFIED as written — RL-JGDMS-0133, 2026-11-20, freeze
+decision 17.]** (Appendix C is not edited in this pass; §10, item 26.)
+
+**Ordered-shape decode (Q3 / COLL-2 hand-off).** A declared `SequencedSet`/`SequencedMap`
+(the JDK 21+ interface way to declare encounter order) maps to `orderedset:`/`orderedmap:`
+(PRESERVE_ORDERED), and the PRESERVE_ORDERED decode returns an immutable wrapper that
+**implements** `SequencedSet`/`SequencedMap` — so COLL-2 can assign a decoded value directly
+to an interface-declared entry field with **no coercion**. `set:`/`map:` stay plain
+`Set`/`Map`; `SortedSet`/`SortedMap`-declared fields keep the sorted wrapper (already a
+`SequencedSet`/`SequencedMap`).
+
 ---
 
 ## 8. Codebase Annotations — Deprecated for Removal
@@ -3068,11 +3406,26 @@ The DER object stream carries **no codebase annotation field** at any level —
 not per-object, not per-frame, not as a stream header. There is no frame-level
 codebase table, no URL annotation alongside class descriptors, no concept equivalent
 to `java.rmi.server.codebase`. (This holds without exception, including §7.8
-`MarshalledInstanceRecord`.)
+`MarshalledInstanceRecord` and the EntryRep-v2 record, which has no `codebase` field —
+RL-JGDMS-0192, 2026-11-21. Downloadable entry classes may return only as a separate
+authenticated record. Such a record would name code by its digest; a URL in it would be a
+location only — RL-JGDMS-0253.)
 
 Code identity reaches the receiver via the `AccessControlContextRecord` (§7.2), which
 is a first-class wire type in its own right. That is the complete code-identity
 mechanism. Object bodies carry only field values.
+
+**[PROPOSED - operator]** (tied to §10, item 29(a).) A field value is data. A decoder
+never treats a decoded value (a `String`, a `URL`, a `URI` or any other field value) as a
+place to load classes from. While it decodes a stream, it resolves classes only by name,
+through the loader the endpoint assigned (§3.12, fence 2), and never through a location
+carried in that stream. Today the one path from a location to code is §8.2, Channel 1: an
+authenticated call made after decoding, followed by the verdict and digest checks. Two
+points qualify "today". STD-008 §17.1 currently resolves enum classes through the
+thread-context loader (STD-008:1097-1099), which §3.12 (fence 2) does not allow (§10,
+item 29(a)). And a future separate authenticated record for downloadable entry classes
+(RL-JGDMS-0192) would be a second path from a location to code; it would name the code by
+its digest.
 
 `AtomicMarshalOutputStream` already reflects this: the `writeCodebaseAnnotations`
 constructor parameter defaults to `false`, making the existing Java-serialization
@@ -3101,8 +3454,11 @@ A conforming implementation:
    the object graph (§3.7).** Since DER cannot express a back-reference and no schema
    module defines one, this is satisfied by schema conformance; it is stated
    explicitly so the acyclic property is treated as a security requirement, not an
-   incidental encoding property. The frame-level codebase table (§8) is the sole
-   reference-like construct and is admissible only under the §8 ordering constraint.
+   incidental encoding property. There is no frame-level codebase table and no object
+   reference (§8.3, RL-JGDMS-0192). Two constructs look like references but name no
+   object: the Appendix C `chainRef`, which names a schema chain already sent in the same
+   stream, and the pending second exception of §3.7 (the STD-011 binding list), which is
+   not accepted yet (§10, item 27).
 5. **Preserves the order of order-significant sequences (§3.8)** — principal chains,
    certificate paths, arrays, linked lists, stack traces — and must not reorder,
    deduplicate, or canonicalise them. For a collection whose declared type does not
@@ -3164,13 +3520,19 @@ A conforming implementation:
    serialized byte-equality as **order-sensitive** for preserved types, and stricter
    than object `equals` for the insertion-ordered `LinkedHashSet`/`LinkedHashMap` — i.e.
    it must not assume that object `equals` implies byte-equality for those two types
-   (§3.8, §7.7.2). A canonicalise collection is a **`SET OF`** (tag `0x31`) and a preserve
+   (§3.8, Appendix D §D.1). A canonicalise collection is a **`SET OF`** (tag `0x31`) and a preserve
    collection a **`SEQUENCE OF`** (tag `0x30`); a conformant decoder **MUST reject** a
    canonicalise collection not in §11.6 ascending order, the wrong container tag, a
    duplicate in a `set:`/`orderedset:`/`map:`/`orderedmap:` field, and a count exceeding
    `maxCollection` (§3.8, §4.5, §7.6). This obligation is **live**: all six collection
    tokens, the §11.6 order check, and the `maxCollection` cap are built (branch
    `der-collection-codec`), enforced by every conformant decoder, JVM and non-JVM alike.
+15. **Encodes and decodes the object stream per §7.9, §7.6.2 and Appendix C.** The item
+   tags are those registered in §7.9; a boxed scalar uses its own tag and decodes back to
+   that exact box (§7.9.1); the `[15]` stream-format version octet is the first TLV, once
+   (§7.9.2); `float`, `double` and `char` use the canonical forms of §7.6.2 and every other
+   form is rejected on decode. The `-0.0` rule inside §7.6.2 is not ratified, so this item
+   is subject to §10, item 24 on that one point.
 
 ---
 
@@ -3184,8 +3546,10 @@ Consolidated list of every **[OPEN]** above, for the next working session:
    `zeusProjectServices → jgdms(1) → atomicDer(1) → wireTypes(1)`; `typeId`s under
    `…atomicDer.wireTypes`. **RESOLVED (2026-11-18): `<PEN>` = 66213**, the existing IANA PEN of
    Zeus Project Services Pty Ltd (replaces the placeholder `999999`).
-2. §5.2 — Protocol version marker value (e.g. `0x03`); collision check.
-3. §7.1 — Confirm `PRINCIPAL_CTORS` allow-list stays in validation layer, not schema.
+2. §5.2 — **RESOLVED**: §5.2 withdraws the protocol-version-byte successor; there is no
+   `0x03` marker to choose.
+3. §7.1 — **RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision 16):** the `PRINCIPAL_CTORS`
+   allow-list stays in the validation layer, not the schema.
 4. §7.2 — **RESOLVED (v0.12)** against `RemoteContextCodec`: ACC records are
    codebase-only (no principals and no permissions on the wire; the receiver stamps
    authenticated mTLS principals). The `verifiableDomains`/`anonCount` split is withdrawn
@@ -3201,9 +3565,10 @@ Consolidated list of every **[OPEN]** above, for the next working session:
    re-compute/re-download — TOCTOU), forces the **UNVERIFIED** state, and the receiver
    verifies **only** against code already present or being loaded anyway — **never
    download-to-verify**. Authority-classified **safe as structured DER** given that
-   policy (§7.5 principle). **[PROPOSED sub-item:** drop the per-cert `getType()` string
-   (source constrains it to `"X.509"`, redundant).] The `httpmd:` fragment
-   normalisation into an explicit `digest` field still applies.
+   policy (§7.5 principle). **Sub-item RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision
+   16):** the per-cert `getType()` string is dropped (source constrains it to `"X.509"`,
+   redundant). The `httpmd:` fragment normalisation into an explicit `digest` field still
+   applies.
 6. §7.4 — **RESOLVED**: field lists confirmed against the `@AtomicSerial` classes in
    `au.net.zeus.jgdms.api.codebase` (`AnalysisRequest`, `JarAnalysisReport`,
    `RegistryVerdict`, `CrashReport`; **no `SignedVerdict` class** — signatures are
@@ -3213,9 +3578,13 @@ Consolidated list of every **[OPEN]** above, for the next working session:
    signed fields** (signature field excluded; per-record coverage table in §7.4),
    replacing the as-built `writeUTF`-based `canonicalBytes()`. **Clean break** — SCAP
    unreleased → no legacy verdicts, no dual-format, no signature-format versioning.
-   Impl follow-up flagged (compute/verify over DER TBS, not `canonicalBytes()`) as a
-   separate `jgdms-platform` code change. **[PROPOSED sub-items:** extract
-   `ClassAnalysisResult` serialForm; confirm `VerdictType` enumerant values.]
+   The implementation follow-up is done (§7.4: all three classes sign and verify the DER
+   TBS). `ClassAnalysisResult`'s serialForm is extracted (§7.4). No enumerant numbers exist:
+   every enumeration, including `VerdictType`, is carried as the `UTF8String` of its constant
+   name (agreed unanimously by the decisions board, 2026-11-20, freeze decision 7).
+   RL-JGDMS-0197 is a different matter: the unsigned `constrainableProxyVerdict` field,
+   now covered by the signature (§7.4).
+   Codebase trust is keyed by digest, not URL (RL-JGDMS-0253; see item 22).
 7. §7.5 — **RATIFIED (Peter, 2026-07-06): `PermissionGrant`/`DigestGrant` are NOT
    structured DER** — carried as their STD-004 textual policy-grant form and re-parsed
    through the trusted policy parser (never reconstituted from serialized object state;
@@ -3225,28 +3594,33 @@ Consolidated list of every **[OPEN]** above, for the next working session:
 8. §7.6 — **Substituted-type set RESOLVED from source** (adds `Uuid`, `Marker` the table
    omitted). `Date` **RATIFIED** epoch-millis `INTEGER`. `Permission` **RATIFIED**
    string-form + reparse (structured form withdrawn). `MarshalledObject` **RATIFIED**
-   nested `MarshalledInstanceRecord` bound to `MAX_NESTING` + §4.5 caps (**needs a
-   `maxNesting` number**). `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`
+   nested `MarshalledInstanceRecord` bound to `MAX_NESTING` + §4.5 caps (`maxNesting` =
+   16, **RATIFIED**, RL-JGDMS-0133). `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`
    **RESOLVED from source** (external-form strings; `File`→`file:` URI; `Properties`
-   values always `String`). `Throwable` **[PROPOSED]** safe-subset vs the broader
-   as-built reflective-construction serializer — Peter to choose field set.
-   (`Float`/`Double`/`Character` RESOLVED — STD-008 §17.3.)
-9. §7.7.1 — **Hash algorithm migration RATIFIED (Peter, 2026-07-06): Option B** — the
-   `hashAlgorithm INTEGER (1..255)` version tag on `EntryRecord`/`EntryTemplate`
-   (mandatory, no DEFAULT) makes the scheme self-describing: `1` = ATOMIC DER
-   `SHA-256(DER(EntrySchemaRecord))` (32-byte), `2` = legacy RULE-7 64-bit-truncated
-   `writeUTF` hash; unknown = reject; matching only within one algorithm. Algorithm
-   difference is source-confirmed (`EntryClass.computeSerialEntryHash`). **Enumerant
-   *numbers* [PROPOSED — confirm] (open item 21); the mechanism is ratified.**
-10. §7.7.1 — Confirm whether array-valued `EntryWireField` types (e.g. `String[]`)
-    are permitted. If yes, encode as ORDER-SIGNIFICANT `SEQUENCE OF` per §3.8.
-11. §7.7.4 — Confirm `ServiceSpecRecord` operation set suffices for embedded device
-    interface patterns. Confirm `void` return type representation in `TypeDescriptor`.
-12. §7.7.5 — Confirm Jini spec attribute limit (64 entries per `ServiceItemRecord`).
-    **[PROPOSED]** interface type identity is a *different* notion from `@SerialEntry`
-    schema identity (an interface has no `entryForm()`/`serialForm()`); it inherits the
-    §7.7.1 hash-migration decision and its width. Confirm the scheme + width against the
-    Registrar's interface index before pinning 32 bytes.
+   values always `String`). `Uuid` is a 16-byte `OCTET STRING` (freeze decision 9, agreed by
+   the decisions board). `Throwable`: **RATIFIED 2026-07-06** — the safe subset (the old
+   "[PROPOSED] … Peter to choose field set" text is stale; §7.6 carries the ratification).
+   **[OPEN — freeze decision 5]** `ThrowableRecord.className` and `message` are unbounded in
+   the ASN.1 form. The board agreed to bound them but noted that there are two Throwable
+   wire forms, that the code counts UTF-16 chars and not octets, and that the
+   `StackTraceElement` strings are unbounded. No number is ruled (the carrier `className`
+   is 1..2048 octets, §4.5). (`Float`/`Double`/`Character` RESOLVED — §7.6.2.)
+9. §7.7.1 — **`hashAlgorithm` admits only `1` (RL-JGDMS-0196)**: ATOMIC DER
+   `SHA-256(DER(EntrySchemaRecord))`, 32 bytes. The legacy 64-bit hash (enumerant `2`) is
+   withdrawn, and the old link of this item to open item 21 was a mis-reference
+   (RL-JGDMS-0133, freeze decision 6). The sidecar records that carry the tag are in the
+   provisional Appendix D.
+10. Appendix D — **[OPEN — freeze decision 11]** whether array-valued `EntryWireField`
+    types (e.g. `String[]`) are permitted. The board found the premise "the built
+    `SchemaGenerator` rejects arrays" false: it accepts single-dimension arrays. Undecided.
+11. Appendix D — **`void`** in `TypeDescriptor` is `typeName` `"void"`, as design intent
+    (freeze decision 12, RL-JGDMS-0195). The board named an alternative, an `OPTIONAL`
+    `returnType`. Whether the `ServiceSpecRecord` operation set suffices for embedded device
+    interface patterns is not settled.
+12. Appendix D — the 64-attribute limit is the §4.5 ceiling `maxAttributes` (freeze decision
+    13, agreed by the board; a profile choice, not a Jini limit). Interface identity is the
+    interface **name string** (RL-JGDMS-0194, freeze decision 8); the Registrar computes any
+    interface hash locally and never trusts one received on the wire.
 13. §7.7.6 — **RESOLVED (v0.13).** The prior text conflated `Lease.ANY` (`-1`, "any
     duration acceptable") with `Lease.FOREVER` (`Long.MAX_VALUE`). Both are now
     distinct named values (`leaseAny`, `leaseForever`); `requestedDuration` admits
@@ -3256,10 +3630,9 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     raw field concatenation), and it now binds the signed-but-not-transmitted format
     name + protocol version as a domain-separation prefix (prevents cross-format
     signature reuse).
-15. §7.7.7 — **MTU constraint**: measure actual P-256 SVID cert size from deployed
-    SPIRE instance. If cert + principal + signature exceeds datagram budget, settle
-    one of: cert-on-first-announcement-only, cert-reference-with-fetch, or minimum
-    MTU requirement for `net.jini.discovery.spiffe.*`.
+15. §7.7.7 — **MTU constraint DECIDED (RL-JGDMS-0255, freeze decision 20, option (b))**: the
+    announcement carries a certificate reference (its digest) and the verifier fetches the
+    certificate over an authenticated connection. Follow-ups are item 23.
 16. §7.7.7 — **`SpiffeCredentialManager.getTrustBundle()` — RESOLVED/CONFIRMED**:
     `public X509Certificate[] getTrustBundle()` exists at DirtyChai
     `au.zeus.jdk.authorization.spire.SpiffeCredentialManager` line 293. Method name in
@@ -3279,15 +3652,217 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     at the JERI proxy layer (confirmed against `SslEndpoint` + the discovery `Client`s).
     **[PROPOSED sub-item:** confirm the exact `AtomicILFactory` args for the Registrar
     stub on the DER client path.]
-20. Whole-document — validate every ASN.1 module against a real compiler
-    (asn1c / pyasn1 / rasn). **Elevated (v0.13): this is now the next gating
-    action, not an exit criterion.** External review found five modules that were
-    invalid ASN.1 (X.680 distinct-tag violations on `OPTIONAL` components — §4.5);
-    all are fixed in v0.13, but only compiler validation proves no others remain.
-21. §4.5 — confirm the [PROPOSED] profile ceiling numbers
-    (`maxFields`, `maxCollection`, `maxStackFrames`, `maxCauseDepth`,
-    `maxGroups`, `maxKnownServiceIds`, `maxOperations`, `maxParameters`,
-    `maxInterfaces`).
+20. Whole-document — validate every ASN.1 module against a real compiler. The module
+    compiles under asn1tools 0.167.0 (`asn1/JGDMS-STD-006-v0.13-validation.md`, §7). That
+    tool does not enforce `SIZE` and is not one of the named compilers. **[OPEN —
+    RL-JGDMS-0256]** One independent compiler (asn1c) is required before 1.0, because the
+    standard claims to be language-neutral. Downloading asn1c needs the operator's yes at
+    the time; nothing was downloaded in this pass.
+21. §4.5 — the profile ceiling numbers are **RATIFIED** (`maxNesting` 16;
+    `maxGroups`, `maxKnownServiceIds`, `maxOperations`, `maxParameters`, `maxInterfaces`;
+    `maxFields`, `maxCollection`, `maxDomains`, `maxCerts`, `maxCertLen`, `maxDigestLen`;
+    RL-JGDMS-0133, freeze decisions 2, 3, 4). The Throwable numbers were ratified earlier
+    (2026-07-24).
+22. §7.4 — **[OPEN — follow-up to RL-JGDMS-0253] [PROPOSED - operator]** The ruling keys
+    verdicts and condemnations by digest. It does not say which digest is the key, which
+    algorithms may be used, or what a record with no digest means, so the text did not fail
+    closed (Opus review, 2026-11-29, finding 1). The **proposed key rule** is written in
+    §7.4 and waits for the operator:
+    1. the key is a §4.3 allow-listed digest over the raw jar bytes, computed by the
+       verifier;
+    2. `contentHash` is the key of a `JarAnalysisReport`; a `RegistryVerdict`, `CrashReport`
+       or `PinningReport` takes its key from `codebaseUrls`, where only `urn:sha256:<hex>`
+       and an allow-listed `httpmd:` digest carry one, and an `httpmd:` digest outside the
+       allow-list keys nothing;
+    3. by valence: a `SAFE` verdict binds exactly one key, as built (`bindsContentHash`
+       requires exactly one URL); a condemnation whose entries all carry keys condemns each
+       key; for a condemnation with any keyless entry the operator chooses, either to reject
+       it or to keep the URL association as deny-only;
+    4. a record that binds no artifact MUST NOT be applied as `SAFE`, and no verdict is not
+       `SAFE`;
+    5. a condemnation needs a key too, whether it comes from a crash report or from a
+       pinning report.
+
+    The rule applies on the verdict path. When no registry is configured, `resolve()` loads
+    code with no verdict check, gated only by BootstrapPermission and per-jar digest grants when server principals are pinned (`PreferredProxyCodebaseProvider.java:2239-2376`), so the
+    rule does not reach that case.
+
+    What the code does today (trunk `66ab63b67`; read in this pass, not run):
+    - `SAFE` verdicts already bind exactly one `urn:sha256` key
+      (`VerdictRegistryImpl.issueHashVerdict`, `PreferredProxyCodebaseProvider.bindsContentHash`
+      and `checkVerdictForJar`).
+    - The `httpmd:` handler takes any name that `MessageDigest.getInstance` accepts, so
+      `md5` passes (`net.jini.url.httpmd.Handler`).
+    - URL-keyed condemnations exist on two paths. A `CrashReport` is URL-keyed: the registry
+      stores `DANGEROUS` under the URL set, then condemns every content hash that an engine
+      report listed under one of those URLs, and forces `DANGEROUS` on the next hash
+      reported under a condemned URL (`VerdictRegistryImpl.reportCrash`,
+      `condemnHashesForUri`, `submitReport`). The pinning path does the same:
+      `VerdictRegistryImpl.reportPinning` takes a `PinningReport` (built by
+      `JfrTelemetryServiceImpl`) and stores `DANGEROUS` under its URL set. The URL in an
+      engine report is the unsigned `AnalysisRequest.originalUri` (`JarAnalyzer`). So a URL
+      that someone attached to a good artifact can condemn it, and the same bad bytes under
+      a new URL are not condemned.
+    - The stores that hold a URL-keyed `DANGEROUS` verdict are: `publishedVerdicts` and its
+      `PublishedVerdictRecord` persistence, which is replayed at recovery;
+      `ReadReplicaVerdictRegistry.storeVerdict`, which keeps any verdict that is not a single
+      `urn:sha256` entry under the URL key; `getVerdict(Set<Uri>)`, which looks a verdict up
+      by the URL set; and the URL-scoped listeners (`registerVerdictListener`).
+    - No `src/main` code constructs a `CrashReport` today (a search for `new CrashReport(`
+      finds only tests).
+
+    Point 5 would replace that association. The alternative is to keep it as a deny-only
+    measure and accept the two effects above. Replacing it would need a migration of the
+    existing logs, because the persisted `PublishedVerdictRecord` entries are keyed by the
+    URL set. Whether the crash reporter can know the digest of the code it condemns was
+    not checked. Adding a digest field to `RegistryVerdict` or `CrashReport` would change
+    the wire and is not done in this pass. `UrlCodeSourceRecord` (§7.2) still identifies a
+    reducing domain by a location URL; it was not changed.
+23. §7.7.7 — **[OPEN — follow-up to RL-JGDMS-0255]** (a) The connection, endpoint and request
+    by which the certificate is fetched are not defined. (b) The multicast request record
+    keeps `signerCert`; whether it also moves to a digest reference is not ruled. (c) The
+    reference is a `DigestValue` (§4.3), chosen in this pass as the existing digest type; the
+    ruling names "its digest" only. (d) **[PROPOSED - operator] Bound the fetch.** With a
+    reference in place of the certificate, a verifier cannot check an announcement's
+    signature until it has fetched the certificate. So an unauthenticated datagram can make
+    it open a connection, and many datagrams can make many verifiers open many connections
+    to a host the sender chose. Proposed: a verifier fetches for a given reference at most
+    once per cache lifetime; it keeps a bounded cache keyed by the digest, for certificates
+    it fetched and for references that failed; it caps the fetches in progress and per
+    interval; and it does not fetch for an announcement whose groups it does not seek. A
+    cached certificate is not cached trust: it is validated again (PKIX and validity period)
+    each time it is used. (e) **[PROPOSED - operator] A simple answer to (a).** No new
+    request is needed if the verifier connects to the announced unicast host and port and
+    takes the peer's leaf certificate from a TLS handshake that validated against the SPIRE
+    trust bundle. That certificate's digest must equal the reference. Neither (d) nor (e)
+    is decided.
+24. **Not decided in this pass** (the operator has not decided them): where `maxScalarBytes`
+    lives (STD-011 Appendix B §B.7), `-0.0` handling (§7.6.2.1, §7.6.2.3, §7.9.1), canonical
+    field-value bytes (R6), and decisions D5 to D10 (these hold STD-008 §16 and §17.1.1 in
+    place).
+25. §7.7.8 — **[OPEN]** `UnicastResponseRecord` names the provisional `ProxyDescriptor`; see
+    the note at the end of §7.7.8. `ServiceID` (§7.7.3) was kept in the core for the same
+    reason.
+26. Appendix C — **[NOT EDITED in this pass]** The COLL-1 ratification (freeze decision 17)
+    and the citations in Appendix C to STD-008 §15.2.x and §17.3.x (now §7.9 and §7.6.2) live
+    in Appendix C, which is outside this edit pass.
+27. §3.7 — **[OPEN — freeze decision 1]** the second exception (the STD-011 binding list),
+    the §4.5 rows `maxBindings` and `maxEffectiveDepth`, and the wording amendment are not
+    accepted yet. The first exception was withdrawn by §8.3 (RL-JGDMS-0192).
+28. EntryRep-v2 amendment — **[OPEN — freeze decision 18]** whether it is an integral part of
+    1.0 (see the header). Its open points are listed at the end of the amendment (§A.13).
+    Items 10 and 11 there are **[PROPOSED - operator]**: the depth and count bounds of the
+    class-free payload walk, and the rule that a decode with no assigned loader fails.
+29. §7.9 — **[OPEN — operator]** The byte encodings of two object-stream items are still in
+    STD-008: `[7]` enum constant (STD-008 §17.1) and `[9]` top-level value array (STD-008
+    §17.2). RL-JGDMS-0254 moved §15.2.x and §17.3.x only, and §16 and §17.1.1 wait for
+    D5-D10. **Question for the operator: move the byte-encoding text of §17.1 and §17.2 into
+    §7.9 now, or leave it until D5-D10?** Nothing was moved in this pass. Until it moves, a
+    peer cannot implement items `[7]` and `[9]` from STD-006 alone. Two points to settle if
+    it moves: (a) STD-008 §17.1 resolves the enum class through the thread-context loader,
+    which §3.12 (fence 2) and amendment §A.12 do not allow, so that sentence must not move
+    as written (whether the code still does this was not checked); (b) STD-008 §17.2 states
+    no element-count ceiling for an array and relies on the DER reader, and STD-006 does not
+    say whether `maxCollection` applies to arrays. Item `[8]` (a bare proxy) has no section
+    reference in §7.9; where its bytes are defined was not checked.
+30. §7.7.7 — **[PROPOSED - operator]** (noted by the Opus review, 2026-11-29; older than this
+    pass.) **Any workload with an SVID can sign an announcement.** PKIX validation against
+    the trust bundle proves the signer is a workload of the trust domain (or of a federated
+    one). Nothing binds the signer to the Registrar role, or to the `serviceId` and host it
+    announces. The only binding today is a principal constraint, if the client sets one. No
+    Java source implements the `spiffe.*` formats yet (helper search of trunk `66ab63b67`).
+    Proposed: (1) the verifier takes the signer's identity from the validated certificate
+    (the SPIFFE ID in its URI SAN), never from `signerPrincipal`; `signerPrincipal` MUST
+    equal the certificate's Subject DN, or the announcement is discarded; (2) a verifier
+    accepts a `spiffe.*` announcement only from a SPIFFE ID in a configured Registrar
+    allow-list, and with no allow-list it accepts none; (3) the unicast connection that
+    follows MUST authenticate the same SPIFFE ID as the signer, or the Registrar is dropped.
+    Item 23(e) gives (3) for free. No normative text was changed for this item.
+31. §7.4 — **[PROPOSED - operator]** (noted by the Opus review; older than this pass.)
+    **`contentHash` has two forms.** The record's ASN.1 says `DigestValue`. The TBS says
+    `UTF8String` (the SHA-256 hex text), and the code's serial form is a hex `String`. So
+    the three sources disagree. The hex text also has two spellings of one value, upper and
+    lower case, and the code compares them without regard to case, which gives one digest
+    two possible TBS encodings. Proposed, first choice: `DigestValue` in the record, the TBS
+    and the code. It has one encoding and it carries the algorithm, which §4.3 checks on
+    decode. Second choice, if the hex text stays: the record field becomes `UTF8String` to
+    match the code, pinned to exactly 64 lower-case hex digits, and a decoder rejects any
+    other spelling. Either choice changes signed bytes or the module. No normative text was
+    changed for this item.
+32. Appendix D — **[PROPOSED - operator]** (noted by the Opus review; older than this pass;
+    the appendix is provisional.) **`EntryFieldValue` is an untagged `CHOICE`** of `NULL`
+    and `OCTET STRING`. It is valid ASN.1. But it is the only untagged `CHOICE` in the
+    module: the other seven are context-tagged (`FieldSlice`, `ProxyDescriptor` and
+    `AnyElement` among them). An untagged form may not be able to take a third arm later
+    without changing the bytes that templates match on. Also, `present` is opaque: a Registrar that only
+    byte-compares never checks that the octets are the canonical DER of a §7.6 scalar, so
+    it stores a non-canonical value that no canonical template can match. Proposed:
+    (1) `absent [0] IMPLICIT NULL`, `present [1] IMPLICIT OCTET STRING`, as `FieldSlice`
+    has; (2) a Registrar that stores an `EntryRecord` checks that each `present` value is
+    exactly one canonical §7.6 scalar of the field's declared type, with no trailing
+    octets, and rejects the record otherwise (canonical field-value bytes are R6, which is
+    not decided: item 24). Both change what is matched, so they must be
+    decided before Appendix D freezes. The harm of leaving (2) out is small: a sender can
+    only make its own entry unmatchable. No normative text was changed for this item.
+33. §7.4 — **[PROPOSED - operator] Missing bounds, and drift from the code.** Design
+    principle 5 requires a declared maximum for every variable-length field. In §7.4:
+    (a) `packedJarBytes` has no bound, and its comment says "see note" where no note exists;
+    (b) `engineSignature` and both `signature` fields have no bound; (c) no string has a
+    bound (`originalUri`, `verdict`, `stderrSummary`, and each class name, permission string
+    and URL); (d) `maxBfsDepth` is `INTEGER (0..MAX)`, an analysis depth the sender chooses.
+    The code is tighter in places (trunk `66ab63b67`, helper lookup, not re-read here): it
+    accepts `maxBfsDepth` from 1 to 50, caps the unpacked jar at 256 MiB, caps
+    `stderrSummary` at 4096 printable ASCII characters, and requires `timestamp` > 0 and
+    `incarnation` ≥ 0. The text says the jar is Pack200-compressed; the code uses DEFLATE.
+    Proposed: adopt the code's limits where they exist, name a §4.5 ceiling for the
+    signature length, the string length and the packed jar length, and correct the
+    compression name. No number is chosen here.
+34. §7.4 — **[PROPOSED - operator] Replay of an old verdict.** A `RegistryVerdict` carries a
+    `timestamp`, but STD-006 states no freshness or precedence rule. A signed verdict is
+    self-contained, so a relay, a replica or a cache can present an old `SAFE` after the
+    registry has issued `DANGEROUS` for the same key. As built, the client's maximum
+    verdict age is off unless a property sets it, and the registry keeps `DANGEROUS`
+    permanent per content hash (helper lookup, not re-read here). Proposed: for one key, a
+    verifier never lets an older verdict replace a newer one and never lets `SAFE` replace
+    `DANGEROUS`; and a maximum verdict age applies by default. Whether this rule belongs
+    here or in STD-002 is also the operator's call.
+
+    **Operator rulings, 2026-11-29** (they answer the age part of the proposal; the
+    precedence part is still proposed):
+    - RL-JGDMS-0264: verdicts have a lifetime, like SPIFFE certificates (a signed expiry).
+      Who sets it, renewal, and what an expired verdict means were not decided.
+    - RL-JGDMS-0265: the lifetime is one day (it refines RL-JGDMS-0264).
+    - RL-JGDMS-0266: when a vulnerability is found, the response is, in order: tag the
+      affected digest as untrusted (condemnation by digest, RL-JGDMS-0253), write a static
+      analysis test for BAE that captures it, then fix the vulnerability.
+
+    `RegistryVerdict` carries `timestamp` only; no field carries an expiry today (§7.4).
+    How the lifetime is carried is not decided here. No normative text was changed for this
+    item.
+35. §7.4 — **[PROPOSED - operator] The SCAP TBS forms carry no type label.** Today the three
+    TBS forms differ in shape, so a signature over one cannot be read as a signature over
+    another. That is a property of the current field lists, not a rule, and nothing in the
+    text stops one key signing two kinds of structure. The multicast TBS has such a label
+    (`formatName` and `protocolVersion`, §7.7.7). Proposed, one of: (a) each SCAP TBS
+    begins with a fixed label for its record type; (b) the text requires that the engine
+    key, the registry key and the Phoenix key are three different keys, each used for that
+    one record type only. Choice (a) changes the signed bytes.
+36. §3.12, §4.5 — **[PROPOSED - operator] The steps that count against `maxNesting` are not
+    listed in one normative place.** §3.12 names the `Any` steps and §7.6 names the
+    `MarshalledObject` frame, and the §4.5 row counts every nested `@AtomicSerial` record
+    (typed field or `Any` arm). The built codec also counts a collection nested in a
+    collection and a proxy's invocation handler; the handler
+    costs two levels, one for the handler step and one for its record (`ObjectCodec`
+    lines 1640, 2007, 2064, 2363, 2442 and 3099 at trunk `66ab63b67`; read, not run).
+    Arrays and map entries do not count by themselves. Two decoders that count
+    differently accept different streams at the limit. Proposed: §3.12 lists every counting
+    step and its cost, taken from the built codec, and a test vector at depth 16 and 17 is
+    added for each step.
+37. §7.7.7 — **[PROPOSED - operator] Unbounded multicast fields.** `signerPrincipal`,
+    `signature`, each group name and `sequenceNumber` have no declared maximum, and neither
+    has the request's `signerCert`. Only the datagram size bounds them. Proposed:
+    `signerCert` takes `SIZE(1..maxCertLen)`, and `signature`, `signerPrincipal` and the
+    group names take named §4.5 ceilings. No number is chosen here.
 
 ---
 
