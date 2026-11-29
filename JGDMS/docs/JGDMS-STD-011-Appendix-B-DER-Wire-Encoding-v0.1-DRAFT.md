@@ -6,7 +6,7 @@ that document after board review. This file does not modify STD-011 or STD-006; 
 place this appendix needs a change to either is called out explicitly as a **[PATCH]**
 block (STD-006 §4.5) or a **[FLAG]** (a contradiction/gap in STD-011 found while designing
 against it, left for Peter/board disposition rather than silently resolved).
-**v0.2-DRAFT (2026-11-14) adds the wire form of STD-011's bounded local bindings** (STD-011 v0.2 §5.5): the leaf node kind `REF` at tag `[27]` and the OPTIONAL binding list in `CelFilterRecord` (absent when there are no bindings, present and non-empty otherwise). `formatVersion` stays 1, the only accepted value, and the module OID arc stays `v1(1)`: no backward compatibility is required before JGDMS 4.0.0 (RL-JGDMS-0024, 2026-11-14, which withdrew the delta's `formatVersion` 2 and the owner's OID bump, owner answer Q6). The v0.2 text is **NOT ratified, NOT re-reviewed after its fix round, and its ASN.1 has NOT been compiled** (no ASN.1 tool was run for the v0.2 edit). It was edited from `STD011_v0.2_LET_DELTA.md` (Chisel; sections A-G revision 0, R1-R26 revision 1, R supersedes); every changed passage ends with a provenance tag `(v0.2: let delta ...)`, which is review scaffolding; the letters after "let delta" name the DELTA's own sections (its B.1 is not this appendix's §B.1), and tags `review S-x` and `review F-x` name findings of `REVIEW_SPEC_SONNET.md` and `REVIEW_SPEC_FABLE.md`. The file name keeps `v0.1` so that existing links hold.
+**v0.2-DRAFT (2026-11-14) adds the wire form of STD-011's bounded local bindings** (STD-011 v0.2 §5.5): the leaf node kind `REF` at tag `[27]` and the OPTIONAL binding list in `CelFilterRecord` (absent when there are no bindings, present and non-empty otherwise). `formatVersion` stays 1, the only accepted value, and the module OID arc stays `v1(1)`: no backward compatibility is required before JGDMS 4.0.0 (RL-JGDMS-0024, 2026-11-14, which withdrew the delta's `formatVersion` 2 and the owner's OID bump, owner answer Q6). The v0.2 text was **ratified on 2026-11-14 (RL-JGDMS-0036, at `114bf6822`) but NOT re-reviewed after its fix round**. No ASN.1 tool was run for the v0.2 edit itself. Later, the ATOMICDER coordinator reported that `asn1tools` 0.167.0 compiles `docs/asn1/JGDMS-STD-011-AppendixB-v0.1.asn1`, together with STD-006, to 75 types (mail 2026-11-20-1532-atomicder-chisel, after the module OID move of RL-JGDMS-0130). That compile record is relayed; §B.13 has no v0.2 transcript yet. It was edited from `STD011_v0.2_LET_DELTA.md` (Chisel; sections A-G revision 0, R1-R26 revision 1, R supersedes); every changed passage ends with a provenance tag `(v0.2: let delta ...)`, which is review scaffolding; the letters after "let delta" name the DELTA's own sections (its B.1 is not this appendix's §B.1), and tags `review S-x` and `review F-x` name findings of `REVIEW_SPEC_SONNET.md` and `REVIEW_SPEC_FABLE.md`. The file name keeps `v0.1` so that existing links hold.
 **Version:** 0.2-DRAFT
 **Date:** 2026-07-20 (v0.1); 2026-11-14 (v0.2 edit)
 **Author:** Claude (T2 of `SOW-CEL-Filter-Format.md`); v0.2 edit by a Sonnet editor from Chisel's delta
@@ -1372,8 +1372,8 @@ Per STD-011 §13, the corpus MUST include, for this wire encoding specifically:
    `context` and `expression` (§B.3), the OPTIONAL presence rule (§B.9), the three new ceilings
    `maxBindings`, `maxEffectiveDepth` and `maxExpandedCost` (§B.7; values and their single
    use-case evidence are STD-011 §10.3's), and the decode-time obligations of §B.6.7. All of
-   it is derived from the let delta and **has not been ratified or re-reviewed after its fix
-   round**; the editor's eight questions were answered by the owner (Chisel, 2026-11-14) and
+   it is derived from the let delta. It was **ratified on 2026-11-14 (RL-JGDMS-0036) but has
+   not been re-reviewed after its fix round**; the editor's eight questions were answered by the owner (Chisel, 2026-11-14) and
    are applied, each tagged `owner answer Qn`, except Q6 (the OID bump), which RL-JGDMS-0024
    withdrew: the module OID arc stays `v1(1)` (§B.3).
    *(v0.2: let delta B.1, C.2, R12, R13; owner answers Q7, Q8; RL-JGDMS-0024)*
@@ -1383,7 +1383,9 @@ Per STD-011 §13, the corpus MUST include, for this wire encoding specifically:
 1. Whether `CelFilterRecord` is ever wrapped in a STD-006 §4.4 `TypedWireObject` — depends
    on the Outrigger/Reggie integration SOW's registration-record shape (§B.9).
 2. T6's redundancy question (STD-011 §12.2/§12.3, SOW §5.3) — this appendix states T2's
-   own decode-time checks (§B.6) without deciding whether T6 re-checks them or not.
+   own decode-time checks (§B.6) without deciding whether T6 re-checks them or not. This
+   is STD-011 §15 item 5. The function-id allowlist and ceiling re-checks are already
+   settled there as redundant; the rest stays open.
 
 **[FLAG] — contradictions/gaps found in STD-011 v0.1-DRAFT, left for board disposition:**
 
@@ -1403,7 +1405,8 @@ Per STD-011 §13, the corpus MUST include, for this wire encoding specifically:
 
 **v0.2: this transcript is the v0.1 module's, and is left as it was.** It was produced against
 the v0.1 §B.3 module (27 `ExprNode` arms, no `bindings` field, no `maxBindings`). The v0.2 module
-has not been compiled or probed (§B.3's v0.2 status note), so nothing below, including every
+has no compile or probe transcript here (a compile of the `.asn1` file was reported, not
+transcribed; see the status note at the top), so nothing below, including every
 probe result and the byte-for-byte hex checks, is a statement about the `REF` arm or the
 `bindings` list. A v0.2 transcript, produced by extracting the v0.2 §B.3 text exactly as
 printed, is owed before ratification. The module OID arc stays `v1(1)` (RL-JGDMS-0024), so the
@@ -1581,4 +1584,5 @@ free grammar check, for exactly the same reason §B.13.3 already demonstrated fo
 
 *End of Appendix B, v0.2-DRAFT. No production code was written or modified in producing
 this document; the v0.1 ASN.1 module was validated with `asn1tools` 0.167.0 only, as
-described in §B.13, and the v0.2 module has not been compiled.*
+described in §B.13. No v0.2 compile transcript is recorded here; a compile of the `.asn1`
+file was reported by the ATOMICDER coordinator on 2026-11-20 (see the status note).*
