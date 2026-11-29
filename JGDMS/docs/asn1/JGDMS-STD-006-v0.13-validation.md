@@ -473,3 +473,32 @@ it does not enforce `SIZE`). **One independent compiler (asn1c) is required befo
 Downloading asn1c needs **the operator's yes at the time**. Nothing was downloaded in this
 pass. Whether asn1c is already installed on this box was not checked. Until asn1c is run,
 the module's validation is one instrument, not two.
+
+### 7.5 Run of 2026-11-29 after the design-gap fix pass — VERIFIED
+
+Module state: the STD-006 module as committed in `e7ee256b5` on branch
+`std006-edit-pass-2026-11-29`; the working tree was clean when the commands ran. Same
+interpreter, same commands and same directory as §7.2. asn1tools printed `0.167.0`.
+
+```
+$ python -I -c "import asn1tools; s = asn1tools.compile_files(['JGDMS-STD-006-v0.13.asn1'], 'der'); print('OK', len(s.types), 'types')"
+OK 62 types
+
+$ python -I -c "import asn1tools; s = asn1tools.compile_files(['JGDMS-STD-006-v0.13.asn1','JGDMS-STD-011-AppendixB-v0.1.asn1'], 'der'); print('OK', len(s.types), 'types')"
+OK 78 types
+```
+
+**The count was predicted before the run** (in the commit message of `e7ee256b5`): 62 and
+78, because the pass adds and removes no type (`grep -c -E '^[A-Z][A-Za-z0-9]* +::='` gives
+62 and 16). Measured 62 and 78. What the counts include is in §7.2.
+
+Changes in the module since §7.2: one constraint, `FieldSlice.value.valueSchemaDigest`
+from `SIZE(0..32)` to `SIZE(0 | 32)` (exactly 0 or exactly 32 octets, as amendment §A.6 has
+always said in prose); the rest is comments (the `codebaseUrls` key rule marked
+[PROPOSED - operator], the enums-by-name citation, the chain-ceiling status note, the
+end-of-PROVISIONAL banner, the EntryRep-v2 status line, the `[15]` registration reference).
+
+**Not validated by this run.** The compile shows that the tool parses `SIZE(0 | 32)`. It
+does not show that a length of 1 to 31 octets is rejected: asn1tools does not enforce
+`SIZE` (§6.5), and no value was encoded or decoded in this run. That rejection is a decoder
+obligation (amendment §A.9, item 2). The independent-compiler gate of §7.4 is unchanged.

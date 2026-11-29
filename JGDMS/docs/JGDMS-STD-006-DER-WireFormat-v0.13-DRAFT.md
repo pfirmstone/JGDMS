@@ -1960,18 +1960,20 @@ key is never `SAFE`. Points 1, 3 and 5 go further, for these reasons.
 
 - Point 1 makes the verifier's own measurement the key. A digest read from a URL was
   written by whoever wrote the URL.
-- Point 3 answers "which of two digests is the key" by making two keys unrepresentable. It
-  also keeps a plain URL out of a keyed record, where an implementation could read it as a
-  second, URL-keyed statement.
+- Point 3 answers "which of two digests is the key": a record with two keys binds
+  nothing, so the question never has to be answered. It also keeps a plain URL out of a
+  keyed record, where an implementation could read it as a second, URL-keyed statement.
 - Point 5 stops a condemnation attaching to a name. Without it, a crash report with no
-  digest is either dropped silently or stored under a URL, and the ruling excludes both.
+  digest is either stored under a URL, which the ruling excludes, or dropped without a
+  trace.
 
-**As built (trunk `66ab63b67`; read in this pass, nothing was run).** Points 3 and 4 are
+**As built (trunk `66ab63b67`; read in this pass, nothing was run).** Points 3 and 4 match
 what the code does for a hash-keyed verdict. The registry issues it with the single entry
 `urn:sha256:<hex>`. The client accepts it only if that entry is its whole URL set and the
-hash is the one the client computed, and the client refuses the codebase when there is no
-verdict. Point 2 for `httpmd:` and point 5 are **not** what the code does today (§10,
-item 22).
+hash is the one the client computed, and the client refuses the codebase when the registry
+has no verdict for that hash. (The client path taken when no registry is configured at all
+was not examined.) Point 2 for `httpmd:` and point 5 are **not** what the code does today
+(§10, item 22).
 
 **Signature TBS = canonical DER of the signed fields (RATIFIED Peter, 2026-07-06).**
 Each signed SCAP record carries its signature **inline** as a `byte[]` field
@@ -2726,8 +2728,9 @@ A `net.jini.discovery.spiffe.*` announcement with no `signerCertRef` is discarde
 a `net.jini.discovery.x500.*` announcement that carries one (the field is REQUIRED for the
 first and ABSENT for the second, as the record below states).
 
-Two gaps remain open and are put to the operator. First, a valid certificate from the trust
-bundle proves that the signer is *some* workload of the trust domain; nothing here binds
+Two gaps remain open and are put to the operator. First, a certificate that validates
+against the trust bundle proves that the signer is *some* workload of the trust domain;
+nothing here binds
 the signer to the Registrar role (§10, item 30). Second, the fetch means that an
 unauthenticated datagram can make a verifier open a connection before it has checked any
 signature; the bounds on that are not defined (§10, item 23).
