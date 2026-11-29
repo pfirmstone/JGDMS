@@ -25,6 +25,7 @@ import au.net.zeus.jgdms.cel.math.MathProvider;
 import au.net.zeus.jgdms.cel.testsupport.FakeCandidateProjection;
 import au.net.zeus.jgdms.cel.wire.FunctionRegistry.Name;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumMap;
@@ -86,7 +87,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * </ul>
  * Two methods, named {@code implementation_...}, are NOT rules of the standard. They check that a strict construct
  * does not evaluate its later parts after an error (§9.3 lines 1327-1328), an implementation property of the JGDMS
- * evaluators that STD-011 does not require (owner ruling 2026-11-29, §9.3 against §6.9). They are not conformance
+ * evaluators that STD-011 does not require (ruling of the STD-011 owner Chisel, 2026-11-29, operator agreed; §9.3 against §6.9). They are not conformance
  * vectors and are never to be exported to conformance/vectors/eval.json. Of the 21 mutants above, 03d, 03f and
  * R09b are caught only by these two methods; the outcome methods beside them, which pin the first error, pass on
  * those three.
@@ -445,8 +446,8 @@ class SpecDerivedRulesTest {
     }
 
     /**
-     * IMPLEMENTATION CHECK. An implementation property of the JGDMS evaluators, not required by STD-011 (owner
-     * ruling 2026-11-29, §9.3 against §6.9): the standard's "does not evaluate further parts" (§9.3 lines
+     * IMPLEMENTATION CHECK. An implementation property of the JGDMS evaluators, not required by STD-011 (ruling of
+     * the STD-011 owner Chisel, 2026-11-29, operator agreed; §9.3 against §6.9): the standard's "does not evaluate further parts" (§9.3 lines
      * 1327-1328) describes how an evaluator may work. Evaluation is pure and total, the cost bound charges every
      * child, and only the leftmost error is pinned, so no outcome of a conformant evaluator depends on it. Not a
      * conformance vector; never to be exported to conformance/vectors/eval.json.
@@ -455,6 +456,7 @@ class SpecDerivedRulesTest {
      * the control, a well-typed call that does reach {@code sin(1.0)} and throws; then a first argument that
      * errors, with a second that would throw if it were evaluated.
      */
+    @Tag("implementation")
     @Test
     void implementation_twoArgumentCall_doesNotEvaluateTheSecondAfterAnError() {
         ExprNode intThatReachesSin = call(Name.INT_OF_DOUBLE, sinOfOne());
@@ -478,21 +480,24 @@ class SpecDerivedRulesTest {
 
     /**
      * §9.3 (lines 1325-1328): a list literal is a strict construct too; the outcome only, as for a call: with an
-     * error in both elements, the first element's error is the result.
+     * error in both elements, the first element's error is the result. An error in a later element, after
+     * an element that is a value, is still the result (the first error, not only an error in element 0).
      */
     @Test
     void listLiteral_yieldsItsFirstElementsError() {
         ExprNode overflow = new ExprNode.Add(i(Long.MAX_VALUE), i(1));
         expect(error(DIVISION_BY_ZERO), list(divByZero(), overflow));
         expect(error(OVERFLOW), list(overflow, divByZero()));
+        expect(error(DIVISION_BY_ZERO), list(i(1), divByZero(), i(2)));
     }
 
     /**
-     * IMPLEMENTATION CHECK. An implementation property of the JGDMS evaluators, not required by STD-011 (owner
-     * ruling 2026-11-29, §9.3 against §6.9); see the call's method above. Not a conformance vector; never to be
+     * IMPLEMENTATION CHECK. An implementation property of the JGDMS evaluators, not required by STD-011 (ruling of
+     * the STD-011 owner Chisel, 2026-11-29, operator agreed; §9.3 against §6.9); see the call's method above. Not a conformance vector; never to be
      * exported to conformance/vectors/eval.json. The control first, then an element that errors, first and then in
      * the middle, with a later element that would throw if it were evaluated.
      */
+    @Tag("implementation")
     @Test
     void implementation_listLiteral_doesNotEvaluateLaterElementsAfterAnError() {
         ExprNode intThatReachesSin = call(Name.INT_OF_DOUBLE, sinOfOne());
