@@ -393,3 +393,12 @@ Added by the ATOMICDER coordinator (session db3d4854) from a discussion with the
   2. GPU isolation is weak: memory and caches are shared, preemption is limited, and side channels are known. Under system isolation, each isolated tenant gets its own GPU.
   3. GPU floating point is not deterministic across vendors. A signed result binds the GPU model and driver digest as well as the code, or the scoring uses integer arithmetic.
 - Use it in the private benchmark case (data holder runs the service): open-weight models arrive as class 4 data and run on the service's own inference code. Custom layers arrive as SPIR-V under this tier. Closed models still need a neutral attested host, because the holder would otherwise see the weights.
+- **Preferred route: a CEL evaluator written in SPIR-V (added 2026-12-02, operator: "Yes please.").** Not ruled.
+  - The operator asked: "Could we write a CEL engine in SPIR-V?". Answer: yes. Instead of admitting foreign SPIR-V, we write one SPIR-V module, a DETERMINISTIC CEL evaluator, give it a verdict once, and send all foreign logic to it as CEL data. The driver then compiles only our fixed module; an attacker controls only the inputs.
+  - It fits the GPU: one expression is evaluated over many records, so threads interpret the same tree in lockstep and diverge only at data-dependent `&&`, `||` and `? :`.
+  - Start with a narrow GPU profile: integer, boolean and fixed-width-vector expressions, plus the STD-011 1.1 candidate vector functions (int8 dot product, integer cosine, Hamming, Jaccard). No strings, maps or variable-length values at first. Scratch memory per thread is sized in advance from the CEL ceilings, because a GPU has no allocation.
+  - Objections, strongest first:
+    1. It is a fourth evaluator, after Java, Rust and Haskell, and it must agree with them bit for bit. The guard is the shared conformance suite plus differential tests, and any expression not proven equal is refused.
+    2. Variable-length types (strings, lists, maps, big integers, fractions) are hard without allocation. That is why the first profile excludes them.
+    3. It pays only for bulk work, because transfer cost dominates a single predicate: map-reduce filtering, vector search, benchmark scoring at the data holder.
+    4. The GPU isolation objections above still hold: one GPU per isolated tenant, and results released on the relay's tick (RL-JGDMS-0240), because run time can depend on the data.
