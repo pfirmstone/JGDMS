@@ -402,3 +402,10 @@ Added by the ATOMICDER coordinator (session db3d4854) from a discussion with the
     2. Variable-length types (strings, lists, maps, big integers, fractions) are hard without allocation. That is why the first profile excludes them.
     3. It pays only for bulk work, because transfer cost dominates a single predicate: map-reduce filtering, vector search, benchmark scoring at the data holder.
     4. The GPU isolation objections above still hold: one GPU per isolated tenant, and results released on the relay's tick (RL-JGDMS-0240), because run time can depend on the data.
+- **Recommendation, preliminary and pending board review: placement between GPU and CPU (added 2026-12-02).** The operator: "Yes, please as a recommendation. All is preliminary, pending board review."
+  - The same DETERMINISTIC CEL expression gives bit-identical results on the CPU and GPU evaluators, so the host may place it on either.
+  - The host decides placement, never the requester. Results are released on the relay's tick (RL-JGDMS-0240) whichever evaluator ran, because the GPU's speed would otherwise reveal load or data size.
+  - The CPU evaluators (Java, Rust, Haskell) are the authority. A sample of GPU results is re-checked on the CPU. A mismatch condemns the GPU evaluator's digest, as with any other verdict.
+  - The GPU profile is a strict subset. An expression that uses anything outside it runs wholly on the CPU, never split.
+  - The same SPIR-V module can run on a CPU through a software Vulkan implementation (Mesa lavapipe, SwiftShader). Use that only to test the GPU evaluator against the CPU reference, not in production, because it is a large dependency.
+- Everything in this addendum from 2026-12-02 is preliminary and pending board review.
