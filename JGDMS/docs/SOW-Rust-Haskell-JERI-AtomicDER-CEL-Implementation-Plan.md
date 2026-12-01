@@ -408,4 +408,9 @@ Added by the ATOMICDER coordinator (session db3d4854) from a discussion with the
   - The CPU evaluators (Java, Rust, Haskell) are the authority. A sample of GPU results is re-checked on the CPU. A mismatch condemns the GPU evaluator's digest, as with any other verdict.
   - The GPU profile is a strict subset. An expression that uses anything outside it runs wholly on the CPU, never split.
   - The same SPIR-V module can run on a CPU through a software Vulkan implementation (Mesa lavapipe, SwiftShader). Use that only to test the GPU evaluator against the CPU reference, not in production, because it is a large dependency.
+  - Timing between GPU and CPU (operator asked whether an attacker could tell them apart; "yes" to these rules, 2026-12-02). An attacker can tell them apart. That leaks nothing only if placement depends on nothing secret:
+    - Placement is a function of public inputs only: the expression and its declared limits. Never load or data, because load-based placement reveals other tenants and data-based placement reveals the size of data the caller may not see.
+    - Release time is also a function of public inputs. The relay pads each result to the worst-case time for its expression class and declared limits, so the number of ticks reveals nothing (RL-JGDMS-0240).
+    - When the GPU is busy, the job waits for its slot. It is never moved to the CPU.
+    - The cost is latency and idle capacity, the same trade as the fixed reservations per organisation and the fan rule (RL-JGDMS-0230).
 - Everything in this addendum from 2026-12-02 is preliminary and pending board review.
