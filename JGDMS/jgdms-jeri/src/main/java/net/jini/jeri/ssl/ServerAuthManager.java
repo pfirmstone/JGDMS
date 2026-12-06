@@ -114,9 +114,9 @@ class ServerAuthManager extends AuthManager {
         
     /**
      * Checks if the server subject still contains the proper credentials to
-     * use the specified session.  Uses the credential cache to find the
-     * credentials for sessions with this session's key type.  Callers should
-     * only call this method if server authentication is being used.
+     * use the specified session, looking them up by the certificate the
+     * session was made with.  Callers should only call this method if server
+     * authentication is being used.
      *
      * @param session the session to check
      * @param clientSubject the client subject for the connection, which should
@@ -137,24 +137,42 @@ class ServerAuthManager extends AuthManager {
         Subject serverSubject = getSubject();
         Principal pal = session.getLocalPrincipal();
 
-        if (pal instanceof X500Principal){
-            X500Principal x500pal = (X500Principal) pal;
-            if (x500pal.implies(serverSubject)) {
-                Certificate[] cert = session.getLocalCertificates();
-                if (cert[0] instanceof X509Certificate){
-                    X500PrivateCredential cred = 
-                            getPrivateCredential((X509Certificate) cert[0]);
-                    if (cred.isDestroyed()){
-                        throw new SecurityException(
-                            "Private credentials are destroyed");
-                    } else {
-                        if (System.currentTimeMillis() 
-                            < checkCredentials(cred, clientSubject, "accept")) {
-                        }
-                    }
-                }
-            }
+        /*
+         * Every way out of this method that does not find the credential
+         * throws.  This is the check that withdraws a credential from a
+         * connection that is already open: TLS 1.3 never handshakes again
+         * on a connection, so the key manager is not asked again for it.
+         * (New handshakes, and sessions restored from a ticket, are refused
+         * by the check of the cached credential in chooseServerAlias, which
+         * must stay.)  It used to return quietly when the principal had been removed
+         * from the subject, which let the session go on being used under
+         * the withdrawn identity, and to fail with a NullPointerException
+         * when only the private key had been removed.
+         */
+        if (serverSubject == null) {
+            throw new SecurityException("Missing subject");
         }
+        if (!(pal instanceof X500Principal)) {
+            throw new SecurityException(
+                "Session has no X.500 server principal");
+        }
+        Certificate[] cert = session.getLocalCertificates();
+        if (cert == null || cert.length == 0
+            || !(cert[0] instanceof X509Certificate))
+        {
+            throw new SecurityException(
+                "Session has no X.509 server certificate");
+        }
+        X500PrivateCredential cred =
+            getPrivateCredential((X509Certificate) cert[0]);
+        if (cred == null) {
+            throw new SecurityException("Missing private credentials");
+        }
+        if (cred.isDestroyed()) {
+            throw new SecurityException("Private credentials are destroyed");
+        }
+        /* Throws if the principal or chain is missing, or no longer valid. */
+        checkCredentials(cred, clientSubject, "accept");
     }
     
     /**
@@ -326,8 +344,9 @@ class ServerAuthManager extends AuthManager {
 
     /**
      * Returns the last server credential selected for this key type, if still
-     * usable.  If not, then invalidate all sessions with the same key type and
-     * attempt to find another key.
+     * usable.  If not, then invalidate the sessions made with that credential,
+     * and those of a suite that names the same key type, and attempt to find
+     * another key.
      */
     @Override
     public String chooseServerAlias(
@@ -338,7 +357,20 @@ class ServerAuthManager extends AuthManager {
 	    Object val = credentialCache.get(keyType);
 	    if (val instanceof X500PrivateCredential) {
 		cred = (X500PrivateCredential) val;
+		/* Null once the credential has been destroyed. */
+		X509Certificate stale = cred.getCertificate();
 		try {
+		    if (stale == null) {
+			/*
+			 * Destroyed.  Checking it would fail with a
+			 * NullPointerException on its null certificate, which
+			 * nothing here catches, so the cache entry would never
+			 * be cleared and every later handshake for this key
+			 * type would fail the same way.
+			 */
+			throw new SecurityException(
+			    "Private credentials are destroyed");
+		    }
                         checkCredentials(cred, null, "listen");
 		} catch (SecurityException e) {
 		    if (LOGGER.isLoggable(Levels.HANDLED)) {
@@ -352,7 +384,7 @@ class ServerAuthManager extends AuthManager {
 		    /*
 		     * This credential is no longer present or we don't have
 		     * permission to use it.  Clear the cache and invalidate
-		     * sessions with this key type.
+		     * the sessions made with it.
 		     */
 		    cred = null;
 		    credentialCache.remove(keyType);
@@ -364,8 +396,25 @@ class ServerAuthManager extends AuthManager {
                                 sslSessionContext.getSession(
                                     (byte[]) en.nextElement());
                             if (session != null) {
+                                /*
+                                 * A TLS 1.3 suite names no key type, so
+                                 * matching on the suite alone never matched
+                                 * a TLS 1.3 session.  Match the certificate
+                                 * the session was made with.  This reaches
+                                 * only sessions held in the server's cache,
+                                 * which with stateless session tickets, the
+                                 * JDK default, is empty.  A connection that
+                                 * is already open is refused per request, by
+                                 * checkCredentials(SSLSession, Subject).
+                                 */
                                 String suite = session.getCipherSuite();
-                                if (keyType.equals(Utilities.getKeyAlgorithm(suite))) {
+                                java.security.cert.Certificate[] local =
+                                    session.getLocalCertificates();
+                                if (keyType.equals(Utilities.getKeyAlgorithm(suite))
+                                    || (stale != null
+                                        && local != null && local.length > 0
+                                        && stale.equals(local[0])))
+                                {
                                     session.invalidate();
                                 }
                             }

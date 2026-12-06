@@ -348,8 +348,28 @@ class SslServerEndpointImpl extends Utilities {
 					assert server != null;
 					Collection keyTypes =
 					(Collection) serverKeyTypes.get(server);
-					if (keyTypes == null || !keyTypes.contains(suiteKeyType)) {
-					continue;
+					/*
+					 * A TLS 1.3 suite names no key type (""): the
+					 * signature algorithm is negotiated apart from it,
+					 * so the suite goes with any key the server has
+					 * that TLS 1.3 can sign with.
+					 */
+					if (keyTypes == null) {
+						continue;
+					}
+					if (suiteKeyType.isEmpty()) {
+						boolean usable = false;
+						for (Object keyType : keyTypes) {
+							if (tls13SignatureKeyAlgorithm((String) keyType)) {
+								usable = true;
+								break;
+							}
+						}
+						if (!usable) {
+							continue;
+						}
+					} else if (!keyTypes.contains(suiteKeyType)) {
+						continue;
 					}
 				} else {
 					server = null;

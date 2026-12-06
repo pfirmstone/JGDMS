@@ -271,6 +271,26 @@ final class ConnectionContext extends Utilities {
 	if (!supported) {
 	    return false;
 	}
+	/*
+	 * Strong by default.  Constraints that ask for Confidentiality.YES, or
+	 * say nothing about confidentiality at all, have not agreed to a suite
+	 * this provider classes as weak.  Only a REQUIREMENT that names
+	 * ConfidentialityStrength.WEAK admits one.  A preference does not: a
+	 * preference may choose among suites that are already acceptable, it
+	 * must not lower the floor.
+	 *
+	 * On the client the requirements are the client's own combined with
+	 * those the server's proxy carries, so a server can supply the WEAK
+	 * requirement, and so lower the client's floor against a third party
+	 * that observes the connection.  Only a server whose proxy the client
+	 * has accepted can do so, and its own check of each request still
+	 * refuses a weak suite unless its own constraints require WEAK.
+	 */
+	if (!hasStrongKeyCipherAlgorithms(cipherSuite)
+		&& !requiresWeak(constraints.requirements()))
+	{
+	    return false;
+	}
 	for (Iterator i = constraints.requirements().iterator(); i.hasNext(); )
 	{
 	    InvocationConstraint c = (InvocationConstraint) i.next();
@@ -391,6 +411,26 @@ final class ConnectionContext extends Utilities {
 	} else {
 	    return NOT_SUPPORTED;
 	}
+    }
+
+    /**
+     * Returns true if one of the requirements is ConfidentialityStrength.WEAK,
+     * or alternatives that include it.
+     */
+    private static boolean requiresWeak(Set requirements) {
+	for (Iterator i = requirements.iterator(); i.hasNext(); ) {
+	    Object c = i.next();
+	    if (c == ConfidentialityStrength.WEAK) {
+		return true;
+	    }
+	    if (c instanceof ConstraintAlternatives
+		    && ((ConstraintAlternatives) c).elements().contains(
+			ConfidentialityStrength.WEAK))
+	    {
+		return true;
+	    }
+	}
+	return false;
     }
 
     /** Returns OK if the argument is true, else NOT_SUPPORTED. */

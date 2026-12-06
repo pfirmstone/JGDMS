@@ -533,8 +533,32 @@ class SslConnection extends Utilities implements Connection {
 	String [] supportedCiphers = sslSocket.getSupportedCipherSuites();
 	String [] ciphers = removeUnsupportedCiphers(supportedCiphers, callContext.cipherSuites);
 	sslSocket.setEnabledCipherSuites(ciphers);
+	/*
+	 * TLS 1.3 only, as on the engine path and as every server of this
+	 * provider requires.  Left to the SSLContext default, this path, which
+	 * serves a custom SocketFactory, the discovery provider and HTTPS,
+	 * would also offer TLS 1.2.  The enabled suites are TLS 1.3 suites
+	 * already, so this states the protocol rather than leaving it to
+	 * follow from the suite list.
+	 */
+	try {
+	    sslSocket.setEnabledProtocols(new String[]{ "TLSv1.3" });
+	} catch (IllegalArgumentException e) {
+	    /*
+	     * The JSSE provider has no TLS 1.3.  As an SSLException the
+	     * caller closes the socket; unchecked, it would leak it.
+	     */
+	    throw new SSLException(
+		"The JSSE provider does not support TLS 1.3", e);
+	}
 	sslSocket.startHandshake();
 	session = sslSocket.getSession();
+	if (!"TLSv1.3".equals(session.getProtocol())) {
+	    throw new SSLException(
+		"Refusing non-TLS-1.3 client connection: negotiated "
+		+ session.getProtocol()
+		+ " (the SSLSocket transport requires TLS 1.3)");
+	}
 	activeCipherSuite = session.getCipherSuite();
 	sslSocket.setEnableSessionCreation(false);
 	releaseClientSSLContextInfo(callContext, sslContext, authManager);

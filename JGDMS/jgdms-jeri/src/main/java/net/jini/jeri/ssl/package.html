@@ -31,7 +31,7 @@ TLS/SSL) to support invocation constraints. <p>
 The package includes two <code>ServerEndpoint</code> classes to support
 the server side of remote connections, {@link
 net.jini.jeri.ssl.SslServerEndpoint} for direct communication over TCP
-sockets using TLSv1.2 (<a href="https://www.ietf.org/rfc/rfc5246.txt"
+sockets using TLS 1.3 (<a href="https://www.rfc-editor.org/rfc/rfc8446"
 target="_top">Transport Layer Security</a>), and {@link
 net.jini.jeri.ssl.HttpsServerEndpoint} for communication through
 firewalls using HTTPS (<a
@@ -43,7 +43,13 @@ encapsulated in the TLS/SSL protocol</a>), with the associated
 The package includes the {@link
 net.jini.jeri.ssl.ConfidentialityStrength} constraint, supported by the
 endpoints in the package, for specifying requirements or preferences for
-weak or strong confidentiality on remote connections. <p>
+weak or strong confidentiality on remote connections.  The endpoints are
+strong by default: a cipher suite that does not meet
+<code>ConfidentialityStrength.STRONG</code> is acceptable for a remote
+call only when the requirements include
+<code>ConfidentialityStrength.WEAK</code>. This is checked for each
+remote call against its constraints; the TLS handshake itself may select
+any supported suite that both peers enable. <p>
 
 The package also includes the {@link
 net.jini.jeri.ssl.SslTrustVerifier} trust verifier for establishing
@@ -337,7 +343,7 @@ This implementation uses the following security providers: <p>
 <ul>
 <li> {@link javax.net.ssl.SSLContext}, with the protocol specified by
      the <code>org.apache.river.jeri.ssl.sslProtocol</code> system property,
-     or <code>"TLSv1.2"</code> if that property is not defined, to provide
+     or <code>"TLSv1.3"</code> if that property is not defined, to provide
      the TLS/SSL implementation. The {@link
      javax.net.ssl.SSLContext#init SSLContext.init} method is called
      with <code>null</code> for the <code>random</code> parameter to use
@@ -393,8 +399,15 @@ system properties: <p>
      randomisation off.
 <li> <code>org.apache.river.jeri.ssl.sslProtocol</code> - The secure socket
      protocol used when obtaining {@link javax.net.ssl.SSLContext}
-     instances. The default is <code>"TLSv1.2"</code>. The handshakes of the
-     server endpoints take TLS 1.3 only, whatever this is.
+     instances. The default is <code>"TLSv1.3"</code>. The value only
+     selects the algorithm name passed to {@link
+     javax.net.ssl.SSLContext#getInstance SSLContext.getInstance}; it does
+     not widen the protocol versions negotiated. Every connection made or
+     accepted by the client and server endpoints, on both the
+     <code>SSLEngine</code> and <code>SSLSocket</code> paths and including
+     HTTPS and connections through a custom socket factory, is pinned to
+     TLS 1.3, and any other negotiated protocol is refused, whatever the
+     value.
 <li> <code>org.apache.river.jeri.ssl.trustManagerFactoryAlgorithm</code> -
      The algorithm used when obtaining {@link
      javax.net.ssl.TrustManagerFactory} instances. The default is the
@@ -403,10 +416,15 @@ system properties: <p>
      TrustManagerFactory.getDefaultAlgorithm}.
 <li> <code>org.apache.river.jeri.ssl.cipherSuites</code> - The TLS/SSL
      cipher suites that should be used for communication. The default is
-     the list of suites supported by the JSSE implementation. The value
-     should specify the suite names, separated by commas. The value will
-     be ignored if it contains no suites or specifies suites that are
-     not supported by the JSSE implementation. Suites appearing earlier
+     the list of suites supported by the JSSE implementation. Only TLS
+     1.3 suites are used, whether named here or taken from the default;
+     any other is dropped. The value
+     should specify the suite names, separated by commas. A suite named
+     here that is not a TLS 1.3 suite supported by the JSSE implementation
+     is dropped, and if none remain, no suite is enabled and no
+     constraints can be satisfied. The default list is used instead only
+     if the value is empty or the JSSE implementation rejects the suite
+     names. Suites appearing earlier
      in the list will be preferred to ones appearing later for suites
      that support the same requirements and preferences.
 <li> <code>org.apache.river.jeri.listenBacklog</code> - The accept

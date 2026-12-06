@@ -392,13 +392,20 @@ abstract class Utilities
     /** The name of the JSSE cipher algorithm that provides no encryption */
     private static final String NO_ENCRYPTION_CIPHER_ALGORITHM = "NULL";
 
-    /** The names of cipher algorithms that do strong encryption */
+    /**
+     * The names of cipher algorithms that do strong encryption.
+     *
+     * AES_128_CCM_8 is not one of them: its authentication tag is cut to 64
+     * bits, and the IANA TLS cipher suite registry marks the CCM_8 suites
+     * "Recommended: N".  It stays a supported cipher, classed weak, so it
+     * is acceptable only where a requirement names
+     * ConfidentialityStrength.WEAK.
+     */
     private static final String[] STRONG_ENCRYPTION_CIPHERS = {
 	"AES_256_GCM",
 	"AES_128_GCM",
         "CHACHA20_POLY1305",
         "AES_128_CCM",
-        "AES_128_CCM_8",
     };
 
     /** The names of all cipher algorithms supported by this provider. */
@@ -582,7 +589,21 @@ abstract class Utilities
 		suites = factory.getSupportedCipherSuites();
 	    }
 	}
-	return getSupportedCipherSuites(suites);
+	boolean requested = suites == requestedCipherSuites;
+	suites = getSupportedCipherSuites(suites);
+	if (requested && suites.length == 0) {
+	    /*
+	     * JSSE took the names, so there was no fall back to the default
+	     * suites, yet none is a suite this provider supports.  Nothing is
+	     * enabled and no constraints can be met, which is the safe
+	     * outcome, but it must not be a silent one.
+	     */
+	    INIT_LOGGER.log(Level.WARNING,
+			   "Problem with requested cipher suites: " +
+			   "none is a supported TLS 1.3 suite -- " +
+			   "no suites are enabled");
+	}
+	return suites;
     }
 
     /**
@@ -1168,10 +1189,15 @@ abstract class Utilities
 	return position(alg, ANONYMOUS_KEY_EXCHANGE_ALGORITHMS) == -1;
     }
 
-    /** Determines if the cipher suite does encryption */
+    /**
+     * Determines if the cipher suite does encryption.  True only for a
+     * cipher this provider knows to encrypt: answering "anything but NULL"
+     * would take the hash of an integrity-only suite such as
+     * TLS_SHA256_SHA256 (RFC 9150) for a cipher.
+     */
     static boolean doesEncryption(String cipherSuite) {
-	return !getCipherAlgorithm(cipherSuite).equals(
-	    NO_ENCRYPTION_CIPHER_ALGORITHM);
+	return position(getCipherAlgorithm(cipherSuite),
+			SUPPORTED_ENCRYPTION_CIPHERS) != -1;
     }
 
     /** Determines if the cipher suite maintains integrity */
@@ -1272,6 +1298,15 @@ abstract class Utilities
     static String getCipherAlgorithm(String cipherSuite) {
 	int start = cipherSuite.indexOf("_WITH_") + 6;
 	if (start >= 6) {
+	    /*
+	     * The TLS 1.2 CCM suites of RFC 6655 and RFC 7251 name no hash, so
+	     * the cipher runs to the end of the name.  Cutting at the last
+	     * underscore would read AES_128_CCM_8, with its 64 bit tag, as
+	     * AES_128_CCM.
+	     */
+	    if (cipherSuite.endsWith("_CCM") || cipherSuite.endsWith("_CCM_8")) {
+		return cipherSuite.substring(start);
+	    }
 	    int end = cipherSuite.lastIndexOf('_');
 	    if (end > start) {
 		return cipherSuite.substring(start, end);
@@ -1309,16 +1344,50 @@ abstract class Utilities
      * The message integrity algorithm is found after the last underscore.
      */
     private static String getMICAlgorithm(String cipherSuite) {
-	return cipherSuite.substring(cipherSuite.lastIndexOf('_'));
+	return cipherSuite.substring(cipherSuite.lastIndexOf('_') + 1);
+    }
+
+    /**
+     * The key algorithms, as normalizeKeyAlgorithm names them, that a TLS 1.3
+     * server can sign its handshake with.  DSA, and key agreement keys such
+     * as X25519 or DH, are not among them.
+     */
+    private static final String[] TLS13_SIGNATURE_KEY_ALGORITHMS = {
+	"RSA", "RSASSA-PSS", "ECDSA", "EdDSA", "Ed25519", "Ed448"
+    };
+
+    /**
+     * Returns true if a server key of the given algorithm can authenticate
+     * a TLS 1.3 handshake.
+     */
+    static boolean tls13SignatureKeyAlgorithm(String keyAlgorithm) {
+	return position(keyAlgorithm, TLS13_SIGNATURE_KEY_ALGORITHMS) != -1;
+    }
+
+    /**
+     * Returns true if the suite is one that TLS 1.3 negotiates.  Those name
+     * no key exchange, so they have no "_WITH_".
+     */
+    static boolean isTls13CipherSuite(String cipherSuite) {
+	return cipherSuite.startsWith("TLS_")
+	    && cipherSuite.indexOf("_WITH_") < 0;
     }
 
     /**
      * Checks if the suite is supported by this provider.  The suite can only
      * be supported if its security characteristics can be determined, meaning
-     * its key exchange and cipher algorithms must be known.
+     * its key exchange and cipher algorithms must be known. <p>
+     *
+     * It must also be a TLS 1.3 suite.  Every connection this provider makes
+     * or accepts is pinned to TLS 1.3, so an earlier suite can never be
+     * negotiated, and counting one as supported made constraint checks answer
+     * for connections that cannot exist: a server exported under
+     * ConfidentialityStrength.WEAK passed checkConstraints on the strength
+     * of CBC suites, and then no call to it could succeed.
      */
-    private static boolean supportedCipherSuite(String cipherSuite) {
-	return position(getKeyExchangeAlgorithm(cipherSuite),
+    static boolean supportedCipherSuite(String cipherSuite) {
+	return isTls13CipherSuite(cipherSuite) &&
+	    position(getKeyExchangeAlgorithm(cipherSuite),
 			SUPPORTED_KEY_EXCHANGE_ALGORITHMS) != -1 &&
 	    position(getCipherAlgorithm(cipherSuite),
 		     SUPPORTED_ENCRYPTION_CIPHERS) != -1;
