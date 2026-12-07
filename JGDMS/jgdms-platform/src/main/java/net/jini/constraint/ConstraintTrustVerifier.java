@@ -71,6 +71,7 @@ public class ConstraintTrustVerifier implements TrustVerifier {
      * <li>{@link DelegationRelativeTime}
      * <li>{@link Delegation}
      * <li>{@link Integrity}
+     * <li>{@link QuantumSafeConfidentiality}
      * <li>{@link ServerAuthentication}
      * </ul>
      * <li>The object is an instance of any of the following classes:
@@ -112,6 +113,7 @@ public class ConstraintTrustVerifier implements TrustVerifier {
 		c == ClientAuthentication.class ||
 		c == Confidentiality.class ||
 		c == Integrity.class ||
+		c == QuantumSafeConfidentiality.class ||
 		c == ClientMinPrincipalType.class ||
 		c == ClientMaxPrincipalType.class ||
 		c == Delegation.class ||

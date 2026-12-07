@@ -113,6 +113,12 @@ import org.apache.river.logging.Levels;
  * <li> {@link DelegationAbsoluteTime}, trivially, when delegation is not
  *	supported
  * <li> {@link Integrity#YES}
+ * <li> {@link net.jini.core.constraint.QuantumSafeConfidentiality}, as a
+ *	requirement, whenever the JSSE provider is SunJSSE and supports the
+ *	named group <code>X25519MLKEM768</code>: the endpoint then offers that group alone
+ *	and only suites with a 256-bit cipher, so a server that cannot negotiate
+ *	it fails the call. As a preference it is not met, since honouring it
+ *	would refuse every server that has only classical groups
  * <li> {@link ServerAuthentication}
  * <li> {@link ServerMinPrincipal}, when it contains a single
  *	<code>X500Principal</code>

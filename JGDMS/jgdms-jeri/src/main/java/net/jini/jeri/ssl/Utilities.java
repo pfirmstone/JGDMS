@@ -408,6 +408,36 @@ abstract class Utilities
         "AES_128_CCM",
     };
 
+    /**
+     * The cipher algorithms with a 256-bit key, which keep their margin against
+     * a quantum search for the key.  An allow-list of names, not a test for
+     * "256" in the name, so that a suite this provider has not classified is
+     * not counted.  Used only for TLS 1.3 suites, which are
+     * TLS_AES_256_GCM_SHA384 (0x1302) and TLS_CHACHA20_POLY1305_SHA256
+     * (0x1303) in the IANA TLS cipher suite registry.
+     */
+    private static final String[] QUANTUM_SAFE_CIPHER_ALGORITHMS = {
+	"AES_256_GCM",
+	"CHACHA20_POLY1305",
+    };
+
+    /**
+     * The named groups whose key exchange is quantum safe, in the JSSE
+     * spelling: X25519MLKEM768 (0x11EC in the IANA TLS supported groups
+     * registry), the hybrid of X25519 and ML-KEM-768.  Only this one: on the
+     * DirtyChai JDK 27-internal (measured 2026-12-07)
+     * SSLParameters.setNamedGroups accepts SecP256r1MLKEM768 and
+     * SecP384r1MLKEM1024, but neither is among the groups the provider
+     * reports as supported and no handshake was made with them, so they are
+     * not listed.  It is also the one hybrid group enabled by default in
+     * both rustls 0.23.48 (aws-lc-rs provider) and the Haskell tls package
+     * 2.6.5, by their documentation as read on 2026-12-07.
+     * To admit another group, add it here and in the documents that name
+     * this one: the javadoc of QuantumSafeConfidentiality and of the four
+     * endpoint classes, and package.html.
+     */
+    static final String[] QUANTUM_SAFE_NAMED_GROUPS = { "X25519MLKEM768" };
+
     /** The names of all cipher algorithms supported by this provider. */
     private static final String[] SUPPORTED_ENCRYPTION_CIPHERS = {
 	"AES_256_CBC",
@@ -787,6 +817,19 @@ abstract class Utilities
      * WeakKey for looking up a client SSLContext.  Stores a weak reference to
      * the subject, plus the permitted client and server principals, the
      * endpoint, and whether client authentication is required.
+     * <p>
+     * Whether QuantumSafeConfidentiality is required is deliberately not in
+     * the key: the SSLContext holds no named groups, SslConnection restricts
+     * them on each engine or socket before its handshake, so one context
+     * serves both kinds of connection.  They then share its session cache, and
+     * a connection restricted to quantum safe groups may resume a session that
+     * was made without the restriction.  That is safe on SunJSSE, the one
+     * provider the constraint is claimed on (quantumSafeJsseProvider),
+     * because it resumes
+     * TLS 1.3 sessions with psk_dhe_ke only (read in
+     * java.base/sun/security/ssl/PskKeyExchangeModesExtension.java of the
+     * DirtyChai JDK 27-internal, 2026-12-07, not shown by a handshake), which
+     * runs a fresh key exchange under the restricted groups.
      */
     private final static class ClientKey extends ServerKey {
 	final Set permittedRemotePrincipals;
@@ -1335,6 +1378,159 @@ abstract class Utilities
         String key = getKeyExchangeAlgorithm(cipherSuite);
         return ( position(key, EPHEMERAL_KEY_EXCHANGE_ALGORITHMS) != -1 &&
                  position(cipher, STRONG_ENCRYPTION_CIPHERS) != -1);
+    }
+
+    /**
+     * Returns true if the suite is a TLS 1.3 suite whose cipher has a 256-bit
+     * key, which is half of what QuantumSafeConfidentiality needs of a
+     * connection (the other half is the key exchange group).
+     */
+    static boolean hasQuantumSafeCipher(String cipherSuite) {
+	return cipherSuite != null
+	    && isTls13CipherSuite(cipherSuite)
+	    && position(getCipherAlgorithm(cipherSuite),
+			QUANTUM_SAFE_CIPHER_ALGORITHMS) != -1;
+    }
+
+    /**
+     * Returns true if the named group, in any case, is one whose key exchange
+     * is quantum safe.  The case is ignored as {@code supportedNamedGroups}
+     * of the server listener ignores it when it matches a configured name to
+     * the spelling of JSSE.
+     */
+    static boolean quantumSafeNamedGroup(String name) {
+	if (name != null) {
+	    for (String group : QUANTUM_SAFE_NAMED_GROUPS) {
+		if (group.equalsIgnoreCase(name)) {
+		    return true;
+		}
+	    }
+	}
+	return false;
+    }
+
+    /**
+     * Returns the quantum safe groups among the groups that JSSE supports, in
+     * the spelling of JSSE and its order, possibly none, as the server
+     * listener passes JSSE its own spelling to SSLParameters.setNamedGroups.
+     * Null, meaning that the groups of JSSE are not known, gives none, so
+     * that a quantum safe key exchange is never claimed for a restriction
+     * that cannot be made.
+     */
+    static String[] quantumSafeNamedGroups(String[] supportedByJsse) {
+	List<String> result = new ArrayList<String>();
+	if (supportedByJsse != null) {
+	    for (String group : supportedByJsse) {
+		if (quantumSafeNamedGroup(group) && !result.contains(group)) {
+		    result.add(group);
+		}
+	    }
+	}
+	return result.toArray(new String[result.size()]);
+    }
+
+    /**
+     * Returns true if the list is not empty and every group in it is quantum
+     * safe.  A server meets QuantumSafeConfidentiality only then: a client
+     * chooses among the groups the server enables, so one classical group in
+     * the list is enough for a client to choose it.
+     */
+    static boolean quantumSafeOnly(String[] namedGroups) {
+	if (namedGroups == null || namedGroups.length == 0) {
+	    return false;
+	}
+	for (String name : namedGroups) {
+	    if (!quantumSafeNamedGroup(name)) {
+		return false;
+	    }
+	}
+	return true;
+    }
+
+    /**
+     * The JSSE providers on which a restriction of the named groups is known
+     * to bind the handshake.  QuantumSafeConfidentiality is claimed on no
+     * other, because the claim rests on two things the code cannot observe
+     * and the JSSE API does not promise: that the provider honours
+     * SSLParameters.setNamedGroups (its contract lets a provider ignore the
+     * groups that are set), and that a resumed TLS 1.3 session still runs a
+     * key exchange under the groups enabled now (psk_dhe_ke), never the
+     * pre-shared key alone (psk_ke), and sends no 0-RTT early data.  Both
+     * were read in the source of SunJSSE (DirtyChai JDK 27-internal,
+     * 2026-12-07) and the first was shown by handshakes.  The provider is
+     * set by the org.apache.river.jeri.ssl.jsseProvider property, so it can
+     * be another.
+     */
+    private static final String[] QUANTUM_SAFE_JSSE_PROVIDERS = { "SunJSSE" };
+
+    /**
+     * Returns true if the SSLContext comes from a provider on which the
+     * restriction of the named groups is known to bind the handshake.
+     */
+    static boolean quantumSafeJsseProvider(SSLContext sslContext) {
+	try {
+	    java.security.Provider provider = sslContext.getProvider();
+	    /*
+	     * A name is not an identity: another provider can take the name
+	     * once the real one is removed.  The JDK's own is in java.base.
+	     */
+	    return provider != null
+		&& position(provider.getName(), QUANTUM_SAFE_JSSE_PROVIDERS) != -1
+		&& "java.base".equals(provider.getClass().getModule().getName());
+	} catch (RuntimeException e) {
+	    return false;
+	}
+    }
+
+    /**
+     * Returns whether a server that negotiates the given named groups with the
+     * given SSLContext meets QuantumSafeConfidentiality: the groups are all
+     * quantum safe, and the provider is one on which that restriction binds.
+     * The one definition, for the listen handle and for the check at export.
+     */
+    static boolean quantumSafeServer(String[] namedGroups,
+				     SSLContext sslContext)
+    {
+	return quantumSafeOnly(namedGroups)
+	    && quantumSafeJsseProvider(sslContext);
+    }
+
+    /**
+     * Returns the named groups that the SSLContext supports, or null if they
+     * cannot be told.
+     */
+    static String[] jsseNamedGroups(SSLContext sslContext) {
+	try {
+	    return sslContext.getSupportedSSLParameters().getNamedGroups();
+	} catch (RuntimeException e) {
+	    return null;
+	}
+    }
+
+    /**
+     * The quantum safe named groups that the JSSE provider supports, or null
+     * if not set yet.
+     */
+    private static String[] supportedQuantumSafeNamedGroupsInternal = null;
+
+    /**
+     * Returns the quantum safe named groups that the JSSE provider supports,
+     * possibly none, and none on a provider other than SunJSSE, on which a
+     * restriction to them is not known to bind.  The provider decides this, not the key material of a
+     * context, so the context that serves the cipher suites answers for every
+     * client connection.
+     */
+    static String[] getSupportedQuantumSafeNamedGroups() {
+	synchronized (SSL_CONTEXT_MAP) {
+	    if (supportedQuantumSafeNamedGroupsInternal == null) {
+		SSLContextInfo info = getServerSSLContextInfo(null, null);
+		supportedQuantumSafeNamedGroupsInternal =
+		    quantumSafeJsseProvider(info.sslContext)
+		    ? quantumSafeNamedGroups(jsseNamedGroups(info.sslContext))
+		    : new String[0];
+	    }
+	    return supportedQuantumSafeNamedGroupsInternal;
+	}
     }
 
     /**

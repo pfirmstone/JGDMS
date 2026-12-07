@@ -49,7 +49,7 @@ public class ConfidentialityConstraintsTest {
 				  InvocationConstraint[] prefs)
     {
 	return ConnectionContext.getInstance(
-	    suite, CLIENT, SERVER, false, true,
+	    suite, CLIENT, SERVER, false, true, false,
 	    new InvocationConstraints(reqs, prefs)) != null;
     }
 
@@ -125,11 +125,11 @@ public class ConfidentialityConstraintsTest {
 	    null);
 	for (boolean clientSide : new boolean[] { true, false }) {
 	    Assert.assertNull(ConnectionContext.getInstance(
-		CCM_8, CLIENT, SERVER, true, clientSide, integrity));
+		CCM_8, CLIENT, SERVER, true, clientSide, false, integrity));
 	    Assert.assertNotNull(ConnectionContext.getInstance(
-		GCM, CLIENT, SERVER, true, clientSide, integrity));
+		GCM, CLIENT, SERVER, true, clientSide, false, integrity));
 	    Assert.assertNull(ConnectionContext.getInstance(
-		CCM_8, CLIENT, SERVER, false, clientSide,
+		CCM_8, CLIENT, SERVER, false, clientSide, false,
 		new InvocationConstraints(of(Confidentiality.YES), null)));
 	}
     }
