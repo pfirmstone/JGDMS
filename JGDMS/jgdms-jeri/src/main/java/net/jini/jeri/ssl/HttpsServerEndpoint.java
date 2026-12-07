@@ -553,8 +553,8 @@ import net.jini.security.SecurityContext;
  *	machine reports, where it can (on Linux and macOS), and 16384
  *	where it cannot (on Windows).
  * <li> <code>org.apache.river.jeri.ssl.serverNamedGroups</code> -
- *	The key exchange groups that a server negotiates, in order of
- *	preference, separated by commas. A client chooses among the groups
+ *	The key exchange groups that a server negotiates, separated by
+ *	commas; their order does not rank them. A client chooses among the groups
  *	that a server enables, and the groups that the Java virtual
  *	machine enables by default cost a server very different amounts of
  *	processor time before it has authenticated the client: about 2 ms

@@ -140,19 +140,30 @@ public class QuantumSafeHandshakeTest {
     }
 
     private static ServerEndpoint endpoint(Transport path) {
+        return endpoint(path, 0);
+    }
+
+    private static ServerEndpoint endpoint(Transport path, int port) {
         X500Principal[] principals = { server.x500 };
         switch (path) {
             case ENGINE:
                 return SslServerEndpoint.getInstance(
-                    server.subject, principals, "localhost", 0);
+                    server.subject, principals, "localhost", port);
             case SOCKET:
                 /* A socket factory gives channel-less sockets on both ends. */
                 return SslServerEndpoint.getInstance(
-                    server.subject, principals, "localhost", 0,
+                    server.subject, principals, "localhost", port,
                     SocketFactory.getDefault(), ServerSocketFactory.getDefault());
             default:
                 return HttpsServerEndpoint.getInstance(
-                    server.subject, principals, "localhost", 0);
+                    server.subject, principals, "localhost", port);
+        }
+    }
+
+    /** A port that was free a moment ago, for two exports that must share it. */
+    private static int freePort() throws IOException {
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {
+            return probe.getLocalPort();
         }
     }
 
@@ -352,6 +363,79 @@ public class QuantumSafeHandshakeTest {
                 Assert.assertEquals(what, "echo:plain", proxy.echo("plain"));
                 return null;
             });
+        }
+    }
+
+    /* -- (c2) the connection's own answer, where the export's is yes -- */
+
+    /**
+     * The check at export reads the property as it stands; the check on a
+     * call reads the listen handle the connection came in on.  Two exports on
+     * equal endpoints share one handle, made from the property as it stood at
+     * the first.  Here the first is made with a classical group and the
+     * second, which requires the constraint, is exported with the property
+     * naming the quantum safe group: the export passes, and only the
+     * connection's answer stands between the caller and a classical key
+     * exchange served as quantum safe.  Every other refusal in this class
+     * happens at export, so without this case that answer could be replaced
+     * by <code>true</code> and nothing would fail.
+     * <p>
+     * The exported proxy carries the server's constraints, and a client that
+     * uses it applies them itself: it offers only the quantum safe group and
+     * never completes a handshake with this handle (seen when this case was
+     * first written, 2026-12-07: "Connection closed during TLS handshake").
+     * The server's check is there for the client that does not, so the call
+     * is made through a handler for the same object that leaves the
+     * server's requirement out.
+     */
+    @Test(timeout = 120000)
+    public void aCallIsRefusedOnAClassicalHandleThoughTheExportPassed()
+        throws Exception
+    {
+        for (Transport path : new Transport[] { Transport.ENGINE, Transport.SOCKET, Transport.HTTPS }) {
+            String what = path.toString();
+            int port = freePort();
+            final Exporter plainExporter = new BasicJeriExporter(
+                endpoint(path, port),
+                new AtomicILFactory(requiring(MUTUAL_TLS), null, cl()),
+                false, true);
+            final Exporter strictExporter = new BasicJeriExporter(
+                endpoint(path, port),
+                new AtomicILFactory(requiring(MUTUAL_TLS_QUANTUM_SAFE), null, cl()),
+                false, true);
+            final EchoImpl plainImpl = new EchoImpl();   // strong refs (DGC reaper)
+            final EchoImpl strictImpl = new EchoImpl();
+            try {
+                final Echo plain = withGroups("x25519", () ->
+                    (Echo) Subject.callAs(server.subject,
+                        (Callable<Object>) () -> plainExporter.export(plainImpl)));
+                final Echo strict = withGroups(MLKEM, () ->
+                    (Echo) Subject.callAs(server.subject,
+                        (Callable<Object>) () -> strictExporter.export(strictImpl)));
+                Subject.callAs(client.subject, (Callable<Object>) () -> {
+                    Assert.assertEquals(what, "echo:plain", plain.echo("plain"));
+                    net.jini.jeri.ObjectEndpoint target =
+                        ((net.jini.jeri.BasicInvocationHandler)
+                            java.lang.reflect.Proxy.getInvocationHandler(strict))
+                        .getObjectEndpoint();
+                    Echo careless = (Echo) java.lang.reflect.Proxy.newProxyInstance(
+                        cl(), strict.getClass().getInterfaces(),
+                        new net.jini.jeri.AtomicInvocationHandler(
+                            target, requiring(MUTUAL_TLS), false));
+                    Throwable failure = callFailure(careless);
+                    Assert.assertNotNull(
+                        what + ": the call must be refused by the connection", failure);
+                    Assert.assertTrue(what + ": " + describe(failure),
+                        hasCause(failure, UnsupportedConstraintException.class)
+                        || describe(failure).contains("QuantumSafeConfidentiality"));
+                    return null;
+                });
+                java.util.Objects.requireNonNull(plainImpl);
+                java.util.Objects.requireNonNull(strictImpl);
+            } finally {
+                try { strictExporter.unexport(true); } catch (Exception ignore) { }
+                try { plainExporter.unexport(true); } catch (Exception ignore) { }
+            }
         }
     }
 
