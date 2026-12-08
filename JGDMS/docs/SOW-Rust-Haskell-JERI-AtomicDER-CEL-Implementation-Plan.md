@@ -316,3 +316,101 @@ not, unless the governing policy for that specific repository says otherwise. Wh
 would require writing normative standard prose (STD-012), that prose-writing itself is scoped
 separately in `SOW-JERI-Standard-Modernization.md`, which carries its own completion constraints —
 this document does not add to or relax them.
+
+## Addendum 2026-11-29: first target, a native host for system isolation
+
+Added by the ATOMICDER coordinator (session db3d4854), at the operator's request ("Yes you can update the Rusk/Haskell implementation plan."). Planning only; still no code.
+
+**Why now.** The operator has distinguished process isolation from system isolation (RL-JGDMS-0268, RL-JGDMS-0269). Untrusted library code, including untrusted native libraries, can be confined under system isolation behind a trusted local wrapper: calls go through the relay to a proxy module, and results come back as data. Java permissions cannot confine native code once it is loaded, so for native libraries this is the only real confinement. The host on the module need not be a JVM. A small Rust host that speaks ATOMIC DER and JERI directly removes the JVM from the module's attack surface, and its memory-safe decoder is the only part of the host the platform controls.
+
+**What the host needs, by layer:**
+
+| Layer | Needed by the host | State on 2026-11-29 |
+|---|---|---|
+| ATOMIC DER codec | Yes: every argument and result | STD-006 1.0 freeze edit pass under review (branch std006-edit-pass-2026-11-29) |
+| JERI server side | Yes: receive calls through the relay | STD-012 is a skeleton; G9 not met. This is the blocker. |
+| DETERMINISTIC CEL | No (needed later for lookup filters) | STD-011 near freeze (Chisel) |
+
+**Host constraints** (design input, not ruled):
+- no SVID or key on the module (RL-JGDMS-0113);
+- the relay sends fixed launcher instructions only (RL-JGDMS-0262);
+- no network beyond the relay channel; a read-only file system; a syscall filter; memory and CPU limits;
+- no pointers or shared memory cross the boundary: buffers, handles and callbacks become values or remote references;
+- calls are batched, because a round trip per call can cancel a native library's speed.
+
+**Revised order for the Rust track:**
+1. Finish the STD-006 1.0 freeze.
+2. Write STD-012 to G9.
+3. Rust ATOMIC DER codec, with the Tier A admission hook built in from day one (`investigation-readahead-filter-rust-haskell-portability.md` Question 6), tested against byte vectors produced by the Java codec.
+4. A minimal Rust JERI server and the native-library host for system isolation.
+5. A wrapper generator from a Java interface for the client side, reusing JERI's proxy generation; AtomicSerial carries version compatibility.
+6. Rust CEL evaluator, for lookup.
+
+The Haskell track is unchanged by this addendum.
+
+## Addendum 2026-11-29 (2): static analysis (SCAP) for native artefacts
+
+Added by the ATOMICDER coordinator (session db3d4854) from a discussion with the operator. Design input, not ruled; planning only, no code. The operator agreed to model artefacts as a fourth class ("Yes, I think it would be useful.").
+
+**Artefact classes.** Each class is identified by digest and gets a verdict before it is placed.
+
+| Class | Example | What the verdict rests on |
+|---|---|---|
+| 1. Jar | Java proxy codebase | Bytecode analysis (BAE), as today |
+| 2. Source tree | Rust crate, Haskell package | Analysis of the source, then compiled inside the isolation |
+| 3. Binary | Prebuilt native library | Bitcode if supplied; otherwise attestation only |
+| 4. Model | Weights returned by a training service | Structural validation of a data-only format; a format that can run code on load is treated as code |
+
+**Three tiers for native code, strongest first:**
+1. **Source compiled inside the isolated environment.** Every source-level fact is available: Rust `unsafe` and FFI use, and Haskell's Safe-Haskell status. The binary that runs is the one compiled from the analysed source, so no reproducible-build attestation is needed. Build-time code (`build.rs`, procedural macros, Template Haskell) runs inside the isolation. The compiler is attack surface, so untrusted source is compiled under system isolation.
+2. **LLVM bitcode.** Analysable, but source-level facts are lost.
+3. **An attested binary.** The weakest; it is placed under system isolation.
+
+**Supported build environments.** We publish and sign a small set of build images. Each pins a toolchain (rustc or GHC), the analysis tools, and an offline dependency mirror. A submission names its environment, and the build has no network access.
+- Only a few toolchain digests exist, so caches get hits and the compiler versions to watch are few. A compiler advisory condemns the environment and every verdict built in it.
+- Third parties can run the same image to test their code before offering it, the native equivalent of the @AtomicSerial tooling.
+- Each environment has a support window. After it is retired, verdicts from it expire under the normal verdict lifetime, because nothing re-tests in it.
+- The owning party's administrators choose what goes into each mirror.
+
+**Dependencies.** Each dependency is its own artefact with its own verdict, reused across submissions.
+- A tree's verdict requires every dependency in its locked tree to be COMPLIANT. A dependency without a verdict leaves the whole tree unverified. CL-ATOMICDER-0013 is the Java form of this gap (manifest Class-Path jars).
+- Pinning: Cargo.lock checksums. For Haskell, the cabal freeze file and the Hackage metadata revision, because a revision can change dependency bounds without changing the tarball digest.
+- The verdict key is (source digest, toolchain digest, feature set or cabal flags, target).
+- Placement follows the worst dependency. Most crates and packages are third party, so an unverdicted one decides the tree's placement.
+- `-sys` crates and Haskell FFI bindings link C, which source analysis cannot see into. That part of the tree falls back to tier 2 or 3, or goes to system isolation.
+- The RustSec advisory database and the Haskell security advisories feed condemnation: an advisory against a digest condemns every tree that contains it.
+
+**Build cost.** rustc and GHC are both slow with optimisation on; neither has been measured on our code. Most of the time goes on dependencies, so compiled artefacts are cached under the full verdict key, per uid. A cache is shared only within a trust domain, as with CDS. A build that runs past its time limit is refused and reported as a DOS condemnation reason, which covers macro and Template Haskell bombs.
+
+**Models.** Training and heavy inference run as services behind proxies, in any language; no code reaches the client. Long jobs map onto leases and remote events. Bulk data and weights move as streamed artefacts identified by digest; the DER message carries only the digest and metadata, which keeps the decoder limits (maxScalarBytes, still open) tight. A client that loads returned weights for local inference, for example a Rust edge peer, treats them as class 4. Data-only formats such as safetensors are accepted after structural validation. A format that runs code on load, such as pickle, is code, and gets a verdict and placement like a jar.
+
+**GPU code: SPIR-V as a candidate tier (added 2026-12-02, operator: "Yes, please do.").** Not ruled.
+- SPIR-V is not canonical. Result ids are arbitrary, the order of functions and decorations is free within the specification's rules, debug information is optional, and compilers differ. That does not matter for SCAP, because a verdict is keyed by the digest of the exact bytes. Canonical form is needed for data that is compared and signed (ATOMIC DER), not for code that is admitted.
+- It is a validatable IR: `spirv-val` checks structure, and the logical addressing model of Vulkan shaders has no arbitrary pointers. It could be the GPU counterpart of tier 2 (LLVM bitcode), and it would let custom model layers arrive as validated kernels instead of native code.
+- Accept only the logical-addressing Shader form. The OpenCL Kernel capability allows physical pointers and is refused.
+- Objections, strongest first:
+  1. The GPU driver compiles SPIR-V to machine code. Driver compilers are large, closed and have a history of exploitable bugs, and validating the SPIR-V does not validate the driver's output.
+  2. GPU isolation is weak: memory and caches are shared, preemption is limited, and side channels are known. Under system isolation, each isolated tenant gets its own GPU.
+  3. GPU floating point is not deterministic across vendors. A signed result binds the GPU model and driver digest as well as the code, or the scoring uses integer arithmetic.
+- Use it in the private benchmark case (data holder runs the service): open-weight models arrive as class 4 data and run on the service's own inference code. Custom layers arrive as SPIR-V under this tier. Closed models still need a neutral attested host, because the holder would otherwise see the weights.
+- **Preferred route: a CEL evaluator written in SPIR-V (added 2026-12-02, operator: "Yes please.").** Not ruled.
+  - The operator asked: "Could we write a CEL engine in SPIR-V?". Answer: yes. Instead of admitting foreign SPIR-V, we write one SPIR-V module, a DETERMINISTIC CEL evaluator, give it a verdict once, and send all foreign logic to it as CEL data. The driver then compiles only our fixed module; an attacker controls only the inputs.
+  - It fits the GPU: one expression is evaluated over many records, so threads interpret the same tree in lockstep and diverge only at data-dependent `&&`, `||` and `? :`.
+  - Start with a narrow GPU profile: integer, boolean and fixed-width-vector expressions, plus the STD-011 1.1 candidate vector functions (int8 dot product, integer cosine, Hamming, Jaccard). No strings, maps or variable-length values at first. Scratch memory per thread is sized in advance from the CEL ceilings, because a GPU has no allocation.
+  - Objections, strongest first:
+    1. It is a fourth evaluator, after Java, Rust and Haskell, and it must agree with them bit for bit. The guard is the shared conformance suite plus differential tests, and any expression not proven equal is refused.
+    2. Variable-length types (strings, lists, maps, big integers, fractions) are hard without allocation. That is why the first profile excludes them.
+    3. It pays only for bulk work, because transfer cost dominates a single predicate: map-reduce filtering, vector search, benchmark scoring at the data holder.
+    4. The GPU isolation objections above still hold: one GPU per isolated tenant, and results released on the relay's tick (RL-JGDMS-0240), because run time can depend on the data.
+- **Recommendation, preliminary and pending board review: placement between GPU and CPU (added 2026-12-02).** The operator: "Yes, please as a recommendation. All is preliminary, pending board review."
+  - The same DETERMINISTIC CEL expression gives bit-identical results on the CPU and GPU evaluators, so the host may place it on either.
+  - The host decides placement, never the requester. Results are released on the relay's tick (RL-JGDMS-0240) whichever evaluator ran, because the GPU's speed would otherwise reveal load or data size.
+  - The CPU evaluators (Java, Rust, Haskell) are the authority. A sample of GPU results is re-checked on the CPU. A mismatch condemns the GPU evaluator's digest, as with any other verdict.
+  - The GPU profile is a strict subset. An expression that uses anything outside it runs wholly on the CPU, never split.
+  - The same SPIR-V module can run on a CPU through a software Vulkan implementation (Mesa lavapipe, SwiftShader). Use that only to test the GPU evaluator against the CPU reference, not in production, because it is a large dependency.
+  - Timing between GPU and CPU (operator asked whether an attacker could tell them apart; "yes" to these rules, 2026-12-02). An attacker can tell them apart. That leaks nothing only if placement depends on nothing secret:
+    - Placement is a function of public inputs only: the expression and its declared limits. Never load or data, because load-based placement reveals other tenants and data-based placement reveals the size of data the caller may not see.
+    - Release time is also a function of public inputs. The relay pads each result to the worst-case time for its expression class and declared limits, so the number of ticks reveals nothing (RL-JGDMS-0240).
+    - When the GPU is busy, the job waits for its slot. It is never moved to the CPU.
+    - The cost is latency and idle capacity, the same trade as the fixed reservations per organisation and the fan rule (RL-JGDMS-0230).
+- Everything in this addendum from 2026-12-02 is preliminary and pending board review.

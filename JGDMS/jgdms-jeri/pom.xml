@@ -52,6 +52,13 @@
             <artifactId>jgdms-der</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- The provider's ServerIdentityPin is tested here, against real SSL endpoints. -->
+        <dependency>
+            <groupId>au.net.zeus.jgdms</groupId>
+            <artifactId>jgdms-pref-class-loader</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>au.net.zeus.jgdms</groupId>
             <artifactId>jgdms-activation-parameters</artifactId>

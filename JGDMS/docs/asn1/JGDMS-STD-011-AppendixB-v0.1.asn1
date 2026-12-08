@@ -12,7 +12,9 @@
 -- adds the maxBindings value, the CelFilterRecord field bindings (a SEQUENCE of
 -- ExprNode with SIZE 1..maxBindings, OPTIONAL: absent when there are no
 -- bindings, present and non-empty otherwise) and the ExprNode arm ref [27].
--- THIS EDIT HAS NOT BEEN COMPILED: no ASN.1 tool was run. The words COMPILING
+-- No ASN.1 tool was run for this edit itself. On 2026-11-20 the ATOMICDER
+-- coordinator reported that asn1tools 0.167.0 compiles both modules (75 types;
+-- relayed, no transcript recorded). The words COMPILING
 -- above and the G8 THREE-WAY CROSS-CHECK below describe the v0.1 module as of
 -- 2026-07-24 and were not re-run; at the base commit 7ccf90bb9 the merged
 -- jgdms-cel code has no REF arm, so that cross-check does NOT hold for v0.2.
@@ -30,9 +32,10 @@
 -- ("2026-07-24 sync" section) for this module's compile/round-trip record.
 --
 -- Separate module mirroring standard ownership: STD-006's types are IMPORTED,
--- never redefined here. Module OID: the cel(2) arc beside atomicDer's own
--- versioned arc, matching the OID printed in Appendix B section B.3 exactly
--- (999999 remains the documented PLACEHOLDER PEN; replace on IANA assignment).
+-- never redefined here. Module OID: CEL's own cel(2) arc under jgdms, beside
+-- atomicDer(1), matching the OID printed in Appendix B section B.3 exactly
+-- (PEN 66213, Zeus Project Services Pty Ltd; replaced the placeholder 999999
+-- on 2026-11-18).
 --
 -- G8 THREE-WAY CROSS-CHECK (2026-07-24; prose vs this module vs merged
 -- jgdms-cel code) — ALL AGREE, character-for-character:
@@ -75,9 +78,11 @@
 -- backward compatibility is required before JGDMS 4.0.0 (RL-JGDMS-0024,
 -- 2026-11-14); the bump to v2(2) of owner answer Q6 is withdrawn, and
 -- formatVersion stays 1.
+-- 2026-11-20: the arc moved from atomicDer(1) cel(2) to jgdms(1) cel(2), so CEL
+-- sits beside ATOMIC DER as its own standard (RL-JGDMS-0130).
 JGDMS-STD-011-Appendix-B
 { iso(1) identified-organization(3) dod(6) internet(1) private(4)
-  enterprise(1) 999999 jgdms(1) atomicDer(1) cel(2) v1(1) }
+  enterprise(1) 66213 jgdms(1) cel(2) v1(1) }
 DEFINITIONS
 EXPLICIT TAGS ::=
 BEGIN
@@ -86,7 +91,7 @@ IMPORTS
     maxCollection
         FROM JGDMS-STD-006
         { iso(1) identified-organization(3) dod(6) internet(1) private(4)
-          enterprise(1) 999999 jgdms(1) atomicDer(1) v13(13) };
+          enterprise(1) 66213 jgdms(1) atomicDer(1) v13(13) };
 
 -- ============================================================================
 -- STD-011 section 10.3 ceilings [PROPOSED — ratification pending; see the
