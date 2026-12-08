@@ -1,6 +1,6 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
 GOVERNING STATE: E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (this file's rulings: RL-DIRTYCHAI-0024, RL-DIRTYCHAI-0025, RL-DIRTYCHAI-0026, RL-DIRTYCHAI-0027); no hypotheses booked
-LATEST ADDENDUM: none
+LATEST ADDENDUM: Addendum 1, 2026-12-08 at heading "Addendum 1, 2026-12-08 (governs the body where they differ)"
 SUPERSEDED BY: none
 FASTEST-AGEING SECTION: "CURRENT STATE" - the operator is editing SecurityPolicyWriter.java and TODO.md in the DirtyChai working tree; re-read the disk (git status, git diff) before acting on it
 -->
@@ -90,3 +90,7 @@ Recursion as the cause (ruled out by instrumentation); a bisect for the SocketTe
 ## Related
 
 Memory: `C:\Users\peter\.claude\projects\C--Users-peter-Documents-GitHub-DirtyChai\memory\` (notes `dirtychai-human-authored-code`, `default-policy-obsolete-polpaudit`, `model-budget-sonnet-first`, and the new `polpaudit-queue-review-session-2026-12-08`). Earlier handover for the same repo: `HANDOVER-platformbind-2026-11-28.md`.
+
+## Addendum 1, 2026-12-08 (governs the body where they differ)
+
+This handover was committed to the JGDMS `trunk` as `412831510` at the operator's request ("Please commit your handover"); it is no longer uncommitted, and the JGDMS docs repo HEAD named in CURRENT STATE has moved on. Not pushed. Nothing else in this handover changed.
