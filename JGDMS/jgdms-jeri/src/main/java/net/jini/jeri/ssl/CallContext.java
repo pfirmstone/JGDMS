@@ -84,6 +84,15 @@ class CallContext extends Utilities implements OutboundRequestHandle {
     final boolean atomicityPreferred;
 
     /**
+     * Whether QuantumSafeConfidentiality is required, so that the connection
+     * must restrict its key exchange to quantum safe groups before the
+     * handshake and no connection made without that restriction may be
+     * reused.  The transport meets it in full: unlike integrity it is not
+     * carried up to the invocation layer.
+     */
+    final boolean quantumSafeRequired;
+
+    /**
      * The required MarshallingFormat constraints deferred by the transport to
      * the invocation layer (each enforced verbatim by
      * BasicInvocationHandler.requireMarshallingFormat). Never null.
@@ -133,6 +142,7 @@ class CallContext extends Utilities implements OutboundRequestHandle {
 		boolean integrityPreferred,
 		boolean atomicityRequired,
 		boolean atomicityPreferred,
+		boolean quantumSafeRequired,
 		Set<MarshallingFormat> marshallingRequired,
 		Set<MarshallingFormat> marshallingPreferred,
 		long connectionTime)
@@ -149,6 +159,7 @@ class CallContext extends Utilities implements OutboundRequestHandle {
 	this.integrityPreferred = integrityPreferred;
 	this.atomicityRequired = atomicityRequired;
 	this.atomicityPreferred = atomicityPreferred;
+	this.quantumSafeRequired = quantumSafeRequired;
 	this.marshallingRequired = marshallingRequired == null
 	    ? java.util.Collections.<MarshallingFormat>emptySet()
 	    : new LinkedHashSet<MarshallingFormat>(marshallingRequired);
@@ -168,6 +179,7 @@ class CallContext extends Utilities implements OutboundRequestHandle {
         if (!integrityPreferred == that.integrityPreferred) return false;
         if (!atomicityRequired == that.atomicityRequired) return false;
         if (!atomicityPreferred == that.atomicityPreferred) return false;
+        if (quantumSafeRequired != that.quantumSafeRequired) return false;
         if (!Objects.equals(marshallingRequired, that.marshallingRequired)) return false;
         if (!Objects.equals(marshallingPreferred, that.marshallingPreferred)) return false;
         if (!(connectionTime == that.connectionTime)) return false;
@@ -193,6 +205,7 @@ class CallContext extends Utilities implements OutboundRequestHandle {
         hash = 71 * hash + (this.integrityPreferred ? 1 : 0);
         hash = 71 * hash + (this.atomicityRequired ? 1 : 0);
         hash = 71 * hash + (this.atomicityPreferred ? 1 : 0);
+        hash = 71 * hash + (this.quantumSafeRequired ? 1 : 0);
         hash = 71 * hash + Objects.hashCode(this.marshallingRequired);
         hash = 71 * hash + Objects.hashCode(this.marshallingPreferred);
         hash = 71 * hash + (int) (this.connectionTime ^ (this.connectionTime >>> 32));
@@ -225,6 +238,9 @@ class CallContext extends Utilities implements OutboundRequestHandle {
 	    buff.append("\n  deserialization input validation failure atomicity=required");
 	} else if (atomicityPreferred) {
 	    buff.append("\n  deserialization input validation failure atomicity=preferred");
+	}
+	if (quantumSafeRequired) {
+	    buff.append("\n  quantumSafeConfidentiality=required");
 	}
 	if (!marshallingRequired.isEmpty()) {
 	    buff.append("\n  marshallingFormat required=").append(marshallingRequired);

@@ -113,6 +113,12 @@ import org.apache.river.logging.Levels;
  * <li> {@link DelegationAbsoluteTime}, trivially, when delegation is not
  *	supported
  * <li> {@link Integrity#YES}
+ * <li> {@link net.jini.core.constraint.QuantumSafeConfidentiality}, as a
+ *	requirement, whenever the JSSE provider is SunJSSE and supports the
+ *	named group <code>X25519MLKEM768</code>: the endpoint then offers that group alone
+ *	and only suites with a 256-bit cipher, so a server that cannot negotiate
+ *	it fails the call. As a preference it is not met, since honouring it
+ *	would refuse every server that has only classical groups
  * <li> {@link ServerAuthentication}
  * <li> {@link ServerMinPrincipal}, when it contains a single
  *	<code>X500Principal</code>
@@ -148,9 +154,8 @@ import org.apache.river.logging.Levels;
  * This class supports remote connections between authenticated servers and
  * authenticated or anonymous clients, and between anonymous servers and
  * anonymous clients. Connections between anonymous servers and authenticated
- * clients are not supported. Because of the suites available in the TLS/SSL
- * protocol, support for {@link Confidentiality#NO} requires the server to
- * authenticate with an RSA public key. <p>
+ * clients are not supported. {@link Confidentiality#NO} is not supported:
+ * every supported cipher suite encrypts. <p>
  *
  * This class permits specifying a {@link SocketFactory} for creating the
  * {@link Socket} instances that it uses to make remote connections. These
@@ -234,7 +239,7 @@ import org.apache.river.logging.Levels;
  * <ul>
  * <li> {@link SSLContext}, with the protocol specified by the
  *	<code>org.apache.river.jeri.ssl.sslProtocol</code> system property, or
- *	<code>"TLS"</code> if that property is not defined, to provide the
+ *	<code>"TLSv1.3"</code> if that property is not defined, to provide the
  *	TLS/SSL implementation. The {@link SSLContext#init SSLContext.init}
  *	method is called with <code>null</code> for the <code>random</code>
  *	parameter to use the default {@link SecureRandom} implementation.
@@ -278,7 +283,13 @@ import org.apache.river.logging.Levels;
  *	randomisation off.
  * <li> <code>org.apache.river.jeri.ssl.sslProtocol</code> - The secure socket
  *	protocol used when obtaining {@link SSLContext} instances. The default
- *	is <code>"TLS"</code>.
+ *	is <code>"TLSv1.3"</code>. The value only selects the algorithm name
+ *	passed to {@link SSLContext#getInstance SSLContext.getInstance}; it does
+ *	not widen the protocol versions negotiated. Every connection made or
+ *	accepted, on both the <code>SSLEngine</code> and <code>SSLSocket</code>
+ *	paths and including connections through a custom socket factory, is
+ *	pinned to TLS 1.3, and any other negotiated protocol is refused,
+ *	whatever the value.
  * <li> <code>org.apache.river.jeri.ssl.trustManagerFactoryAlgorithm</code> - The
  *	algorithm used when obtaining {@link TrustManagerFactory}
  *	instances. The default is the value returned by {@link
@@ -287,9 +298,12 @@ import org.apache.river.logging.Levels;
  * <li> <code>org.apache.river.jeri.ssl.cipherSuites</code> - The TLS/SSL cipher
  *	suites that should be used for communication. The default is the list
  *	of suites supported by the JSSE implementation. The value should
- *	specify the suite names, separated by commas. The value will be ignored
- *	if it contains no suites or specifies suites that are not supported by
- *	the JSSE implementation. Suites appearing earlier in the list will be
+ *	specify the suite names, separated by commas. Only TLS 1.3 cipher suites
+ *	are used: a suite named in the value that is not a TLS 1.3 suite
+ *	supported by the JSSE implementation is dropped, and if none remain, no
+ *	suite is enabled and no constraints can be satisfied. The default list
+ *	is used instead only if the value is empty or the JSSE implementation
+ *	rejects the suite names. Suites appearing earlier in the list will be
  *	preferred to ones appearing later for suites that support the same
  *	requirements and preferences.
  * </ul>

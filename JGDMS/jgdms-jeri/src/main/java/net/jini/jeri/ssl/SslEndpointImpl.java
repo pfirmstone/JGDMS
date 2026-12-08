@@ -528,6 +528,7 @@ class SslEndpointImpl extends Utilities implements ConnectionEndpoint {
 	boolean integrityPreferred = false;
 	boolean atomicityRequired = false;
 	boolean atomicityPreferred = false;
+	boolean quantumSafeRequired = false;
 	// MarshallingFormat constraints deferred by the transport; carried up so
 	// BasicInvocationHandler.requireMarshallingFormat enforces the format
 	// (JGDMS-STD-008 sec.18.3). Collected independently of integrity/atomicity
@@ -575,6 +576,9 @@ class SslEndpointImpl extends Utilities implements ConnectionEndpoint {
 	    } else if (context.getAtomicityPreferred()) {
 		atomicityPreferred = true;
 	    }
+	    if (context.getQuantumSafeRequired()) {
+		quantumSafeRequired = true;
+	    }
 	    marshallingRequired.addAll(context.getMarshallingRequired());
 	    marshallingPreferred.addAll(context.getMarshallingPreferred());
 	    if (context.getConnectionTime() != -1 &&
@@ -589,8 +593,8 @@ class SslEndpointImpl extends Utilities implements ConnectionEndpoint {
 	    clientAuthPermitted ? clientSubject : null,
 	    clientAuthRequired, clientPrincipals, serverPrincipals, suites,
 	    integrityRequired, integrityPreferred, atomicityRequired,
-	    atomicityPreferred, marshallingRequired, marshallingPreferred,
-	    connectionTimeout);
+	    atomicityPreferred, quantumSafeRequired, marshallingRequired,
+	    marshallingPreferred, connectionTimeout);
     }
 
     /**
@@ -857,10 +861,19 @@ class SslEndpointImpl extends Utilities implements ConnectionEndpoint {
 	if (serverPrincipals == null) {
 	    serverPrincipals = Collections.singleton(UNKNOWN_PRINCIPAL);
 	}
+	/*
+	 * Whether the client can restrict its groups to quantum safe ones is
+	 * the same for every connection of this JVM, so the cached contexts
+	 * stay valid.  Each context records it as a claim: SslConnection makes
+	 * it true by restricting the groups before the handshake, when the
+	 * constraints require it.
+	 */
+	boolean quantumSafeKeyExchange =
+	    getSupportedQuantumSafeNamedGroups().length > 0;
 	List contexts = Collections.unmodifiableList(
 	    computeConnectionContexts(
 		getSupportedCipherSuites(), clientPrincipals, serverPrincipals,
-		constraints));
+		quantumSafeKeyExchange, constraints));
 	synchronized (connectionContextCache) {
 	    connectionContextCache[cacheNext] =
 		new ConnectionContextCache(
@@ -934,6 +947,7 @@ class SslEndpointImpl extends Utilities implements ConnectionEndpoint {
 	String[] suites,
 	Set clients,
 	Set servers,
+	boolean quantumSafeKeyExchange,
 	InvocationConstraints constraints)
     {
 	List result = new ArrayList(
@@ -964,7 +978,7 @@ class SslEndpointImpl extends Utilities implements ConnectionEndpoint {
 			boolean upperLayerConstraints = i == 0;
 			ConnectionContext context =
 			    ConnectionContext.getInstance(suite, client, server, upperLayerConstraints,
-				true /* clientSide */, constraints);
+				true /* clientSide */, quantumSafeKeyExchange, constraints);
 			if (context != null) {
 			    result.add(
 				new ComparableConnectionContext(

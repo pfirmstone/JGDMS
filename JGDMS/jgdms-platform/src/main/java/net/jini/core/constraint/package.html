@@ -116,6 +116,10 @@ to control the maximum absolute time by which a network connection must be
 established
 <li>{@link net.jini.core.constraint.Confidentiality} - to make
 sure that the data sent over the network cannot be interpreted by third parties
+<li>{@link net.jini.core.constraint.QuantumSafeConfidentiality} - to make
+sure that the data sent over the network stays confidential against a third
+party who records it now and later has a cryptographically relevant quantum
+computer
 </ul>
 <p>
 There are no explicit <i>don't care</i> constraints; a <i>don't care</i>

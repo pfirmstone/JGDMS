@@ -36,6 +36,7 @@ import org.osgi.annotation.bundle.Requirement;
 import java.util.Iterator;
 import java.util.Set;
 import net.jini.core.constraint.InvocationConstraint;
+import net.jini.core.constraint.QuantumSafeConfidentiality;
 import net.jini.jeri.ssl.ConfidentialityStrength;
 
 /**
@@ -93,19 +94,31 @@ public class Client extends UnicastClient {
 	    }
 	}
 	
+	/*
+	 * QuantumSafeConfidentiality is refused with STRONG.  The SHA-1 hash
+	 * guards the negotiation of the format against downgrade, not the
+	 * confidentiality of the channel, so the connection itself could meet
+	 * the constraint; but a caller who asks for the stronger of the two
+	 * must not be served by a format that is refused for the weaker.  The
+	 * formats of this package's sha224, sha256, sha384 and sha512
+	 * subpackages, which hash with SHA-2, and net.jini.discovery.https,
+	 * which has no such hash, accept it.
+	 */
 	private void checkConstraints(InvocationConstraints constraints) throws UnsupportedConstraintException{
 	    Set<InvocationConstraint> required = constraints.requirements();
 	    Iterator<InvocationConstraint> itReq = required.iterator();
 	    while (itReq.hasNext()){
 		InvocationConstraint c = itReq.next();
-		if (c == ConfidentialityStrength.STRONG) 
+		if (c == ConfidentialityStrength.STRONG
+			|| c instanceof QuantumSafeConfidentiality)
 		    throw new UnsupportedConstraintException("SHA-1 is weak " + c);
 	    }
 	    Set<InvocationConstraint> pref = constraints.preferences();
 	    Iterator<InvocationConstraint> itPref = pref.iterator();
 	    while (itPref.hasNext()){
 		InvocationConstraint c = itPref.next();
-		if (c == ConfidentialityStrength.STRONG) 
+		if (c == ConfidentialityStrength.STRONG
+			|| c instanceof QuantumSafeConfidentiality)
 		    throw new UnsupportedConstraintException("SHA-1 is weak " + c);
 	    }
 	}

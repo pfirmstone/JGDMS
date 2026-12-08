@@ -36,6 +36,7 @@ import java.util.Iterator;
 import java.util.Set;
 import net.jini.core.constraint.InvocationConstraint;
 import net.jini.core.constraint.InvocationConstraints;
+import net.jini.core.constraint.QuantumSafeConfidentiality;
 import net.jini.jeri.ssl.ConfidentialityStrength;
 
 /**
@@ -101,16 +102,22 @@ public class Server extends UnicastServer {
 	{
 	    Set<InvocationConstraint> required = constraints.requirements();
 	    Iterator<InvocationConstraint> itReq = required.iterator();
+	    /*
+	     * QuantumSafeConfidentiality is refused with STRONG; see the client
+	     * of this format for why.
+	     */
 	    while (itReq.hasNext()){
 		InvocationConstraint c = itReq.next();
-		if (c == ConfidentialityStrength.STRONG) 
+		if (c == ConfidentialityStrength.STRONG
+			|| c instanceof QuantumSafeConfidentiality)
 		    throw new UnsupportedConstraintException("SHA-1 is considered weak " + c);
 	    }
 	    Set<InvocationConstraint> pref = constraints.preferences();
 	    Iterator<InvocationConstraint> itPref = pref.iterator();
 	    while (itPref.hasNext()){
 		InvocationConstraint c = itPref.next();
-		if (c == ConfidentialityStrength.STRONG) 
+		if (c == ConfidentialityStrength.STRONG
+			|| c instanceof QuantumSafeConfidentiality)
 		    throw new UnsupportedConstraintException("SHA-1 is considered weak " + c);
 	    }
 	    super.checkUnicastDiscoveryConstraints(constraints);
