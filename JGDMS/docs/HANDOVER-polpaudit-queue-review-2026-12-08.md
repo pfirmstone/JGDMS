@@ -1,7 +1,7 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
 GOVERNING STATE: E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (this file's rulings: RL-DIRTYCHAI-0024, RL-DIRTYCHAI-0025, RL-DIRTYCHAI-0026, RL-DIRTYCHAI-0027); no hypotheses booked
 LATEST ADDENDUM: Addendum 1, 2026-12-08 at heading "Addendum 1, 2026-12-08 (governs the body where they differ)"
-SUPERSEDED BY: none
+SUPERSEDED BY: HANDOVER-ffm-lookup-permissions-2026-12-09.md (for current state; this file keeps the recovery record and dead ends)
 FASTEST-AGEING SECTION: "CURRENT STATE" - the operator is editing SecurityPolicyWriter.java and TODO.md in the DirtyChai working tree; re-read the disk (git status, git diff) before acting on it
 -->
 
