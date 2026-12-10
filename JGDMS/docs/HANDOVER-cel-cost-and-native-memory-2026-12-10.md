@@ -1,7 +1,7 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
 GOVERNING STATE: E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0024 to RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0004)
 LATEST ADDENDUM: none
-SUPERSEDED BY: none
+SUPERSEDED BY: HANDOVER-array-search-and-entry-lock-2026-12-11.md (same folder)
 FASTEST-AGEING SECTION: "CURRENT STATE" - a scheduled review runs 2026-12-11 15:05 and DirtyChai has unpushed commits
 BOUNDED BY: C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\JGDMS-STD-011-CEL-Filter-Expression-Format-v0.1-DRAFT.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\FIX-LIST-silent-fallbacks-2026-12-10.md
 -->
