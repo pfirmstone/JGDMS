@@ -985,6 +985,59 @@ public final class DerFieldStore {
     }
 
     /**
+     * Whether {@code wireType} names a value array of inert scalars, the arrays
+     * {@link #decodeScalarArrayClassFree} reads: {@code array:} followed by
+     * {@code boolean}, {@code short}, {@code int}, {@code long} or
+     * {@code java.lang.String}. Arrays of enums, {@code Class}, {@code char} and
+     * {@code @AtomicSerial} objects are not among them, nor yet are
+     * {@code float} and {@code double}, which the value-array decoder does not read.
+     *
+     * @param wireType the declared wire type (must not be {@code null})
+     * @return whether it is such an array
+     */
+    public static boolean isScalarArrayWireType(String wireType) {
+        return switch (wireType) {
+            case "array:boolean", "array:short", "array:int", "array:long",
+                 "array:java.lang.String" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Decodes the element {@code SEQUENCE} of a scalar array, loading NO class.
+     * Applies the same element rules as the field decoder. The elements are counted
+     * first, so an array over {@code maxElements} is refused without allocating
+     * anything for its elements.
+     *
+     * @param elementSequence exactly the element {@code SEQUENCE} TLV
+     * @param wireType        the array's wire type; must satisfy {@link #isScalarArrayWireType}
+     * @param maxElements     the most elements the caller accepts
+     * @return the primitive array or {@code String[]} (whose elements may be {@code null})
+     * @throws DerException if the type is not a scalar array, there are more than
+     *                      {@code maxElements} elements, or the encoding is malformed
+     */
+    public static Object decodeScalarArrayClassFree(byte[] elementSequence, String wireType,
+                                                    int maxElements) throws DerException {
+        if (!isScalarArrayWireType(wireType)) {
+            throw new DerException("DerFieldStore: '" + wireType + "' is not a scalar array type");
+        }
+        DerReader elements = new DerReader(elementSequence).readSequence();
+        for (int n = 1; elements.hasMore(); n++) {
+            if (n > maxElements) {
+                throw new DerException("DerFieldStore: '" + wireType + "' has more than "
+                        + maxElements + " elements");
+            }
+            elements.skip(elements.readTlvHeader().contentLength());
+        }
+        DerReader reader = new DerReader(elementSequence);
+        Object array = WireTypes.decodeClassFree(reader, wireType);
+        if (reader.hasMore()) {
+            throw new DerException("DerFieldStore: trailing bytes after the array elements");
+        }
+        return array;
+    }
+
+    /**
      * Checks the next TLV of {@code reader} against {@code wireType} the way {@code decodeScalarElement} / the field decoder will,
      * loading <b>no class</b>, and advances past it (B3: the bridge whole-stream admission uses to apply the decoder's own value
      * rules to every scalar, {@code String}, {@code byte[]}, enum-name, {@code Class}-name and value-array it walks). Applies to

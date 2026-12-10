@@ -55,7 +55,15 @@ class DerSchemaChainViewTest {
     void wireTypeMapping_unresolvableTokensDeferToUnknown() {
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("char"));
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("enum:com.example.Color"));
-        assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("array:int"));
+        assertEquals(Optional.of(CelType.LIST), DerSchemaChainView.celTypeOfWireType("array:int"));
+        assertEquals(Optional.of(CelType.LIST),
+                DerSchemaChainView.celTypeOfWireType("array:java.lang.String"));
+        assertEquals(Optional.empty(),
+                DerSchemaChainView.celTypeOfWireType("array:enum:com.example.Color"));
+        assertEquals(Optional.of(CelType.INT), DerSchemaChainView.arrayElementType("array:short"));
+        assertEquals(Optional.of(CelType.STRING),
+                DerSchemaChainView.arrayElementType("array:java.lang.String"));
+        assertEquals(Optional.empty(), DerSchemaChainView.arrayElementType("array:double"));
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("set:int"));
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("list:java.lang.String"));
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("any"));

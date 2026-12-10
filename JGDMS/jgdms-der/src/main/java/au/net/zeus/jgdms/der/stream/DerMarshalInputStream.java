@@ -394,6 +394,22 @@ public final class DerMarshalInputStream implements AtomicObjectInput {
         return guarded(() -> codec.readScalarClassFree(declaredWireType));
     }
 
+    /**
+     * Reads the next self-describing item as an array of scalars of the declared
+     * {@code wireType}, loading no class.
+     *
+     * @param declaredWireType the field's declared wire type (must not be {@code null})
+     * @param maxElements      the most elements the caller accepts
+     * @return the primitive array or {@code String[]}, or {@code null} for a NULL item
+     * @throws IOException if the item is not an array of the declared type, has more
+     *                     than {@code maxElements} elements, or is malformed (fail-closed)
+     */
+    public Object readScalarArrayClassFree(String declaredWireType, int maxElements)
+            throws IOException {
+        Objects.requireNonNull(declaredWireType, "declaredWireType");
+        return guarded(() -> codec.readScalarArrayClassFree(declaredWireType, maxElements));
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     public <T> T readObject(Class<T> type) throws IOException, ClassNotFoundException {

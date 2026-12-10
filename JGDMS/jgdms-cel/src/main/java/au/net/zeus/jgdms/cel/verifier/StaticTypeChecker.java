@@ -342,6 +342,9 @@ final class StaticTypeChecker {
 
             Optional<CelType> fieldType = current.fieldType(className, fieldName);
             if (last) {
+                if (fieldType.isPresent() && fieldType.get() == CelType.LIST) {
+                    return Inferred.list(current.listElementType(className, fieldName).orElse(null));
+                }
                 return fieldType.map(Inferred::of).orElse(Inferred.UNKNOWN);
             }
             if (fieldType.isEmpty()) return Inferred.UNKNOWN; // can't confirm it's an object -- defer the rest

@@ -22,7 +22,7 @@ Reasonable-looking rules exceed `maxExprCost` (1,000,000). Against `CelVerifier`
 |---|---|---|
 | 1 | Require a linear-time search for `contains`, and charge for that? | Yes, with the search and the new charge in one change |
 | 2 | Charge comparisons using the field types in the schema? | No. Offer `+ 0` as an interim tip |
-| 3 | Charge less for searching a list field? | No. Outrigger cannot read list fields, so reject such filters for now |
+| 3 | Charge less for searching a list field? | Worth doing now that arrays can be searched, if §10.3 makes the 64 KB limit a requirement |
 
 ## 1. Linear-time `contains`
 
@@ -162,21 +162,17 @@ around a limit of the cost model. Add a conformance vector showing that a string
 
 ## 3. List fields
 
-Outrigger cannot read them. The reviewer confirmed it by running filters:
+Updated 2026-12-11, after the review. Outrigger can now search arrays of booleans, integers and
+strings, of up to 4,096 elements (`ArrayFieldFilterTest`). It rejects a filter at admission if it reads any other array,
+including `float[]` and `double[]`, or a collection. A `List` or `Set` still cannot be stored in an
+entry at all (STD-006 EntryRep v2 appendix, §A.4.2).
 
-- `"admin" in roles` is accepted at admission, and then matches no entry.
-- Merely naming the field excludes every entry that has a value in it, even in
-  `true || "admin" in roles` or `has(roles)`.
-- The cause is that `DerObjectStreamCodec.expectedScalarTag` has no entry for array types.
-- An `ArrayList` field cannot be stored in an entry at all.
+The cost model now matters here: a string searched for in an array can be at most 14 bytes, and
+searching an array for another field's value is always rejected.
 
-Recommendation: at admission, reject a filter that reads an array field of a typed template, so the
-client is told. (An empty template has no schema to check against.)
-
-If list fields are supported later, their cost can come down then. Outrigger limits the fields it
-decodes to 64 KB per entry, so one search of a list does at most about `K + S` work, against the
-`K × (1 + S)` charged now. That is only sound if §10.3 makes the 64 KB limit a requirement on every
-evaluator.
+Both can be fixed by charging for what can really happen. Outrigger limits the fields it decodes to
+64 KB per entry, so one search of a list does at most about `K + S` work, against the `K × (1 + S)`
+charged now. That is only sound if §10.3 makes the 64 KB limit a requirement on every evaluator.
 
 ## Already fixed
 

@@ -2020,6 +2020,53 @@ final class DerObjectStreamCodec {
     }
 
     /**
+     * Reads the next item as a scalar array of exactly the declared type, loading no class.
+     * The counterpart of {@link #readScalarClassFree} for the {@code [9]} array item.
+     *
+     * @param declaredWireType a type satisfying {@link DerFieldStore#isScalarArrayWireType}
+     * @param maxElements      the most elements the caller accepts
+     * @return the primitive array or {@code String[]}, or {@code null} for a NULL item
+     * @throws IOException if the item is not an array of the declared type, or is malformed
+     *                     (fail-closed; no class is ever loaded)
+     */
+    Object readScalarArrayClassFree(String declaredWireType, int maxElements) throws IOException {
+        requireAdmittedForNextItem();
+        DerReader.TlvHeader hdr;
+        try {
+            hdr = reader.readTlvHeader();
+        } catch (DerException e) {
+            throw new IOException("readScalarArrayClassFree: failed to read item TLV header: "
+                    + e.getMessage(), e);
+        }
+        Tag tag = hdr.tag();
+        if (CTX_NULL.equals(tag)) {
+            if (hdr.contentLength() != 0) {
+                throw new IOException("readScalarArrayClassFree: [0] NULL item must have length 0,"
+                        + " got " + hdr.contentLength());
+            }
+            return null;
+        }
+        if (!CTX_ARRAY.equals(tag)) {
+            throw new IOException("readScalarArrayClassFree: declared '" + declaredWireType
+                    + "' expects an array item but the slice carries " + tag);
+        }
+        byte[] content = readTagContent(hdr, "readScalarArrayClassFree");
+        try {
+            DerReader item = new DerReader(content);
+            String actual = item.readUtf8String();
+            if (!actual.equals(declaredWireType)) {
+                throw new IOException("readScalarArrayClassFree: declared '" + declaredWireType
+                        + "' but the item is '" + actual + "'");
+            }
+            return DerFieldStore.decodeScalarArrayClassFree(
+                    Arrays.copyOfRange(content, item.position(), content.length),
+                    declaredWireType, maxElements);
+        } catch (DerException e) {
+            throw new IOException("readScalarArrayClassFree: malformed array: " + e.getMessage(), e);
+        }
+    }
+
+    /**
      * The self-describing object-stream context tag a declared scalar {@code wireType} implies, or
      * {@code null} if the declared type is NOT a class-free scalar ({@code enum:} / {@code array:} /
      * collection / {@code @AtomicSerial} / {@code char} / {@code java.lang.Character} /

@@ -574,6 +574,35 @@ public final class EntryRepV2Codec {
         }
     }
 
+    /**
+     * The counterpart of {@link #decodeScalarSliceValueClassFree} for a field declared as an
+     * array of scalars. Loads no class.
+     *
+     * @param declaredWireType the field's declared wire type (from its schema record)
+     * @param valuePayload     the {@code FieldSlice.value.payload} bytes
+     * @param maxElements      the most elements the caller accepts
+     * @return the primitive array or {@code String[]}, {@code null} for a wire-null, or
+     *         {@link #NON_SCALAR_SLICE} if the payload is not an array of the declared
+     *         type or has more than {@code maxElements} elements
+     */
+    public static Object decodeScalarArraySliceValueClassFree(String declaredWireType,
+                                                              byte[] valuePayload,
+                                                              int maxElements) {
+        Objects.requireNonNull(declaredWireType, "declaredWireType");
+        Objects.requireNonNull(valuePayload, "valuePayload");
+        try {
+            DerMarshalInputStream in = DerMarshalInputStream.recordLevelCapture(
+                    new ByteArrayInputStream(valuePayload), ResolutionContext.NONE);
+            Object v = in.readScalarArrayClassFree(declaredWireType, maxElements);
+            if (in.available() != 0) {
+                return NON_SCALAR_SLICE;
+            }
+            return v;
+        } catch (IOException | RuntimeException e) {
+            return NON_SCALAR_SLICE;
+        }
+    }
+
     // =========================================================================
     // Value reconstruction (for EntryRep.entry())
     // =========================================================================
