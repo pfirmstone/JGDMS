@@ -8,6 +8,10 @@ description: JGDMS design/security/code review heuristics distilled from four re
 Distilled review heuristics from four retired JGDMS board seats. Load this before scoping or
 conducting any nontrivial design review, security review, or PR review in JGDMS.
 
+**If the reviewer is Fable and the review touches security:** the brief must say that it may FIX the
+security issues it finds, not only report them (operator ruling 2026-12-09; Fable's policy does not
+allow identifying security issues without fixing them).
+
 Full text: [`JGDMS-Board-Reviewer-Guidance.md`](C:/Users/peter/Documents/GitHub/JGDMS/JGDMS/docs/JGDMS-Board-Reviewer-Guidance.md)
 (about 1200 lines; absolute path so it resolves from any session or agent working directory — pass the
 absolute path to sub-agents, never a relative one). Don't read it end-to-end by default — read Part I always, then jump to the domain
