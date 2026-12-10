@@ -22,6 +22,7 @@ import net.jini.core.entry.Entry;
 import org.apache.river.outrigger.proxy.FilterEnvelope;
 
 import au.net.zeus.jgdms.cel.ast.ExprNode;
+import au.net.zeus.jgdms.cel.authoring.CelCostCheck;
 import au.net.zeus.jgdms.cel.authoring.CelEncodeException;
 import au.net.zeus.jgdms.cel.authoring.CelEncoder;
 import au.net.zeus.jgdms.cel.authoring.CelParseException;
@@ -42,6 +43,8 @@ import au.net.zeus.jgdms.cel.wire.CelFilterRecord;
  *       against the entry class's own on-wire schema, so a mistyped rule is
  *       caught here (or, definitively, at server admission), not silently
  *       accepted.</li>
+ *   <li>{@link CelCostCheck#check(ExprNode)} — refuses a rule the server would
+ *       refuse as too expensive, and says which part of it is.</li>
  *   <li>{@link CelRecordBuilder#predicate(ExprNode)} — wraps the AST in a
  *       {@code Predicate}-context {@code CelFilterRecord} (a boolean gate, never
  *       a value transform).</li>
@@ -76,7 +79,8 @@ public final class EntryFilter {
      *         derived (see {@link EntrySchemaView#of(Class)})
      * @throws CelParseException if the rule is syntactically invalid or fails
      *         static resolution against the schema
-     * @throws CelEncodeException if the resulting record cannot be canonically
+     * @throws CelEncodeException if the rule's static cost exceeds the limit the
+     *         server enforces, or the resulting record cannot be canonically
      *         encoded (e.g. a ceiling breach)
      */
     public static byte[] compile(String rule, Class<? extends Entry> type)
@@ -85,6 +89,7 @@ public final class EntryFilter {
         if (type == null) throw new NullPointerException("type");
         EntrySchemaView view = EntrySchemaView.of(type);
         ExprNode node = CelTextParser.parse(rule, view);
+        CelCostCheck.check(node);
         CelFilterRecord record = CelRecordBuilder.predicate(node);
         byte[] celWire = CelEncoder.encode(record);
         return FilterEnvelope.encode(celWire);
