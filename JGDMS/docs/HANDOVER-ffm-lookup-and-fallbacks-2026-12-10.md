@@ -13,7 +13,7 @@ It supersedes `HANDOVER-ffm-lookup-permissions-2026-12-09.md` (same folder) for 
 
 ## CURRENT STATE
 
-AS-OF: 2026-12-10 13:08
+AS-OF: 2026-12-10 13:11
 
 TRIGGERS:
 BEFORE saying DirtyChai `System.java` works: the `try`/`catch` round `defaultLookup()` (anchor "default native Linker lookup not supported") is newer than the Windows image; rebuild and run tierAI.
@@ -26,8 +26,8 @@ JGDMS has three items to fix, none started: `ClassLoading` falls back to the JDK
   Details, suggested fixes and tests: `JGDMS/docs/FIX-LIST-silent-fallbacks-2026-12-10.md`; register CL-UPMERGE-0001, CL-UPMERGE-0002, CL-UPMERGE-0003.
 The operator was asked on 2026-12-10 whether to fix `ClassLoading` and answered "Not now"; the next request was to document the three for the next session.
 
-JGDMS `trunk` HEAD `97495dd37`, level with `origin/trunk`; this handover, the fix list and one header line of the 2026-12-09 handover are uncommitted.
-  `.claude/skills/jgdms-board-review/SKILL.md` is also modified; this session did not edit it.
+This handover and the fix list are committed on JGDMS `trunk` (`83834ad3e`), as is a board-review skill note this session found uncommitted and did not write (`e218f1b22`); not pushed when written.
+  Check with `git status -sb`.
 
 DirtyChai `trunk` HEAD `c4cce7f48fa`, nothing committed: 7 files modified, 10 untracked.
   Source: `git status --short` and `git diff --stat` at 2026-12-10 13:04 (151 insertions, 55 deletions).
