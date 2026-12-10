@@ -1,7 +1,7 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
 GOVERNING STATE: E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (this file's rulings: RL-DIRTYCHAI-0024, RL-DIRTYCHAI-0025, RL-DIRTYCHAI-0026, RL-DIRTYCHAI-0027); no hypotheses booked
 LATEST ADDENDUM: none
-SUPERSEDED BY: none
+SUPERSEDED BY: HANDOVER-ffm-lookup-and-fallbacks-2026-12-10.md (for current state)
 FASTEST-AGEING SECTION: "CURRENT STATE" - the operator is editing SecurityPolicyWriter.java, SymbolLookup.java, SystemLookup.java and MemorySegment.java in the DirtyChai working tree; re-read the disk (git status, git diff) before acting on it
 BOUNDED BY: C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md; C:\Users\peter\Documents\GitHub\DirtyChai\AI_POLICY.md
 -->
