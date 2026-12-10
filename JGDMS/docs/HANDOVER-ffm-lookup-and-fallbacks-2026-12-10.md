@@ -1,7 +1,7 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
 GOVERNING STATE: E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (this session's rulings: RL-DIRTYCHAI-0024, RL-DIRTYCHAI-0025, RL-DIRTYCHAI-0026, RL-DIRTYCHAI-0027, RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0004)
 LATEST ADDENDUM: none
-SUPERSEDED BY: none
+SUPERSEDED BY: HANDOVER-cel-cost-and-native-memory-2026-12-10.md (for current state)
 FASTEST-AGEING SECTION: "CURRENT STATE" - the DirtyChai working tree is uncommitted and the operator is editing it; re-read git status and git diff before acting
 BOUNDED BY: C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md; C:\Users\peter\Documents\GitHub\DirtyChai\AI_POLICY.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\FIX-LIST-silent-fallbacks-2026-12-10.md
 -->
