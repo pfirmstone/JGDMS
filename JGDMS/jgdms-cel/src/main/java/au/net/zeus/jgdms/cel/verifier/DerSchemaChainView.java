@@ -140,9 +140,11 @@ public final class DerSchemaChainView implements SchemaView {
      */
     public static Optional<CelType> arrayElementType(String wireType) {
         return switch (wireType) {
-            case "array:boolean" -> Optional.of(CelType.BOOL);
-            case "array:short", "array:int", "array:long" -> Optional.of(CelType.INT);
-            case "array:float", "array:double" -> Optional.of(CelType.DOUBLE);
+            case "array:boolean", "array:nullable:boolean" -> Optional.of(CelType.BOOL);
+            case "array:short", "array:int", "array:long", "array:nullable:short",
+                 "array:nullable:int", "array:nullable:long" -> Optional.of(CelType.INT);
+            case "array:float", "array:double", "array:nullable:float",
+                 "array:nullable:double" -> Optional.of(CelType.DOUBLE);
             case "array:java.lang.String" -> Optional.of(CelType.STRING);
             default -> Optional.empty();
         };

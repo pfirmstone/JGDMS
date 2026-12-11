@@ -66,6 +66,14 @@ class DerSchemaChainViewTest {
         assertEquals(Optional.of(CelType.DOUBLE), DerSchemaChainView.arrayElementType("array:float"));
         assertEquals(Optional.of(CelType.DOUBLE), DerSchemaChainView.arrayElementType("array:double"));
         assertEquals(Optional.empty(), DerSchemaChainView.arrayElementType("array:char"));
+        assertEquals(Optional.of(CelType.INT),
+                DerSchemaChainView.arrayElementType("array:nullable:int"));
+        assertEquals(Optional.of(CelType.DOUBLE),
+                DerSchemaChainView.arrayElementType("array:nullable:float"));
+        assertEquals(Optional.of(CelType.BOOL),
+                DerSchemaChainView.arrayElementType("array:nullable:boolean"));
+        assertEquals(Optional.empty(),
+                DerSchemaChainView.arrayElementType("array:nullable:byte"));
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("set:int"));
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("list:java.lang.String"));
         assertEquals(Optional.empty(), DerSchemaChainView.celTypeOfWireType("any"));

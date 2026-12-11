@@ -37,7 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /**
  * {@code float[]} and {@code double[]} values (JGDMS-STD-008 sec.17.5): what the
  * encoder writes the decoder reads back, and each element is held to the same
- * canonical form as a single {@code float} or {@code double} (sec.17.3).
+ * canonical form as a single {@code float} or {@code double}
+ * (JGDMS-STD-006 sec.7.6.2).
  */
 class FloatingPointArrayTest {
 

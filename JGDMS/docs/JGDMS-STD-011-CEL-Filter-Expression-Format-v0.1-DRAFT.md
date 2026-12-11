@@ -330,7 +330,7 @@ so operator semantics stay small.
 | `java.lang.String` | `string` | UTF-8 decode per STD-006 §4.2 (the codec has already rejected non-canonical/ill-formed UTF-8; §8.1) |
 | `byte[]` | `bytes` | identity |
 | `Collection(E)` — `set:`/`bag:`/`orderedset:`/`list:` | `list<widen(E)>` | element-wise widening, in wire order (for canonicalise disciplines, the canonical DER order **is** the wire order — deterministic by STD-006 G1) |
-| `array:E` (STD-008 §17.2), `E` one of `boolean`, `short`, `int`, `long`, `float`, `double`, `java.lang.String` **[PROPOSED]** | `list<widen(E)>` | element-wise widening, in index order; a null element, or more than 4,096 elements, makes the candidate undecodable |
+| `array:E` (STD-008 §17.2), `E` one of `boolean`, `short`, `int`, `long`, `float`, `double`, the `nullable:` form of one of these (a boxed array), `java.lang.String` (RL-JGDMS-0333) | `list<widen(E)>` | element-wise widening, in index order; a null element, or more than 4,096 elements, makes the candidate undecodable |
 | nested `@AtomicSerial` object | `object` | the nested field map, recursively subject to this table |
 | wire `null` (a present field with null value) | `null_t` | identity |
 

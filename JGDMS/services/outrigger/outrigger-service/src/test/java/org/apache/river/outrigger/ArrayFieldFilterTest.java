@@ -59,6 +59,8 @@ public class ArrayFieldFilterTest {
         public short[] ranks;
         public float[] readings;
         public char[] grades;
+        public Integer[] counts;
+        public Double[] weights;
         public Tagged() {}
     }
 
@@ -123,6 +125,23 @@ public class ArrayFieldFilterTest {
     }
 
     @Test
+    public void findsValuesInBoxedArrays() throws Exception {
+        Tagged t = new Tagged();
+        t.counts = new Integer[] { 3, 7 };
+        t.weights = new Double[] { 2.5 };
+        assertTrue(matches("7 in counts", t));
+        assertFalse(matches("8 in counts", t));
+        assertTrue(matches("2.5 in weights", t));
+    }
+
+    @Test
+    public void excludesABoxedArrayHoldingNull() throws Exception {
+        Tagged t = new Tagged();
+        t.counts = new Integer[] { 7, null };
+        assertFalse(matches("7 in counts", t));
+    }
+
+    @Test
     public void refusesAnArrayItCannotRead() throws Exception {
         assertRefused("\"a\" in grades");
     }
@@ -138,6 +157,8 @@ public class ArrayFieldFilterTest {
                 "float", "double", "java.lang.Boolean", "java.lang.Byte", "java.lang.Character",
                 "java.lang.Short", "java.lang.Integer", "java.lang.Long", "java.lang.Float",
                 "java.lang.Double", "java.lang.String", "java.lang.Class", "enum:a.B",
+                "nullable:boolean", "nullable:byte", "nullable:char", "nullable:short",
+                "nullable:int", "nullable:long", "nullable:float", "nullable:double",
                 "@AtomicSerial:a.B" }) {
             String wireType = "array:" + element;
             assertEquals(wireType, DerFieldStore.isScalarArrayWireType(wireType),

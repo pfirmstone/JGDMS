@@ -51,9 +51,7 @@ class PrimitiveArrayNullElementTest {
 
     /** Every component wire type that is built into a primitive array. */
     private static final List<String> PRIMITIVE_COMPONENTS = List.of(
-            "boolean", "java.lang.Boolean", "byte", "java.lang.Byte", "short", "java.lang.Short",
-            "int", "java.lang.Integer", "long", "java.lang.Long",
-            "float", "java.lang.Float", "double", "java.lang.Double");
+            "boolean", "byte", "short", "int", "long", "float", "double", "char");
 
     private static AtomicSerialSchemaRecord schema(String wireType) {
         return new AtomicSerialSchemaRecord("com.example.Holder",

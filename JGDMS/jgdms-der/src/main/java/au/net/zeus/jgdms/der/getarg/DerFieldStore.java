@@ -988,8 +988,10 @@ public final class DerFieldStore {
      * Whether {@code wireType} names a value array of inert scalars, the arrays
      * {@link #decodeScalarArrayClassFree} reads: {@code array:} followed by
      * {@code boolean}, {@code short}, {@code int}, {@code long}, {@code float},
-     * {@code double} or {@code java.lang.String}. Arrays of enums, {@code Class},
-     * {@code char} and {@code @AtomicSerial} objects are not among them.
+     * {@code double}, the {@code nullable:} form of one of those (a boxed array), or
+     * {@code java.lang.String}.
+     * Arrays of enums, {@code Class}, bytes, characters and {@code @AtomicSerial}
+     * objects are not among them.
      *
      * @param wireType the declared wire type (must not be {@code null})
      * @return whether it is such an array
@@ -997,7 +999,10 @@ public final class DerFieldStore {
     public static boolean isScalarArrayWireType(String wireType) {
         return switch (wireType) {
             case "array:boolean", "array:short", "array:int", "array:long",
-                 "array:float", "array:double", "array:java.lang.String" -> true;
+                 "array:float", "array:double", "array:nullable:boolean",
+                 "array:nullable:short", "array:nullable:int", "array:nullable:long",
+                 "array:nullable:float", "array:nullable:double",
+                 "array:java.lang.String" -> true;
             default -> false;
         };
     }
@@ -1011,7 +1016,8 @@ public final class DerFieldStore {
      * @param elementSequence exactly the element {@code SEQUENCE} TLV
      * @param wireType        the array's wire type; must satisfy {@link #isScalarArrayWireType}
      * @param maxElements     the most elements the caller accepts
-     * @return the primitive array or {@code String[]} (whose elements may be {@code null})
+     * @return the array; the elements of a boxed array or a {@code String[]} may be
+     *         {@code null}
      * @throws DerException if the type is not a scalar array, there are more than
      *                      {@code maxElements} elements, or the encoding is malformed
      */
