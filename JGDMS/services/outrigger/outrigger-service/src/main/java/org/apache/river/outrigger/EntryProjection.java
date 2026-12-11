@@ -111,7 +111,7 @@ import au.net.zeus.jgdms.der.schema.SchemaChain;
  * level deep via {@link ObjectCodec#decodeToScalarFieldMapClassFree} (its own scalar
  * sub-fields, exposed as a nested {@link CandidateProjection} inside a {@link
  * CelValue.ObjectV}), which supports {@code has(obj)} and a single {@code obj.sub}
- * step. A top-level array of booleans, integers or strings, of at most {@link
+ * step. A top-level array of booleans, numbers or strings, of at most {@link
  * #MAX_PROJECTED_ARRAY_ELEMENTS} elements, is projected as a list. A referenced
  * field of any other kind (enum / collection / other array / {@code
  * char} / {@code any}), or a deeper object step this bounded descent cannot

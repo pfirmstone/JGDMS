@@ -41,6 +41,7 @@ import au.net.zeus.jgdms.cel.verifier.DerSchemaChainView;
 import au.net.zeus.jgdms.cel.verifier.SchemaView;
 import au.net.zeus.jgdms.der.DerReader;
 import au.net.zeus.jgdms.der.entry.EntryRepV2Codec;
+import au.net.zeus.jgdms.der.getarg.DerFieldStore;
 
 /**
  * Filters over array fields, from rule text through admission to the verdict on
@@ -56,6 +57,8 @@ public class ArrayFieldFilterTest {
         public double[] scores;
         public boolean[] flags;
         public short[] ranks;
+        public float[] readings;
+        public char[] grades;
         public Tagged() {}
     }
 
@@ -98,8 +101,48 @@ public class ArrayFieldFilterTest {
     }
 
     @Test
-    public void refusesAnArrayOfFloatingPointNumbers() throws Exception {
-        assertRefused("1.5 in scores");
+    public void findsFloatingPointNumbers() throws Exception {
+        Tagged t = new Tagged();
+        t.scores = new double[] { 0.1, 2.5, 4.0 };
+        t.readings = new float[] { 1.5f };
+        assertTrue(matches("0.1 in scores", t));
+        assertTrue(matches("2.5 in scores", t));
+        assertFalse(matches("3.5 in scores", t));
+        assertTrue("an int equals a double of the same value", matches("4 in scores", t));
+        assertTrue(matches("1.5 in readings", t));
+        assertFalse(matches("2.5 in readings", t));
+    }
+
+    /** CEL has only double: a float element is widened, not the literal narrowed. */
+    @Test
+    public void comparesAFloatElementAsTheDoubleItWidensTo() throws Exception {
+        Tagged t = new Tagged();
+        t.readings = new float[] { 0.1f };
+        assertFalse(matches("0.1 in readings", t));
+        assertTrue(matches("0.10000000149011612 in readings", t));
+    }
+
+    @Test
+    public void refusesAnArrayItCannotRead() throws Exception {
+        assertRefused("\"a\" in grades");
+    }
+
+    /**
+     * The decoder and the type checker each list the arrays that can be searched.
+     * An array the decoder reads but the checker cannot type, or the reverse,
+     * admits filters that then match nothing.
+     */
+    @Test
+    public void theDecoderAndTheTypeCheckerAgreeOnSearchableArrays() {
+        for (String element : new String[] { "boolean", "byte", "char", "short", "int", "long",
+                "float", "double", "java.lang.Boolean", "java.lang.Byte", "java.lang.Character",
+                "java.lang.Short", "java.lang.Integer", "java.lang.Long", "java.lang.Float",
+                "java.lang.Double", "java.lang.String", "java.lang.Class", "enum:a.B",
+                "@AtomicSerial:a.B" }) {
+            String wireType = "array:" + element;
+            assertEquals(wireType, DerFieldStore.isScalarArrayWireType(wireType),
+                    DerSchemaChainView.arrayElementType(wireType).isPresent());
+        }
     }
 
     /** Without this the filter is admitted and silently matches nothing. */
@@ -108,6 +151,7 @@ public class ArrayFieldFilterTest {
         assertRefused("1 in roles");
         assertRefused("\"x\" in ids");
         assertRefused("\"x\" in flags");
+        assertRefused("\"x\" in scores");
     }
 
     private static void assertRefused(String rule) throws Exception {

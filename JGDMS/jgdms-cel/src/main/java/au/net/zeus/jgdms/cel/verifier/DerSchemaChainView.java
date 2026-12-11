@@ -45,7 +45,7 @@ import java.util.Optional;
  * ({@code boolean->BOOL}, the four integral tokens {@code ->INT}, {@code
  * double}/{@code float->DOUBLE}, {@code java.lang.String->STRING}, {@code
  * byte[]->BYTES}, {@code @AtomicSerial->OBJECT}, and an {@code array:} of
- * booleans, integers or strings {@code ->LIST}) and returns {@link
+ * booleans, numbers or strings {@code ->LIST}) and returns {@link
  * Optional#empty()} for every other token ({@code char} has no expression-
  * language counterpart; {@code enum:*}/collection tokens/{@code any} carry
  * no closed-grammar scalar type) -- per {@link SchemaView}'s soundness
@@ -131,7 +131,9 @@ public final class DerSchemaChainView implements SchemaView {
 
     /**
      * The element type of an array wire type that is presented as a CEL list:
-     * an array of booleans, integers or strings. Empty for every other token.
+     * an array of booleans, integers, floating-point numbers or strings. CEL has
+     * one floating-point type, so {@code float} elements are widened to double.
+     * Empty for every other token.
      *
      * @param wireType a wire-type token (must not be {@code null})
      * @return the element type, if the token is such an array
@@ -140,6 +142,7 @@ public final class DerSchemaChainView implements SchemaView {
         return switch (wireType) {
             case "array:boolean" -> Optional.of(CelType.BOOL);
             case "array:short", "array:int", "array:long" -> Optional.of(CelType.INT);
+            case "array:float", "array:double" -> Optional.of(CelType.DOUBLE);
             case "array:java.lang.String" -> Optional.of(CelType.STRING);
             default -> Optional.empty();
         };

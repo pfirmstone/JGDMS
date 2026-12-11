@@ -378,7 +378,7 @@ public final class FilterAdmission {
             throw new FilterRejectedException(
                     FilterRejectedException.Reason.FILTER_TYPE_MISMATCH,
                     "filter reads field '" + unreadable + "', which the server cannot read:"
-                    + " only arrays of integers, booleans or strings can be searched");
+                    + " only arrays of booleans, numbers or strings can be searched");
         }
 
         // 6. Compile.

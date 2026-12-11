@@ -987,10 +987,9 @@ public final class DerFieldStore {
     /**
      * Whether {@code wireType} names a value array of inert scalars, the arrays
      * {@link #decodeScalarArrayClassFree} reads: {@code array:} followed by
-     * {@code boolean}, {@code short}, {@code int}, {@code long} or
-     * {@code java.lang.String}. Arrays of enums, {@code Class}, {@code char} and
-     * {@code @AtomicSerial} objects are not among them, nor yet are
-     * {@code float} and {@code double}, which the value-array decoder does not read.
+     * {@code boolean}, {@code short}, {@code int}, {@code long}, {@code float},
+     * {@code double} or {@code java.lang.String}. Arrays of enums, {@code Class},
+     * {@code char} and {@code @AtomicSerial} objects are not among them.
      *
      * @param wireType the declared wire type (must not be {@code null})
      * @return whether it is such an array
@@ -998,7 +997,7 @@ public final class DerFieldStore {
     public static boolean isScalarArrayWireType(String wireType) {
         return switch (wireType) {
             case "array:boolean", "array:short", "array:int", "array:long",
-                 "array:java.lang.String" -> true;
+                 "array:float", "array:double", "array:java.lang.String" -> true;
             default -> false;
         };
     }

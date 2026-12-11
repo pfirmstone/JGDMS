@@ -393,7 +393,8 @@ final class WireTypes {
     private static boolean isPrimitiveArrayComponent(String componentWT) {
         return switch (componentWT) {
             case "boolean", "java.lang.Boolean", "byte", "java.lang.Byte", "short", "java.lang.Short",
-                 "int", "java.lang.Integer", "long", "java.lang.Long" -> true;
+                 "int", "java.lang.Integer", "long", "java.lang.Long",
+                 "float", "java.lang.Float", "double", "java.lang.Double" -> true;
             default -> false;
         };
     }
@@ -596,7 +597,7 @@ final class WireTypes {
      * Decodes one element TLV from an array SEQUENCE.
      *
      * <p>For nullable element types (String, Class, enum), the element may be DER NULL.
-     * For primitive element types (boolean/byte/short/int/long), DER NULL is
+     * For primitive element types (boolean/byte/short/int/long/float/double), DER NULL is
      * not a valid element (primitives cannot be null in Java) and is refused with a
      * {@link DerException}.
      *
@@ -688,6 +689,16 @@ final class WireTypes {
             case "long", "java.lang.Long" -> {
                 long[] arr = new long[n];
                 for (int i = 0; i < n; i++) arr[i] = (Long) elements.get(i);
+                return arr;
+            }
+            case "float", "java.lang.Float" -> {
+                float[] arr = new float[n];
+                for (int i = 0; i < n; i++) arr[i] = (Float) elements.get(i);
+                return arr;
+            }
+            case "double", "java.lang.Double" -> {
+                double[] arr = new double[n];
+                for (int i = 0; i < n; i++) arr[i] = (Double) elements.get(i);
                 return arr;
             }
             case "java.lang.String" -> {

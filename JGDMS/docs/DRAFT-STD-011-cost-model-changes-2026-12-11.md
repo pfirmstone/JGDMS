@@ -162,9 +162,9 @@ around a limit of the cost model. Add a conformance vector showing that a string
 
 ## 3. List fields
 
-Updated 2026-12-11, after the review. Outrigger can now search arrays of booleans, integers and
+Updated 2026-12-11, after the review. Outrigger can now search arrays of booleans, numbers and
 strings, of up to 4,096 elements (`ArrayFieldFilterTest`). It rejects a filter at admission if it reads any other array,
-including `float[]` and `double[]`, or a collection. A `List` or `Set` still cannot be stored in an
+such as `char[]`, or a collection. A `List` or `Set` still cannot be stored in an
 entry at all (STD-006 EntryRep v2 appendix, §A.4.2).
 
 The cost model now matters here: a string searched for in an array can be at most 14 bytes, and
