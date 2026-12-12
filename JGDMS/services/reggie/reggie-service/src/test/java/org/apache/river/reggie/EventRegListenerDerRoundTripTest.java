@@ -243,7 +243,7 @@ public class EventRegListenerDerRoundTripTest {
         assertEquals("JGDMS-STD-006/ATOMIC-DER", payloadFormatOf(recoveredMi));
         assertEquals("a DER-capable reader must decode the DER-tagged payload back "
                 + "to an equivalent listener",
-                listener, recoveredMi.get(false));
+                listener, recoveredMi.get(false, TestListener.class));
     }
 
     // ── graceful degradation: a legacy JOSS-only reader (no DER provider resolvable)

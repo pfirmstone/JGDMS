@@ -98,7 +98,7 @@ class AdversarialDecodeProbeTest {
     private static Object decode(byte[] bytes) throws Exception {
         try (DerMarshalInputStream in =
                 new DerMarshalInputStream(new ByteArrayInputStream(bytes))) {
-            return in.readObject();
+            return in.readFault();
         }
     }
 

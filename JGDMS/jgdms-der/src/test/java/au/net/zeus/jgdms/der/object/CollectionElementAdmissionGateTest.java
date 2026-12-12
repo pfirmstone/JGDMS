@@ -230,8 +230,16 @@ class CollectionElementAdmissionGateTest {
 
         // A RAW Set/List recovers Object.class for its element type (clause 1 always admits):
         // the foreign serializer's ctor DOES run here -- the acknowledged residual.
-        Object decoded = ObjectCodec.decodeCollection(wire, wt, 0, null, ResolutionContext.NONE,
-                List.class, Object.class, Object.class);
+        // The serializer is registered for this test: an unregistered @Serializer is admitted
+        // only where the slot names that very class, and that is a different rule.
+        Object decoded;
+        au.net.zeus.jgdms.der.serial.DerReplacerTestSupport.register(ProbeValue.class, ForeignSerializer.class);
+        try {
+            decoded = ObjectCodec.decodeCollection(wire, wt, 0, null, ResolutionContext.NONE,
+                    List.class, Object.class, Object.class);
+        } finally {
+            au.net.zeus.jgdms.der.serial.DerReplacerTestSupport.reset();
+        }
         assertTrue(ForeignSerializer.DECODE_CONSTRUCTED.get(),
                 "RESIDUAL: a raw/wildcard element type (Object.class) is NOT closed by this gate");
         assertInstanceOf(List.class, decoded);

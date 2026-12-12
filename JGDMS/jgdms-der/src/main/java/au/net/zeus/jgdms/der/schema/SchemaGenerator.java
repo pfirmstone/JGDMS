@@ -23,7 +23,6 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.MarshalDelegate;
 import org.apache.river.api.io.MarshalDelegates;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
@@ -128,10 +127,9 @@ public final class SchemaGenerator {
         List<AtomicSerialFieldDef> fields = new ArrayList<>(serialForm.length);
         for (AtomicSerial.SerialForm sf : serialForm) {
             String wireName = sf.getName();   // ObjectStreamField.getName()
-            // Collection/Map fields are auto-wired by the element-derivation RULE (memo §3, §8.3):
-            // SchemaGenerator reflects the declaring class's Field named sf.getName() and reads
-            // Field.getGenericType() to derive the element/key/value wire-type(s). Non-collection
-            // fields use the raw-Class mapping unchanged. (Option A -- zero SerialForm API change.)
+            // Collection/Map parameters get their element/key/value wire-type(s) by the
+            // element-derivation RULE (memo §3) over the type arguments the SerialForm entry
+            // declares. No Java field is read: the serial form is the contract.
             String wireType = deriveFieldWireType(sf, atomicSerialClass);
             fields.add(new AtomicSerialFieldDef(wireName, wireType));
         }
@@ -189,6 +187,88 @@ public final class SchemaGenerator {
             return c.result;
         }
         throw new DerException((String) v);
+    }
+
+    /**
+     * Each class's own serial-form parameters by name, memoised per class. A class whose
+     * {@code serialForm()} cannot be read ({@link DerException}) declares no parameters. Any
+     * other failure propagates and is not cached.
+     */
+    /** Per class: its parameter map, or the {@link DerException} that reading it raised. */
+    private static final ClassValue<Object> PARAMETERS = new ClassValue<>() {
+        @Override
+        protected Object computeValue(Class<?> type) {
+            // Only a class that declares no serialForm() of its own declares no parameters: a
+            // @Stateless class, or a subclass that adds nothing. An inherited serialForm() is
+            // the ancestor's contract, in the ancestor's namespace, not this class's.
+            if (type.isAnnotationPresent(AtomicSerial.Stateless.class) || !declaresSerialForm(type)) {
+                return Collections.emptyMap();
+            }
+            // A serialForm() that exists but cannot be read is NOT "declares nothing": that
+            // would build the object from defaults. It is refused (fail closed).
+            try {
+                Map<String, AtomicSerial.SerialForm> byName = new java.util.HashMap<>();
+                for (AtomicSerial.SerialForm sf : invokeSerialForm(type)) {
+                    requireDeclaredTypeArguments(sf, type);
+                    byName.put(sf.getName(), sf);
+                }
+                return Collections.unmodifiableMap(byName);
+            } catch (DerException e) {
+                return e;
+            }
+        }
+    };
+
+    private static boolean declaresSerialForm(Class<?> type) {
+        try {
+            type.getDeclaredMethod("serialForm");
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
+    /**
+     * The parameters the receiver's OWN {@code serialForm()} declares for {@code declaring},
+     * by name. Empty for a class that declares no {@code serialForm()} of its own.
+     *
+     * @throws DerException if the class declares a {@code serialForm()} that cannot be read,
+     *         or a collection or map parameter without its type arguments
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, AtomicSerial.SerialForm> parameters(Class<?> declaring)
+            throws DerException {
+        Objects.requireNonNull(declaring, "declaring");
+        Object v = PARAMETERS.get(declaring);
+        if (v instanceof DerException e) {
+            DerException de = new DerException(e.getMessage());
+            de.initCause(e);
+            throw de;
+        }
+        return (Map<String, AtomicSerial.SerialForm>) v;
+    }
+
+    /**
+     * The parameter the receiver's OWN {@code serialForm()} declares under {@code name} for
+     * {@code declaring}, or {@code null} when that class declares no such parameter.
+     *
+     * <p>The serial form is the class's serialization contract: its entries are parameters,
+     * like the parameters of a constructor, in a namespace private to the declaring class.
+     * They are not fields. The class's Java fields may change type, or be refactored away,
+     * without changing the contract; a parameter may be added, dropped, or re-declared as a
+     * supertype, but its kind may not change (an array may not become a list). A decoder
+     * therefore takes a parameter's type, and a collection's element types, from here and
+     * never from a Java field that happens to share its name. A name that is not declared
+     * here is not a parameter of the class at all.
+     *
+     * @param declaring the class whose own serial form is consulted (not its ancestors')
+     * @param name      the parameter name
+     * @return the declared parameter, or {@code null}
+     * @throws DerException as {@link #parameters(Class)}
+     */
+    public static AtomicSerial.SerialForm parameter(Class<?> declaring, String name)
+            throws DerException {
+        return parameters(declaring).get(name);
     }
 
     /**
@@ -409,7 +489,7 @@ public final class SchemaGenerator {
      *   <tr><td>{@link String}</td><td>{@code "java.lang.String"}</td></tr>
      *   <tr><td>{@code byte[]}</td><td>{@code "byte[]"} (UNCHANGED -- OCTET STRING)</td></tr>
      *   <tr><td>{@code @AtomicSerial} type</td><td>{@code "@AtomicSerial"}</td></tr>
-     *   <tr><td>any enum type</td><td>{@code "enum:<className>"}</td></tr>
+     *   <tr><td>any enum type</td><td>{@code "enum"} (the constant's name; no class name)</td></tr>
      *   <tr><td>{@code T[]} (not {@code byte[]})</td>
      *       <td>{@code "array:<componentWireType>"} for single-dim arrays;
      *           multi-dim and array-of-byte rejected with {@link DerException}</td></tr>
@@ -440,7 +520,8 @@ public final class SchemaGenerator {
 
         // Enum fields (STD-008 sec.17.1): encode by NAME for version-stability.
         // Must be checked BEFORE the array check since enum types are not arrays.
-        if (javaType.isEnum()) return "enum:" + javaType.getName();
+        // The wire type names no class: the receiver takes it from its own declaration.
+        if (javaType.isEnum()) return "enum";
 
         // Array fields (STD-008 sec.17.2): one level of array only.
         // byte[] is handled above (OCTET STRING); reaching here means component != byte.
@@ -528,50 +609,87 @@ public final class SchemaGenerator {
     public static final String ANY = "any";
 
     /**
-     * Derives one serial field's wire-type. For a {@code Collection}/{@code Map} field this applies
-     * the element-derivation RULE (memo §3) over the field's declared generic {@link Type}
-     * (reflected by name via {@link Field#getGenericType()}); for every other field it uses the
-     * raw-{@link Class} mapping {@link #toWireType(Class, Class)} unchanged.
+     * Derives one serial-form parameter's wire-type, from the parameter's own declaration and
+     * nothing else. For a {@code Collection}/{@code Map} parameter this applies the
+     * element-derivation RULE (memo §3) over the type arguments the {@code SerialForm} entry
+     * declares; for every other parameter it uses the raw-{@link Class} mapping
+     * {@link #toWireType(Class, Class)}.
      *
-     * <p><b>Option A (memo §8.3):</b> the {@code SerialForm} carries only the raw {@code Class}; the
-     * generic element type is recovered by reflecting the declaring class's {@code Field} named
-     * {@code sf.getName()}. Where no matching backing {@code Field} exists (a synthesised serial
-     * field), a collection field falls to {@link #ANY} by the rule -- safe, never an error.
+     * <p>The serial form is the class's serialization contract. Its entries are parameters,
+     * not fields, so the generator never reads a Java field: a field's type may change, or the
+     * field may be refactored away, without changing the contract. A collection or map
+     * parameter must therefore declare its type arguments (one for a collection, two for a
+     * map); a parameter that does not is refused, because its element type would otherwise have
+     * to be guessed. {@code Object.class} is the explicit declaration of an element of any
+     * type and resolves to {@link #ANY}.
      *
-     * @param sf        the serial field descriptor (name + raw type)
-     * @param declaring the declaring {@code @AtomicSerial} class (for Field lookup + diagnostics)
-     * @return the field's wire-type token
-     * @throws DerException if the raw type is unsupported (non-collection path only)
+     * @param sf        the serial-form parameter (name, raw type, type arguments)
+     * @param declaring the declaring {@code @AtomicSerial} class (diagnostics only)
+     * @return the parameter's wire-type token
+     * @throws DerException if the raw type is unsupported, or a collection or map parameter
+     *                      does not declare the right number of type arguments
      */
-    static String deriveFieldWireType(AtomicSerial.SerialForm sf, Class<?> declaring)
+    public static String deriveFieldWireType(AtomicSerial.SerialForm sf, Class<?> declaring)
             throws DerException {
         Class<?> raw = sf.getType();
-        // Only Collection/Map fields need the generic-signature rule. Everything else (scalars,
-        // arrays, enums, nested @AtomicSerial, interface/abstract polymorphic slots) is unchanged.
-        if (!Collection.class.isAssignableFrom(raw) && !Map.class.isAssignableFrom(raw)) {
+        if (!Map.class.isAssignableFrom(raw) && !Collection.class.isAssignableFrom(raw)) {
             return toWireType(raw, declaring);
         }
-        // Recover the declared generic Type of the backing field by name (memo §7 Option A).
-        Type genericType = backingFieldGenericType(declaring, sf.getName());
-        if (genericType == null) {
-            // No backing field (synthesised serial field): the rule has nothing to read -> Any.
-            return collectionTokenFor(raw, ANY, ANY);
-        }
-        return toWireType(genericType, declaring);
+        requireDeclaredTypeArguments(sf, declaring);
+        return toWireType(sf.getGenericType(), declaring);
     }
 
     /**
-     * Looks up the {@link Type} of the declared field named {@code fieldName} in {@code declaring}
-     * (searching the declared class only -- serial-form field names are declared by the class that
-     * declares them). Returns {@code null} if no such field exists (memo §7 Option A: the rule then
-     * falls to {@code Any}).
+     * Refuses a collection or map parameter that does not declare its type arguments in full:
+     * one for a collection, two for a map, and the same again for every collection or map
+     * among those arguments (written with {@code SerialForm.typeOf}). Nothing falls back to
+     * an element of any type; {@code Object.class} is how that is declared.
      */
-    private static Type backingFieldGenericType(Class<?> declaring, String fieldName) {
-        try {
-            Field f = declaring.getDeclaredField(fieldName);
-            return f.getGenericType();
-        } catch (NoSuchFieldException e) {
-            return null;
+    static void requireDeclaredTypeArguments(AtomicSerial.SerialForm sf, Class<?> declaring)
+            throws DerException {
+        Class<?> raw = sf.getType();
+        boolean map = Map.class.isAssignableFrom(raw);
+        if (!map && !Collection.class.isAssignableFrom(raw)) {
+            return;
+        }
+        int expected = map ? 2 : 1;
+        if (sf.getTypeArguments().length != expected) {
+            throw new DerException(
+                    "SchemaGenerator: parameter '" + sf.getName() + "' of " + declaring.getName()
+                    + " is a " + raw.getName() + " and must declare " + expected
+                    + " type argument(s) in its SerialForm entry, e.g. new SerialForm(\""
+                    + sf.getName() + "\", " + raw.getSimpleName() + ".class, "
+                    + (map ? "Key.class, Value.class" : "Element.class")
+                    + "); it declares " + sf.getTypeArguments().length
+                    + ". Use Object.class for an element of any type.");
+        }
+        for (Type argument : sf.getTypeArguments()) {
+            requireFullyDeclared(argument, sf, declaring);
+        }
+    }
+
+    private static void requireFullyDeclared(Type t, AtomicSerial.SerialForm sf, Class<?> declaring)
+            throws DerException {
+        Class<?> raw = t instanceof Class<?> c ? c
+                : t instanceof ParameterizedType pt && pt.getRawType() instanceof Class<?> rc ? rc : null;
+        if (raw == null) {
+            return;
+        }
+        boolean map = Map.class.isAssignableFrom(raw);
+        if (!map && !Collection.class.isAssignableFrom(raw)) {
+            return;
+        }
+        Type[] args = t instanceof ParameterizedType pt ? pt.getActualTypeArguments() : new Type[0];
+        if (args.length != (map ? 2 : 1)) {
+            throw new DerException(
+                    "SchemaGenerator: parameter '" + sf.getName() + "' of " + declaring.getName()
+                    + " has a type argument " + raw.getName() + " with " + args.length
+                    + " type argument(s) of its own; a nested collection or map must declare "
+                    + (map ? 2 : 1) + ", written with SerialForm.typeOf(" + raw.getSimpleName()
+                    + ".class, ...). Use Object.class for an element of any type.");
+        }
+        for (Type argument : args) {
+            requireFullyDeclared(argument, sf, declaring);
         }
     }
 

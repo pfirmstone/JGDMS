@@ -34,7 +34,7 @@ public final class PolySetHolder {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("values", List.class),
+            new AtomicSerial.SerialForm("values", List.class, NestedValue.class),
         };
     }
 

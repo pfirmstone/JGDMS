@@ -83,7 +83,7 @@ public class DerLazyMarshalledInstanceFormatTest {
     private static Holder decode(byte[] bytes, String requiredFormat) throws Exception {
         ClassLoader cl = DerLazyMarshalledInstanceFormatTest.class.getClassLoader();
         ResolutionContext rc = new ResolutionContext(cl, false, cl).withRequiredPayloadFormat(requiredFormat);
-        return (Holder) new DerMarshalInputStream(new ByteArrayInputStream(bytes), rc).readObject();
+        return new DerMarshalInputStream(new ByteArrayInputStream(bytes), rc).readObject(Holder.class);
     }
 
     private static Throwable find(Throwable t, Class<? extends Throwable> type) {
@@ -100,10 +100,21 @@ public class DerLazyMarshalledInstanceFormatTest {
     }
 
     @Test
-    public void jossPayloadDecodesWhenNothingRequired() throws Exception {
+    public void jossPayloadIsRefusedAtDecodeEvenWhenNothingRequired() throws Exception {
+        // CL-LATTICE-0038: a DER decode requires the DER payload format of every nested
+        // MarshalledInstance even when the context names no format. It used to decode.
         byte[] bytes = encode(new MarshalledInstance("joss-payload", Collections.emptyList()));
+        Exception e = assertThrows(Exception.class, () -> decode(bytes, null));
+        assertTrue(find(e, UnsupportedConstraintException.class) != null,
+                "expected UnsupportedConstraintException in the chain of " + e);
+    }
+
+    @Test
+    public void derPayloadDecodesWhenNothingRequired() throws Exception {
+        // positive control: differs from the refusal above only in the payload format
+        byte[] bytes = encode(new DerMarshalledInstance("der-payload", Collections.emptyList(), false));
         Holder h = decode(bytes, null);
-        assertEquals("joss-payload", h.mi.get(false));
+        assertEquals("der-payload", h.mi.get(false));
     }
 
     @Test

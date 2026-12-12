@@ -34,7 +34,7 @@ public final class PlainMapFieldRecord {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("items", Map.class),
+            new AtomicSerial.SerialForm("items", Map.class, Integer.class, String.class),
         };
     }
 

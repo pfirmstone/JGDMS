@@ -34,7 +34,7 @@ public final class AutoWiredSetRecord {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("tags", Set.class),
+            new AtomicSerial.SerialForm("tags", Set.class, Foo.class),
         };
     }
 

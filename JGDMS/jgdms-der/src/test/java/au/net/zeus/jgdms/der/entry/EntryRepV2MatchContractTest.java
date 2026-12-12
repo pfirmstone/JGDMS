@@ -187,6 +187,27 @@ public class EntryRepV2MatchContractTest {
         assertEquals(new Alpha(1, "one"), second);
     }
 
+    /**
+     * An enum field travels as an item that names its class. The field's declared type is
+     * what bounds that name: the declared enum admits it, and a field declared {@code Object}
+     * (or another enum) does not.
+     */
+    @Test
+    public void enumFieldValue_isBoundedByTheFieldsDeclaredType() throws Exception {
+        java.util.concurrent.TimeUnit value = java.util.concurrent.TimeUnit.SECONDS;
+        byte[] slice = EntryRepV2Codec.encodeFieldSlice(value).sliceBytes();
+        assertEquals(value, EntryRepV2Codec.decodeFieldValue(
+                slice, java.util.concurrent.TimeUnit.class, java.util.Map.of()));
+        for (Class<?> declared : new Class<?>[] {Object.class, null, java.nio.file.AccessMode.class}) {
+            Exception e = assertThrows(Exception.class, () ->
+                    EntryRepV2Codec.decodeFieldValue(slice, declared, java.util.Map.of()));
+            StringBuilder chain = new StringBuilder();
+            for (Throwable t = e; t != null; t = t.getCause()) chain.append(t.getMessage()).append(" | ");
+            assertTrue(chain.toString().contains("refused before any class is loaded"),
+                    declared + ": " + chain);
+        }
+    }
+
     @Test
     public void roundTrip_selfDescribingScalarValue() throws Exception {
         byte[] slice = EntryRepV2Codec.encodeFieldSlice("hello").sliceBytes();

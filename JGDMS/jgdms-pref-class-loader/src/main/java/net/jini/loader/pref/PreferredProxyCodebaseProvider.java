@@ -1867,7 +1867,38 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
 			Collection context) 
 	    throws IOException, ClassNotFoundException
     {
-        return resolve(bootstrapProxy, serviceProxy, parent, verifier, context, null);
+        return resolve(bootstrapProxy, serviceProxy, parent, verifier, context, null,
+                Object.class);
+    }
+
+    /**
+     * As the untyped {@code resolve}, with the type the proxy must have: the
+     * type is passed to the typed {@code MarshalledInstance.get}, so it bounds
+     * the class the marshalled proxy names before that class is constructed,
+     * and the proxy returned is an instance of it.
+     */
+    @Override
+    public <T> T resolve(CodebaseAccessor bootstrapProxy,
+			MarshalledInstance serviceProxy,
+			final ClassLoader parent,
+			ClassLoader verifier,
+			Collection context,
+			Class<T> type)
+	    throws IOException, ClassNotFoundException
+    {
+        if (type == null) throw new NullPointerException("type cannot be null");
+        return resolve(bootstrapProxy, serviceProxy, parent, verifier, context, null,
+                type);
+    }
+
+    /** {@code proxy} as a {@code type}, or an InvalidObjectException. */
+    private static <T> T requireType(Object proxy, Class<T> type)
+            throws InvalidObjectException {
+        if (proxy != null && !type.isInstance(proxy)) {
+            throw new InvalidObjectException("Proxy is not an instance of "
+                    + type.getName() + ": " + proxy.getClass().getName());
+        }
+        return type.cast(proxy);
     }
 
     /**
@@ -1901,15 +1932,16 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             sm.checkPermission(new PinnedIdentityPermission());
         }
         return resolve(bootstrapProxy, serviceProxy, parent, verifier, context,
-                pinnedIdentity);
+                pinnedIdentity, Object.class);
     }
 
-    private Object resolve(CodebaseAccessor bootstrapProxy,
+    private <T> T resolve(CodebaseAccessor bootstrapProxy,
 			MarshalledInstance serviceProxy,
 			final ClassLoader parent,
 			ClassLoader verifier,
 			Collection context,
-			Principal assertedIdentity)
+			Principal assertedIdentity,
+			Class<T> type)
 	    throws IOException, ClassNotFoundException
     {
 	if (context == null) throw new NullPointerException(
@@ -2087,10 +2119,12 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             // The hand-off reads the identity from a ServerSubject in the context it
             // is given.  The one in this stream's context is the delivering server's,
             // not this proxy's, so it is replaced by the pinned identity.
-            return isolationRouter.route(
+            // The router takes no type: the sub-process unmarshals at the open
+            // bound, in isolation, and what it hands back is checked here.
+            return requireType(isolationRouter.route(
                     serverPrincipals, bootstrapProxy, serviceProxy,
                     codebase, path, parent, verifier,
-                    contextWithPinnedIdentity(context, serverPrincipals));
+                    contextWithPinnedIdentity(context, serverPrincipals)), type);
         }
 
         if (loader == null){
@@ -2413,7 +2447,9 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             }
         }
 	
-	Object sp = serviceProxy.get(loader, true, verifier, context);
+	// The typed get bounds the class the marshalled proxy names before it
+	// is constructed.
+	Object sp = serviceProxy.get(loader, true, verifier, context, type);
 	/**
 	 * The following exists because a trusted proxy might be using a third
 	 * party service and whish to apply it's own constraints to the third
@@ -2445,9 +2481,10 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
 		);
 	    }
 	}
-	return sp;
+	// setConstraints returns a copy: it must still be what the caller expects.
+	return requireType(sp, type);
     }
-    
+
     /**
      * Returns an URL that will be checked if it contains the class or resource.
      * If the file component of the URL is not a directory, a Jar URL will be

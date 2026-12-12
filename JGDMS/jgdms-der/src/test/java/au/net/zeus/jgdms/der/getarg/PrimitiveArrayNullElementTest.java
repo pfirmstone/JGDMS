@@ -105,9 +105,13 @@ class PrimitiveArrayNullElementTest {
                 classSequence(DerWriter.writeUtf8String("a"), NULL));
         assertArrayEquals(new String[] {"a", null}, (String[]) strings.get("a", (Object) null));
 
-        DerFieldStore enums = new DerFieldStore(schema("array:enum:" + Status.class.getName()),
+        // An enum array is held as its constants' names: the wire type names no class.
+        DerFieldStore enums = new DerFieldStore(schema("array:enum"),
                 classSequence(NULL, DerWriter.writeUtf8String("ACTIVE")));
-        assertArrayEquals(new Status[] {null, Status.ACTIVE}, (Status[]) enums.get("a", (Object) null));
+        assertArrayEquals(new EnumName[] {null, new EnumName("ACTIVE")},
+                (EnumName[]) enums.get("a", (Object) null));
+        assertArrayEquals(new Status[] {null, Status.ACTIVE}, (Status[]) EnumName.resolveDeclared(
+                enums.get("a", (Object) null), Status[].class, "the test"));
 
         DerFieldStore classes = new DerFieldStore(schema("array:java.lang.Class"),
                 classSequence(DerWriter.writeUtf8String("java.lang.String"), NULL));

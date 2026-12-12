@@ -62,6 +62,19 @@ public final class CapturingProxyCodebaseProvider implements ProxyCodebaseSpi {
     }
 
     @Override
+    public <T> T resolve(CodebaseAccessor bootstrapProxy, MarshalledInstance smartProxy,
+                         ClassLoader parentLoader, ClassLoader verifierLoader, Collection context,
+                         Class<T> type)
+            throws IOException, ClassNotFoundException {
+        // Identical to the platform default no-op typed ProxyCodebaseSpi.resolve.
+        lastResolveType = type;
+        return smartProxy.get(parentLoader, true, verifierLoader, context, type);
+    }
+
+    /** The type the decoder handed to the last typed {@code resolve}, or {@code null}. */
+    public static volatile Class<?> lastResolveType;
+
+    @Override
     public boolean substitute(Class serviceClass, ClassLoader streamLoader) {
         substituteCalled = true;
         lastStreamLoader = streamLoader;

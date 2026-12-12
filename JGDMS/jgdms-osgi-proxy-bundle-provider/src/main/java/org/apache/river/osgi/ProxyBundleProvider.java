@@ -132,9 +132,23 @@ public class ProxyBundleProvider implements ProxyCodebaseSpi, BundleActivator {
 			MarshalledInstance smartProxy,
 			ClassLoader parent,
 			ClassLoader verifier,
-			Collection context) 
+			Collection context)
 	    throws IOException, ClassNotFoundException
     {
+	return resolve(bootstrapProxy, smartProxy, parent, verifier, context,
+		Object.class);
+    }
+
+    @Override
+    public <T> T resolve(CodebaseAccessor bootstrapProxy,
+			MarshalledInstance smartProxy,
+			ClassLoader parent,
+			ClassLoader verifier,
+			Collection context,
+			Class<T> type)
+	    throws IOException, ClassNotFoundException
+    {
+	if (type == null) throw new NullPointerException("type cannot be null");
 	if (bc == null) throw new NullPointerException("Bundle is not active");
 	if (context == null) throw new NullPointerException(
 		"stream context cannot be null");
@@ -233,7 +247,9 @@ public class ProxyBundleProvider implements ProxyCodebaseSpi, BundleActivator {
 		throw new IOException("Unable to resolve Bundle", ex);
 	    }
 	}
-	Object sp = smartProxy.get(loader, true, null, context);
+	// The typed get bounds the class the marshalled proxy names before it
+	// is constructed.
+	Object sp = smartProxy.get(loader, true, null, context, type);
 	if (mc != null){
 	    if (sp instanceof RemoteMethodControl){
 		sp = ((RemoteMethodControl)sp).setConstraints(mc);
@@ -243,7 +259,12 @@ public class ProxyBundleProvider implements ProxyCodebaseSpi, BundleActivator {
 		);
 	    }
 	}
-	return sp;
+	// setConstraints returns a copy: it must still be what the caller expects.
+	if (sp != null && !type.isInstance(sp)) {
+	    throw new InvalidObjectException("Proxy is not an instance of "
+		    + type.getName() + ": " + sp.getClass().getName());
+	}
+	return type.cast(sp);
     }
 
     public void start(BundleContext bc) throws Exception {

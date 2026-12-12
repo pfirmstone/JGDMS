@@ -36,7 +36,7 @@ class PropertiesSerializer implements Resolve {
 
     public static SerialForm [] serialForm(){
         return new SerialForm[]{
-            new SerialForm("m", MapSerializer.class)
+            new SerialForm("m", MapSerializer.class, Object.class, Object.class)
         };
     }
     

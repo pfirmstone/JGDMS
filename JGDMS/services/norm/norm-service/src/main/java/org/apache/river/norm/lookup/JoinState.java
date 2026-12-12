@@ -445,7 +445,7 @@ public class JoinState extends LogHandler implements SubStore {
 		MarshalledInstance mi = (o instanceof MarshalledInstance)
 			? (MarshalledInstance) o
 			: new MarshalledInstance((MarshalledObject) o);
-		entries.add(mi.get(false));
+		entries.add(mi.get(false, Entry.class));
 	    } catch (IOException e) {
 		logger.log(Level.INFO,
 			   "Problem recovering attribute -- discarding",

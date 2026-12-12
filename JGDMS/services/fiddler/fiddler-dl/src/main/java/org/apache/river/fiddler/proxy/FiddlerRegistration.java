@@ -814,8 +814,8 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
                  */
                 MarshalledInstance marshalledInst
                                  = (MarshalledInstance)(marshalledRegs.get(i));
-                ServiceRegistrar reg = (ServiceRegistrar)(
-                        marshalledInst.get(false));
+                ServiceRegistrar reg =
+                        marshalledInst.get(false, ServiceRegistrar.class);
                 /* Success: record the un-marshalled element
                  *          delete the corresponding un-marshalled element
                  */

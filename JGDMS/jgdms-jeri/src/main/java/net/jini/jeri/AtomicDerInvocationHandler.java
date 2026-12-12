@@ -150,29 +150,6 @@ public class AtomicDerInvocationHandler extends BasicInvocationHandler {
     }
 
     /**
-     * The {@code MarshallingFormat} the call required, as placed in {@code context} by
-     * {@link BasicInvocationHandler}, or {@code null} if none was required.
-     */
-    private static String requiredPayloadFormat(Collection context) {
-        if (context == null) return null;
-        String required = null;
-        for (Object o : context) {
-            if (!(o instanceof net.jini.core.constraint.InvocationConstraints)) continue;
-            for (Object c : ((net.jini.core.constraint.InvocationConstraints) o).requirements()) {
-                if (c instanceof net.jini.core.constraint.MarshallingFormat) {
-                    String f = ((net.jini.core.constraint.MarshallingFormat) c).getFormat();
-                    if (required != null && !required.equals(f)) {
-                        throw new IllegalStateException("conflicting required MarshallingFormat: "
-                                + required + " and " + f);
-                    }
-                    required = f;
-                }
-            }
-        }
-        return required;
-    }
-
-    /**
      * Returns a {@link DerMarshalInputStream} reading from the response input
      * stream of {@code request}.
      *
@@ -198,9 +175,12 @@ public class AtomicDerInvocationHandler extends BasicInvocationHandler {
             throw new IllegalArgumentException("not proxy for this");
         }
         ClassLoader proxyLoader = getProxyLoader(proxy.getClass());
+        // This handler reads DER and nothing else, so every MarshalledInstance in the response
+        // must be DER whether or not the caller's constraints name a MarshallingFormat: the
+        // server chooses the format an instance names, and an absent one means JOSS.
         return new DerMarshalInputStream(request.getResponseInputStream(),
                 new ResolutionContext(proxyLoader, integrity, proxyLoader)
-                        .withRequiredPayloadFormat(requiredPayloadFormat(context)), limits);
+                        .withRequiredPayloadFormat(marshallingFormat()), limits);
     }
 
     /**
@@ -238,7 +218,14 @@ public class AtomicDerInvocationHandler extends BasicInvocationHandler {
         if (proxy == null || method == null || context == null) {
             throw new NullPointerException();
         }
-        Object fault = in.readObject();
+        // A typed read: the fault is a Throwable or its carrier, and a record of any other
+        // class is refused before it is constructed. A stream that is not the DER stream
+        // (a subclass's alternative) is read as a Throwable where it can be, else as before.
+        Object fault = in instanceof DerMarshalInputStream
+                ? ((DerMarshalInputStream) in).readFault()
+                : in instanceof org.apache.river.api.io.AtomicObjectInput
+                        ? ((org.apache.river.api.io.AtomicObjectInput) in).readObject(Throwable.class)
+                        : in.readObject();
         Throwable t;
         if (fault instanceof org.apache.river.api.io.DerThrowableForm) {
             t = ((org.apache.river.api.io.DerThrowableForm) fault)

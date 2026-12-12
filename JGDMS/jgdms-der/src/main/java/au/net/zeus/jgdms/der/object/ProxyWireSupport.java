@@ -101,66 +101,84 @@ public final class ProxyWireSupport {
     }
 
     /**
-     * Resolves a {@code [8]} proxy's wire-declared interface names against {@code resolution},
-     * tolerating individual names that fail to resolve locally instead of failing the whole item
-     * (the pre-fix, all-or-nothing behaviour of a single {@link ResolutionContext#loadProxyClass}
-     * call).
+     * Resolves a {@code [8]} proxy's interfaces and defines its proxy class, in this order:
+     * <ol>
+     * <li>each name is loaded on its own (not initialised); a name that does not resolve is
+     *     dropped and logged, and a name that is not an interface is refused;</li>
+     * <li>the interfaces must fit {@code expected}: one of them, or {@code Proxy} itself, is
+     *     assignable to it;</li>
+     * <li>{@code permissionGate} is asked about the interfaces (the
+     *     {@code DeSerializationPermission("PROXY")} gate of the caller);</li>
+     * <li>only then is the proxy class defined, by {@link ResolutionContext#loadProxyClass}.</li>
+     * </ol>
+     * So a proxy the reader does not expect, or may not have, leaves no proxy class behind.
      *
-     * <p>Tries the whole-set {@link ResolutionContext#loadProxyClass} FIRST -- identical to the
-     * pre-fix call, and the common case, so a fully-resolvable proxy pays zero extra cost (no
-     * per-name loop at all). Only on a {@link ClassNotFoundException} does this fall back to
-     * resolving each name individually via {@link ResolutionContext#loadClass}, collecting the
-     * subset that resolved and separately logging (at {@code WARNING}, so a partial success never
-     * becomes a silent, un-auditable capability narrowing) the names that didn't, then
-     * re-deriving the actual endpoint-loader-selected {@code Proxy} class for the narrowed
-     * subset via a second {@code loadProxyClass} call (reusing the same preferred-class/OSGi-aware
-     * loader-selection logic rather than re-implementing it here).
-     *
-     * @param names      the FULL wire-declared interface names, in wire order
-     * @param resolution the endpoint-assigned resolution context
+     * @param names          the FULL wire-declared interface names, in wire order
+     * @param resolution     the endpoint-assigned resolution context
+     * @param expected       the type the slot or reader declares, never {@code null}
+     * @param permissionGate asked about the resolved interfaces before the class is defined;
+     *                       throws {@code SecurityException} to refuse
      * @return the resolution outcome
-     * @throws ClassNotFoundException if NONE of {@code names} resolves locally -- a proxy needs
-     *                                at least one interface, so this is the same fail-secure
-     *                                rejection as before the tolerant-resolution fix
+     * @throws ClassNotFoundException if NONE of {@code names} resolves locally
+     * @throws DerException           if a name is not an interface, or the proxy does not fit
+     *                                {@code expected}
      */
-    public static Resolved resolveTolerant(String[] names, ResolutionContext resolution)
-            throws ClassNotFoundException {
-        try {
-            Class<?> proxyClass = resolution.loadProxyClass(names);
-            return new Resolved(proxyClass, proxyClass.getInterfaces(), NOTHING_DROPPED);
-        } catch (ClassNotFoundException wholeSetFailure) {
-            List<String> resolvedNames = new ArrayList<>(names.length);
-            List<String> dropped = new ArrayList<>();
-            for (String name : names) {
-                try {
-                    resolution.loadClass(name);
-                    resolvedNames.add(name);
-                } catch (ClassNotFoundException perNameFailure) {
-                    dropped.add(name);
-                    LOGGER.log(Level.WARNING,
-                            "DER [8] proxy: interface \"{0}\" is not locally resolvable; dropping"
-                            + " it from the reconstructed proxy (the narrowed proxy is still"
-                            + " usable for its resolvable interfaces, and the original interface"
-                            + " list is retained in case this proxy is later re-forwarded) -- {1}",
-                            new Object[]{ name, perNameFailure });
+    public static Resolved resolveTolerant(String[] names, ResolutionContext resolution,
+                                           Class<?> expected,
+                                           java.util.function.Consumer<Class<?>[]> permissionGate)
+            throws ClassNotFoundException, au.net.zeus.jgdms.der.DerException {
+        java.util.Objects.requireNonNull(expected, "expected");
+        java.util.Objects.requireNonNull(permissionGate, "permissionGate");
+        ClassNotFoundException wholeSetFailure = null;
+        List<String> resolvedNames = new ArrayList<>(names.length);
+        List<Class<?>> resolvedInterfaces = new ArrayList<>(names.length);
+        List<String> dropped = new ArrayList<>();
+        for (String name : names) {
+            try {
+                Class<?> named = resolution.loadClass(name);
+                if (!named.isInterface()) {
+                    throw new au.net.zeus.jgdms.der.DerException("DER [8] proxy: \"" + name
+                            + "\" is not an interface -- refused before a proxy class is defined");
                 }
+                resolvedInterfaces.add(named);
+                resolvedNames.add(name);
+            } catch (ClassNotFoundException perNameFailure) {
+                if (wholeSetFailure == null) wholeSetFailure = perNameFailure;
+                dropped.add(name);
+                LOGGER.log(Level.WARNING,
+                        "DER [8] proxy: interface \"{0}\" is not locally resolvable; dropping"
+                        + " it from the reconstructed proxy (the narrowed proxy is still"
+                        + " usable for its resolvable interfaces, and the original interface"
+                        + " list is retained in case this proxy is later re-forwarded) -- {1}",
+                        new Object[]{ name, perNameFailure });
             }
-            if (resolvedNames.isEmpty()) {
-                // NOTE: ClassNotFoundException(String) sets its cause to null explicitly (its
-                // own private legacy "ex" field backs getCause()/getException()), NOT the usual
-                // Throwable "unset" sentinel -- a later initCause() call would throw
-                // IllegalStateException("Can't overwrite cause"). The cause must be supplied via
-                // the two-arg constructor instead.
-                throw new ClassNotFoundException(
-                        "DER [8] proxy: none of the " + names.length
-                        + " wire-declared interfaces resolved locally: " + Arrays.toString(names),
-                        wholeSetFailure);
-            }
-            String[] resolvedArray = resolvedNames.toArray(new String[0]);
-            Class<?> proxyClass = resolution.loadProxyClass(resolvedArray);
-            return new Resolved(proxyClass, proxyClass.getInterfaces(),
-                    dropped.toArray(new String[0]));
         }
+        if (resolvedNames.isEmpty()) {
+            // NOTE: ClassNotFoundException(String) sets its cause to null explicitly (its
+            // own private legacy "ex" field backs getCause()/getException()), NOT the usual
+            // Throwable "unset" sentinel -- a later initCause() call would throw
+            // IllegalStateException("Can't overwrite cause"). The cause must be supplied via
+            // the two-arg constructor instead.
+            throw new ClassNotFoundException(
+                    "DER [8] proxy: none of the " + names.length
+                    + " wire-declared interfaces resolved locally: " + Arrays.toString(names),
+                    wholeSetFailure);
+        }
+        // The slot's type bounds the proxy before its class is defined.
+        boolean fits = expected.isAssignableFrom(Proxy.class);
+        for (Class<?> iface : resolvedInterfaces) {
+            fits |= expected.isAssignableFrom(iface);
+        }
+        if (!fits) {
+            throw new au.net.zeus.jgdms.der.DerException("DER [8] proxy: a proxy of "
+                    + resolvedNames + " is not admissible where " + expected.getName()
+                    + " is expected -- refused before a proxy class is defined");
+        }
+        permissionGate.accept(resolvedInterfaces.toArray(new Class<?>[0]));
+        String[] resolvedArray = resolvedNames.toArray(new String[0]);
+        Class<?> proxyClass = resolution.loadProxyClass(resolvedArray);
+        return new Resolved(proxyClass, proxyClass.getInterfaces(),
+                dropped.isEmpty() ? NOTHING_DROPPED : dropped.toArray(new String[0]));
     }
 
     /**

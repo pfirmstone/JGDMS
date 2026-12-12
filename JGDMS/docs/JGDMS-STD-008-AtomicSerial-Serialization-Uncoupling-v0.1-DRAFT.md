@@ -21,6 +21,12 @@ normative DGC algorithm (§6).
 > STD-006 §7.9 and §7.6.2, and each leaves a one-line pointer here. §16 and §17.1.1 (the
 > admission rules) stay here until the operator decides D5-D10.
 >
+> **Changed 2026-12-09 (RL-JGDMS-0298 to RL-JGDMS-0303):** §4.4.1 added (what
+> `LoadClassPermission` and `DeSerializationPermission` each decide; the two phases of DER
+> input validation and their order). §9.1: the JOSS path is to be phased out. §16.2: serial-form
+> entries are parameters and the contract; element types come from the `SerialForm` entry's
+> type arguments and never from a Java field; undeclared names; records outside the hierarchy.
+>
 > **Changes in v0.9:** §18 added — A1 in-band JERI `MarshallingFormat` enforcement.
 > A1a: `DerMarshalInputStream implements org.apache.river.api.io.AtomicObjectInput`
 > (the DER service satisfies `AtomicInputValidation.YES`; in-band DER object args
@@ -263,14 +269,59 @@ protects nothing that the target-class gate + `check()` do not already protect.
   deserializer's codebase needs no such grant.
 - **Every decode path (DER included) MUST enforce `DeSerializationPermission("ATOMIC")`
   against the `ProtectionDomain` of each `@AtomicSerial` class in the hierarchy,
-  before constructing it** — mirroring the JOSS path. *This is currently a gap in
-  the DER engine:* `ObjectCodec.decode()` constructs without the gate and MUST add
-  it (cross-ref STD-006). The check is on the class hierarchy's domains only, not on
-  the caller stack, so untrusted code may drive the decoder without widening what
-  can be instantiated.
+  before constructing it** — mirroring the JOSS path. The DER engine does this in
+  `ObjectCodec` (the gap this bullet used to record is closed). The check is on the
+  class hierarchy's domains only, not on the caller stack, so untrusted code may drive
+  the decoder without widening what can be instantiated. Its place in the order of
+  the decode gates is fixed by §4.4.1.
 - The write side (`PutArg`) is not a deserialization gate; its construction guard is
   also removed. Whether the write path needs any analogous control is **[OPEN]**
   (see §11) — serialization does not instantiate from untrusted input, so likely not.
+
+#### 4.4.1 What each control decides, and the order of the DER decode gates (normative)
+
+*Added 2026-12-09 on the operator's rulings RL-JGDMS-0298 to RL-JGDMS-0303.*
+
+Two permissions bear on decoding, and they decide different things:
+
+- **`LoadClassPermission` decides which classes may load.** It prevents any untrusted
+  class from being loaded at all (STD-003). It is enforced by the class loader, not by
+  the decoder.
+- **`DeSerializationPermission` decides which loaded classes may be deserialized.** It
+  prevents the *stream* from deciding which classes perform deserialization: naming a
+  class in a stream confers nothing on it.
+
+DER input validation has two phases, in this order:
+
+1. **Phase 1: the stream against the schema it carries.** Whole-stream admission
+   checks that the entire stream is structurally admissible against the transmitted
+   schema. It resolves and loads **no class**. This property MUST be preserved: phase 1
+   is never extended to consult a local class.
+2. **Phase 2: the transmitted schema against the receiver's classes.** Only after
+   phase 1 passes, and **before any object is constructed**, for the whole stream:
+   1. each class the stream names is loaded **without being initialised** (subject to
+      `LoadClassPermission`);
+   2. `DeSerializationPermission` is checked against the class's `ProtectionDomain`,
+      which is fixed when the class is defined and is read without initialising it;
+   3. only then is the class's `serialForm()` read (invoking it initialises the class)
+      and the transmitted schema compared with it under the parameter contract of
+      §16.2. The transmitted schema is a contract and no exception is made for
+      evolution: the receiver decides whether the difference from its own schema is
+      one the contract permits.
+
+   A class refused at step 2 MUST NOT have been initialised. A stream refused at any
+   step MUST leave no object constructed. The purpose is **failure atomicity**: a
+   stream is either accepted for construction as a whole or has no effect.
+
+After both phases, each class's `check(GetArg)` and constructor still decide whether
+its own values are acceptable; phase 2 does not replace them.
+
+**Implementation status at 2026-12-09.** Phase 1 is implemented
+(`DerMarshalInputStream.admitStream`). Steps 1 to 3 of phase 2 are implemented in that
+order, but **per object**, when each object's class is resolved
+(`ObjectCodec.buildStores`), not yet for the whole stream before the first
+construction: an object earlier in the stream is already constructed when a later one
+is refused. The whole-stream form is required by this section and is not built.
 
 ### 4.5 Decode context (normative)
 
@@ -521,6 +572,14 @@ migration, dual-mode classes retain their JOSS members **alongside** the neutral
 and the results compared (JOSS vs DER) — the primary validation that the DER path is
 behaviourally equivalent before the legacy reference implementation is deleted. This
 supersedes the spike's destructive deletion of `writeObject`/`serialPersistentFields`.
+
+**The JOSS path is to be phased out (operator, 2026-12-09, RL-JGDMS-0303).** An
+`@AtomicSerial` class read from a Java-serialization stream does not have the same
+level of protection as one read from DER: the two validation phases of §4.4.1 are
+defined for DER only, and a JOSS stream offers no transmitted schema to check before
+construction. The JOSS path is kept for the comparison above and for the bounded
+legacy read of §8.3, and for nothing else; new protection is added to the DER path
+and is not back-ported.
 
 Rules during transition (normative for the migration phase):
 
@@ -1029,13 +1088,56 @@ fields**, encoded as a **value-tree** (no cycles, no shared back-references — 
   > Otherwise **fail closed** (`DerException`) without constructing.
   A `@Serializer` leaf is decided solely by clauses 1/2 (never the `Resolve` clause), so a
   serializer's own `Resolve`-ness cannot re-admit it into an incompatible slot.
-- **Collection / map elements (F1, 2026-07-19).** The same gate applies to collection and map
-  elements: the receiver recovers the DECLARED element type(s) from the field's generic
-  signature (`getGenericType()`) — a `Collection<E>` field gates elements at the raw class of
-  `E`; a `Map<K,V>` gates keys at `K` and values at `V` — and threads them into
-  `decodeElementValue`'s `@AtomicSerial` branch. Recovery is **fail-open**: any uncertainty
-  degrades to `Object.class` (never a spurious rejection). So a concrete `Set<X500Principal>` /
-  `Map<String,X500Principal>` closes its elements exactly as a scalar field does.
+- **Collection / map elements (F1, 2026-07-19; source of the element type changed
+  2026-12-09, RL-JGDMS-0299).** The same gate applies to collection and map elements. The
+  receiver takes the element type(s) from the **type arguments of its own `SerialForm` entry**
+  for that parameter (STD-001 RULE-5, STD-006 "Element-derivation rule"): a collection
+  parameter gates elements at the raw class of its one type argument; a map gates keys at the
+  first and values at the second. A type argument of `Object.class` is an open element slot
+  and admits any admissible class. So a parameter declared `Set` of `X500Principal`, or `Map`
+  of `String` to `X500Principal`, closes its elements exactly as a scalar parameter does.
+  Until 2026-12-09 the element types were recovered from the generic signature of the Java
+  field of the same name (`getGenericType()`), failing open to `Object.class`. That is
+  withdrawn: a Java field is never the authority for a parameter.
+- **Container shape (2026-12-09).** The element bound above is taken from the receiver's declared
+  container, so it holds only when the wire gives the parameter the container shape the receiver
+  declares. The transmitted schema chooses every wire type, so the receiver checks the shape
+  (collection, map, `@AtomicSerial` array, or single value) **before any element is decoded** and
+  **fails closed** on a mismatch:
+  1. the authority is the type the receiver's own `serialForm()` declares for that **parameter**.
+     Serial-form entries are parameters, like the parameters of a constructor, in a namespace
+     private to the declaring class; they are the serialization contract. They are not fields: a
+     class's Java fields may change type, or be refactored away, independently of them. A
+     parameter may be added, dropped, or re-declared as a supertype, but its kind may not change
+     (an array may not become a list), so a wire that sends another kind is in breach of the
+     contract and is refused. Evolution remains the constructor's responsibility; this rule only
+     refuses what no version of the contract permits;
+  2. a parameter declared as a supertype that can hold the shape (`Object`; `Collection` for a
+     list) admits it (residual 1 below), and the constructor is expected to check what it gets;
+  3. the same parameter type bounds a single nested record and the elements of an
+     `@AtomicSerial` array. No bound is ever read from a Java field: the decoder and the schema
+     generator read `serialForm()` and nothing else of the class;
+  4. inside a collection, a nested-collection element and an `any` element are bounded by the
+     declared element type: an Any object goes through the same gate as a typed element, and a
+     nested or Any collection is refused when the declared element type cannot hold one.
+  5. **a name the class does not declare is not a parameter.** A transmitted field whose name
+     the receiving class's `serialForm()` does not declare is not decoded and nothing is
+     constructed from it. Its value is still held to its transmitted wire type without resolving
+     a class, so a malformed value or an unknown wire type is refused as it would be for a
+     declared parameter. A typed or untyped read of that name returns the default, and
+     `GetArg.undeclared(name)` returns the field's DER bytes for the class to inspect. On a
+     JOSS stream `undeclared` returns `null`: JOSS bytes are not made available;
+  6. **a transmitted record is read only by a class that can be its caller.** Each class has its
+     own parameter namespace. A record is registered for the receiver's class of that name when
+     that class is annotated `@AtomicSerial`, whether or not it is a superclass of the construct
+     class: a receiver refactored from inheritance to composition builds its former superclass
+     with `new Base(arg)`, and `Base` reads its own record. A record naming a class the receiver
+     does not have, or one that is not `@AtomicSerial`, is skipped and its class is never a
+     caller.
+  Measured before this rule (`WireRetypedFieldAdmissionTest`, 8 hostile cases, each constructed a
+  foreign serializer on the unfixed decoder): an `X500Principal` field sent as a list, a map, an
+  object array or `list:any`; a `Set<X500Principal>` field sent as a map, as `list:any` holding an
+  Any object or an Any collection, or as `list:list:@AtomicSerial`.
 - **Residual (NOT universal closure — precise scope after F1; R2 MUST-FIX disclosure).** The gate
   closes concrete/narrowly-typed scalar fields, array components, and **flat** generic
   collection/map elements (`C<Concrete>` / `Map<K,V>`). It does **NOT** close, and these remain

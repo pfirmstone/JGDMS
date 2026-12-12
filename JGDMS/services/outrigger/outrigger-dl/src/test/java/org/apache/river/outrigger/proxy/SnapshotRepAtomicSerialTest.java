@@ -56,7 +56,7 @@ public class SnapshotRepAtomicSerialTest {
 
         DerMarshalInputStream in = new DerMarshalInputStream(
             new ByteArrayInputStream(baos.toByteArray()));
-        Object decoded = in.readObject();
+        Object decoded = in.readObject(SnapshotRep.class);
         assertTrue("decode must reconstruct a SnapshotRep, got "
             + decoded.getClass(), decoded instanceof SnapshotRep);
         EntryRep rep = ((SnapshotRep) decoded).rep();

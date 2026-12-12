@@ -123,7 +123,10 @@ public final class SchemaResolver {
 
         // ----------------------------------------------------------------
         // Step 2: compare the verified digest with the local serialForm() digest.
+        // Reading the local schema invokes serialForm() and so initialises the class:
+        // the ATOMIC gate comes first (a refused class is never initialised).
         // ----------------------------------------------------------------
+        au.net.zeus.jgdms.der.object.ObjectCodec.checkPermittedBeforeLocalSchema(receiverClass);
         SchemaChain.Result localChain = tryGenerateLocalChain(receiverClass);
         if (localChain != null
                 && Arrays.equals(localChain.leafDigest(), embeddedChain.leafDigest())) {

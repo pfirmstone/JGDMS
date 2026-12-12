@@ -47,6 +47,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InvalidObjectException;
 import java.lang.reflect.Array;
+import java.lang.reflect.WildcardType;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -248,6 +251,52 @@ public final class ObjectCodec {
     }
 
     /**
+     * The ATOMIC gate for an enum class a peer NAMED, asked before a constant of it is resolved
+     * (resolving one initialises the class). Called by {@code EnumName.admitNamedClass}.
+     *
+     * @throws SecurityException if the class's domain lacks {@code DeSerializationPermission("ATOMIC")}
+     */
+    public static void checkNamedEnumPermitted(Class<?> enumClass) {
+        checkNamedEnumPermitted(enumClass, System.getSecurityManager());
+    }
+
+    /** Testable seam for {@link #checkNamedEnumPermitted(Class)}. */
+    @SuppressWarnings("removal")
+    static void checkNamedEnumPermitted(Class<?> enumClass, SecurityManager sm) {
+        checkAtomicDeSerializationPermitted(java.util.List.of(enumClass), sm);
+    }
+
+    /**
+     * The ATOMIC gate for a class whose LOCAL schema is about to be read. Reading a class's
+     * schema invokes its static {@code serialForm()}, which initialises the class, so any
+     * caller that is about to do that for a class a peer named (to compare a transmitted
+     * schema with the local one, say) calls this first. Covers {@code receiverClass} and its
+     * {@code @AtomicSerial} superclasses, the classes whose {@code serialForm()} a chain
+     * generation reads. A protection domain is fixed when a class is defined, so this
+     * initialises nothing.
+     *
+     * @throws SecurityException if a class's domain lacks {@code DeSerializationPermission("ATOMIC")}
+     */
+    public static void checkPermittedBeforeLocalSchema(Class<?> receiverClass) {
+        checkPermittedBeforeLocalSchema(receiverClass, System.getSecurityManager());
+    }
+
+    /** Testable seam for {@link #checkPermittedBeforeLocalSchema(Class)}. */
+    @SuppressWarnings("removal")
+    static void checkPermittedBeforeLocalSchema(Class<?> receiverClass, SecurityManager sm) {
+        if (sm == null) return;
+        Set<Class<?>> classes = new LinkedHashSet<>();
+        for (Class<?> c = receiverClass; c != null && c != Object.class; c = c.getSuperclass()) {
+            if (c.isAnnotationPresent(AtomicSerial.class)) {
+                classes.add(c);
+            }
+        }
+        if (!classes.isEmpty()) {
+            checkAtomicDeSerializationPermitted(classes, sm);
+        }
+    }
+
+    /**
      * {@code DeSerializationPermission("PROXY")} gate for reconstructing a nested
      * {@code java.lang.reflect.Proxy} field value; no-op without a {@link SecurityManager}.
      * The field-level counterpart of {@code DerObjectStreamCodec.checkProxyDeSerializationPermitted}.
@@ -318,16 +367,23 @@ public final class ObjectCodec {
         Objects.requireNonNull(schema, "schema");
         Objects.requireNonNull(payloadSequence, "payloadSequence");
 
-        // 1. Build the field store for this class's SEQUENCE
-        DerFieldStore store = new DerFieldStore(schema, payloadSequence);
+        // 1. Build the field store through the one seam every decode uses (buildStores): the
+        //    class must be annotated, the ATOMIC gate runs before its local schema is read,
+        //    each transmitted parameter is admitted against the class's own declaration, and
+        //    a parameter the class does not declare is kept as raw bytes.
+        if (!schema.className().equals(clazz.getName())) {
+            throw new DerException("ObjectCodec.decode: the schema record is for class "
+                    + schema.className() + ", not " + clazz.getName() + " -- refused");
+        }
+        DerReader payload = new DerReader(payloadSequence);
+        Map<Class<?>, DerFieldStore> map =
+                buildStores(List.of(schema), payload, clazz, ResolutionContext.NONE);
+        if (payload.hasMore()) {
+            throw new DerException("ObjectCodec.decode: trailing bytes after the payload SEQUENCE");
+        }
 
-        // 2. Assemble the single-entry DerGetArg
-        Map<Class<?>, DerFieldStore> map = new LinkedHashMap<>();
-        map.put(clazz, store);
+        // 2. Assemble the single-entry DerGetArg, then construct
         DerGetArg arg = new DerGetArg(map);
-
-        // 3. Per-class DeSerializationPermission("ATOMIC") gate, then construct
-        checkAtomicDeSerializationPermitted(map.keySet());
         MarshalDelegate delegate = MarshalDelegates.delegateFor(clazz);
         if (delegate != null) {
             // In-package construction via the class's own (GetArg) constructor;
@@ -530,6 +586,225 @@ public final class ObjectCodec {
     }
 
     /**
+     * Builds one {@link DerFieldStore} per transmitted schema record whose class can be a
+     * caller of the {@code GetArg}: the construct class and those of its superclasses that are
+     * annotated {@code @AtomicSerial}. Each class has its own parameter namespace. The
+     * construct class itself must carry the annotation.
+     *
+     * <p>A record that names any other class is the sender's business (its hierarchy may
+     * differ from the receiver's, for instance because a class has since left the hierarchy):
+     * its SEQUENCE is consumed and nothing else is done with it. The named class is not
+     * loaded, so it is never initialised and its {@code serialForm()} is never read: the
+     * receiver constructs no such class here, and a peer must not be able to choose a class
+     * to initialise. (A class that builds another with {@code new Base(arg)} therefore cannot
+     * give {@code Base} a record of its own.)
+     *
+     * <p>Within a matched record, only the parameters the receiving class's own serial form
+     * declares are decoded; a field it does not declare is kept as raw bytes and never decoded.
+     *
+     * <p><b>Read-ahead compatibility check.</b> The transmitted schema is the sender's contract,
+     * and no exception is made for it. Before anything in the record is decoded, and so before
+     * the class's constructor runs, each transmitted field the receiver declares is compared
+     * with the receiver's own parameter: the kind of value the wire gives it (a collection, a
+     * map, an {@code @AtomicSerial} array, one record) must be a kind the declared parameter
+     * type can hold. A parameter may be added, dropped or re-declared as a supertype, but its
+     * kind may not change, so a mismatch is a breach of contract and the whole object is
+     * refused. (Whole-stream admission cannot make this comparison: it runs before any class
+     * is loaded, so it has no local schema to compare with.)
+     *
+     * <p><b>Permission before the local schema.</b> The receiver's parameters come from the
+     * class's static {@code serialForm()}, and invoking a static method initialises the class.
+     * So the {@code DeSerializationPermission("ATOMIC")} gate runs here first, on the classes'
+     * protection domains, which are fixed when a class is defined and can be read without
+     * initialising it. A class the gate refuses never has its static initialiser run.
+     */
+    private static Map<Class<?>, DerFieldStore> buildStores(
+            List<AtomicSerialSchemaRecord> rootFirst, DerReader outerSeq,
+            Class<?> constructClass, ResolutionContext resolution) throws DerException {
+        return buildStores(rootFirst, outerSeq, constructClass, resolution,
+                System.getSecurityManager());
+    }
+
+    /** Testable seam for {@code buildStores}: the {@link SecurityManager} is passed in. */
+    @SuppressWarnings("removal")
+    static Map<Class<?>, DerFieldStore> buildStores(
+            List<AtomicSerialSchemaRecord> rootFirst, DerReader outerSeq,
+            Class<?> constructClass, ResolutionContext resolution, SecurityManager sm)
+            throws DerException {
+        // The annotation is not inherited. A chain an honest sender generates names the lowest
+        // @AtomicSerial class as its leaf, so a construct class without the annotation is one
+        // the ATOMIC gate below would never be asked about although its constructor would run.
+        if (!constructClass.isAnnotationPresent(AtomicSerial.class)) {
+            throw new DerException("ObjectCodec: the chain's construct class "
+                    + constructClass.getName() + " is not annotated @AtomicSerial -- refused "
+                    + "before construction");
+        }
+        Map<String, Class<?>> hierarchy = new HashMap<>();
+        Set<Class<?>> willConstruct = new LinkedHashSet<>();
+        for (Class<?> c = constructClass; c != null && c != Object.class; c = c.getSuperclass()) {
+            if (c.isAnnotationPresent(AtomicSerial.class)) {
+                hierarchy.put(c.getName(), c);
+                willConstruct.add(c); // gets a store, transmitted or empty: its constructor runs
+            }
+        }
+        // Resolve every record's class first, without initialising any: the gate below must
+        // see them all before the first serialForm() call.
+        List<Class<?>> callers = new ArrayList<>(rootFirst.size());
+        for (AtomicSerialSchemaRecord schemaRecord : rootFirst) {
+            // A name outside the hierarchy is never loaded: its record is skipped below.
+            Class<?> named = hierarchy.get(schemaRecord.className());
+            if (named != null && callers.contains(named)) {
+                throw new DerException("ObjectCodec: the transmitted schema chain carries two "
+                        + "records for class " + named.getName() + " -- refused before construction");
+            }
+            callers.add(named);
+            if (named != null) {
+                willConstruct.add(named);
+            }
+        }
+        checkAtomicDeSerializationPermitted(willConstruct, sm);
+        // Compare EVERY record with its class's local parameters before any record's values
+        // are touched: a breach in the last record must not leave earlier records decoded.
+        List<Map<String, AtomicSerial.SerialForm>> declared = new ArrayList<>(rootFirst.size());
+        for (int i = 0; i < rootFirst.size(); i++) {
+            AtomicSerialSchemaRecord schemaRecord = rootFirst.get(i);
+            Class<?> cls = callers.get(i);
+            if (cls == null) {
+                declared.add(null);
+                continue;
+            }
+            Map<String, AtomicSerial.SerialForm> parameters = SchemaGenerator.parameters(cls);
+            declared.add(parameters);
+            for (AtomicSerialFieldDef def : schemaRecord.fields()) {
+                AtomicSerial.SerialForm parameter = parameters.get(def.wireName());
+                if (parameter == null) {
+                    continue; // not a parameter of the receiver: never decoded
+                }
+                WireShape shape = WireShape.of(def.wireType());
+                if (!slotAdmitsShape(parameter.getType(), shape)) {
+                    throw new DerException("ObjectCodec: the transmitted schema declares "
+                            + "parameter '" + def.wireName() + "' of " + cls.getName()
+                            + " as a " + shape + " (" + def.wireType() + "), which is not "
+                            + "admissible: the receiver declares it as "
+                            + parameter.getType().getName() + " -- incompatible with the "
+                            + "receiver's contract, refused before construction");
+                }
+                // The kind of value, and of every element, key and value inside a collection
+                // or map, against what the receiver itself declares for this parameter.
+                ParameterAdmission.require(parameter, cls, def.wireType());
+            }
+        }
+        Map<Class<?>, DerFieldStore> storeMap = new LinkedHashMap<>();
+        for (int i = 0; i < rootFirst.size(); i++) {
+            Class<?> cls = callers.get(i);
+            if (cls == null) {
+                outerSeq.readSequence(); // consume this class's SEQUENCE; not ours to read
+                continue;
+            }
+            storeMap.put(cls, new DerFieldStore(rootFirst.get(i), outerSeq, resolution,
+                    declared.get(i)::containsKey));
+        }
+        return storeMap;
+    }
+
+    /**
+     * The container shape a transmitted wire type gives a field or element. The transmitted
+     * schema, not the receiver, chooses the wire type, so the shape is attacker-controlled.
+     */
+    enum WireShape {
+        /** {@code set:}/{@code bag:}/{@code orderedset:}/{@code list:}. */
+        COLLECTION,
+        /** {@code map:}/{@code orderedmap:}. */
+        MAP,
+        /** {@code array:@AtomicSerial:<class>}. */
+        ARRAY,
+        /** {@code @AtomicSerial}: one nested record. */
+        RECORD,
+        /**
+         * A value that is decoded without constructing an {@code @AtomicSerial} class: a
+         * scalar, a string, an enum, {@code byte[]}, an array of those. Not shape-checked;
+         * the constructor's typed read checks it.
+         */
+        VALUE;
+
+        static WireShape of(String wireType) {
+            if (wireType.startsWith("array:@AtomicSerial:")) {
+                return ARRAY;
+            }
+            if (CollectionWireTypes.isCollection(wireType)) {
+                return CollectionWireTypes.isMap(wireType) ? MAP : COLLECTION;
+            }
+            return "@AtomicSerial".equals(wireType) ? RECORD : VALUE;
+        }
+    }
+
+    /**
+     * Whether a slot declared as {@code bound} could hold a value of container shape
+     * {@code shape}. This is the container-level part of the admission gate: the element gate
+     * below takes its bound from the declared container type, so it means nothing when the wire
+     * declares a container the slot cannot hold. Without this check a peer re-declares a
+     * concretely-typed field (say {@code X500Principal}) as a list or an array, the element
+     * bound degrades to {@code Object}, and every element's constructor runs before the typed
+     * read refuses the container.
+     *
+     * <p>A slot admits a shape when its declared type is that kind of container or a supertype
+     * of one ({@code Object}, {@code Iterable}, {@code Serializable} for arrays). An
+     * {@code Object}-typed slot therefore still admits every shape: that is the residual the
+     * gate's javadoc already documents.
+     */
+    static boolean slotAdmitsShape(Class<?> bound, WireShape shape) {
+        switch (shape) {
+            case COLLECTION:
+                return Collection.class.isAssignableFrom(bound)
+                        || bound.isAssignableFrom(Collection.class);
+            case MAP:
+                return Map.class.isAssignableFrom(bound)
+                        || bound.isAssignableFrom(Map.class);
+            case ARRAY:
+                return isContainerOfShape(bound, WireShape.ARRAY)
+                        || bound.isAssignableFrom(Object[].class);
+            case RECORD:
+                // One record: refused only for a slot that is itself a container.
+                return !(Collection.class.isAssignableFrom(bound)
+                        || Map.class.isAssignableFrom(bound) || bound.isArray());
+            case VALUE:
+                return true;
+        }
+        throw new AssertionError(shape);
+    }
+
+    /**
+     * Whether {@code type} is itself a container of shape {@code shape} -- a {@code Collection},
+     * a {@code Map}, or an array of references -- as opposed to a supertype such as
+     * {@code Object} that could merely hold one. Never true for a record or a value.
+     */
+    static boolean isContainerOfShape(Class<?> type, WireShape shape) {
+        switch (shape) {
+            case COLLECTION:
+                return Collection.class.isAssignableFrom(type);
+            case MAP:
+                return Map.class.isAssignableFrom(type);
+            case ARRAY:
+                // @AtomicSerial records are never elements of a primitive array.
+                return type.isArray() && !type.getComponentType().isPrimitive();
+            case RECORD:
+            case VALUE:
+                return false;
+        }
+        throw new AssertionError(shape);
+    }
+
+    /** Fails closed, before any element is decoded, when {@link #slotAdmitsShape} is false. */
+    static void requireSlotAdmitsShape(Class<?> bound, WireShape shape, String what)
+            throws DerException {
+        if (!slotAdmitsShape(bound, shape)) {
+            throw new DerException("ObjectCodec: wire " + shape + " shape is not admissible for "
+                    + what + " declared as " + bound.getName()
+                    + " (fail-closed before any element is constructed)");
+        }
+    }
+
+    /**
      * Pre-construction decode-admission gate (security review R2 / STD-008 §16).
      *
      * <p>Decides whether the wire-named {@code constructClass} (the leaf resolved from the
@@ -565,46 +840,186 @@ public final class ObjectCodec {
      *       reflective-construction ctor runs. A {@code @Serializer} leaf is decided SOLELY by
      *       clauses 1/2 (it never falls through to clause 3), since its {@code replaceObType}
      *       is exactly the type it is permitted to stand in for.</li>
-     *   <li><b>java.io {@link Resolve}/Replace serialization-proxy substitution</b> -- a leaf
-     *       that is NOT a {@code @Serializer} but implements {@link Resolve} (e.g.
-     *       {@code ConstrainableAID$State}, whose {@code readResolve()} rebuilds the original
-     *       {@code ActivationID}). Unlike a {@code @Serializer} there is no statically declared
-     *       target type, so the resolved runtime type is <b>not knowable before construction</b>;
-     *       the proxy is admitted here and the resolved value's type is enforced
-     *       <em>after</em> {@code readResolve()} by the caller's typed {@code get()/cast}.
-     *       <b>Residual:</b> any {@code Resolve}-implementing {@code @AtomicSerial} proxy
-     *       remains constructible in a narrowly-typed slot (its ctor runs); this is narrower
-     *       than the prior behaviour (every {@code @AtomicSerial} class was constructible in
-     *       any nested slot) and is bounded by the ATOMIC gate + {@code check(GetArg)}, AND by
-     *       the post-{@code readResolve()} typed cast (a clause-3 value that resolves to the
-     *       wrong type cannot populate the slot). The clause-3 set reachable on the platform is
-     *       small and reviewed (a tripwire pins it -- {@code ClauseThreeResolveProxyTest}):
-     *       immutable constraint/UUID constants, and {@link DerProxySerializer} -- the one with
-     *       an ACTIVE {@code readResolve()} (it rebuilds a bootstrap {@code CodebaseAccessor}
-     *       proxy), itself bounded by the codebase-download grant + integrity check and not
-     *       newly reachable (STD-008 §16.2).</li>
+     *   <li><b>{@link Resolve} substitution, bounded by the class's own declaration</b> -- a
+     *       leaf that is NOT a {@code @Serializer} but implements {@link Resolve} is admitted
+     *       only where the type it declares its {@code readResolve()} to return (its
+     *       {@code @ResolvesTo} annotation, else the method's declared return type) is
+     *       assignable to the slot. A return type that bounds nothing ({@code Object},
+     *       {@code Serializable}, {@code Comparable}, {@code Cloneable}) admits the class
+     *       nowhere under this clause: such a class enters only as itself, by clause 1 (a
+     *       constraint constant in a slot declared as its own type or a supertype of it).
+     *       {@code @AtomicSerial} classes need not implement {@code Serializable}, so that
+     *       interface is never a bound.</li>
+     *   <li><b>The proxy carrier</b> -- {@link DerProxySerializer} stands for a proxy whose
+     *       class is not known until it is resolved. It is admitted where the slot could hold
+     *       a proxy at all (not an array, a primitive or a final class), and whoever resolves
+     *       it must do so through {@link #resolveAs}, which hands the slot's type to the
+     *       unmarshal of the carried proxy so that type bounds it before construction. The
+     *       strict gate ({@link #requireStrictlyAdmissibleConstructClass}) leaves this clause
+     *       and clause 3 out.</li>
      * </ol>
+     * A {@code @Serializer} class the closed registry ({@code DerReplacer}) does not list
+     * stands in for nothing: it is admitted only where the slot is declared as that very
+     * class (a parameter that carries the serializer itself, as {@code DerThrowableForm}
+     * carries {@code StackTraceElementSerializer[]}), not by clause 1 or clause 2.
+     * The clause-3 and clause-4 classes on the platform are pinned by
+     * {@code ClauseThreeResolveProxyTest}.
      *
      * @param expectedSupertype the slot's declared type (never {@code null}; {@code Object.class}
      *                          when no declared-type information is available -- clause 1 then
-     *                          always admits, exactly the pre-existing behaviour)
+     *                          always admits)
      * @param constructClass    the wire-named leaf class resolved from the schema chain
      * @return {@code true} iff {@code constructClass} may be reconstructed into the slot
      */
     private static boolean admissibleConstructClass(Class<?> expectedSupertype,
                                                     Class<?> constructClass) {
+        if (strictlyAdmissibleConstructClass(expectedSupertype, constructClass)) {
+            return true;
+        }
+        if (constructClass.isAnnotationPresent(Serializer.class)) {
+            return false; // decided by the strict clauses alone
+        }
+        // (4) The proxy carrier: resolved with the slot's type, see resolveAs.
+        if (constructClass == DerProxySerializer.class) {
+            return !expectedSupertype.isArray() && !expectedSupertype.isPrimitive()
+                    && !Modifier.isFinal(expectedSupertype.getModifiers());
+        }
+        // (3) Resolve substitution, bounded by the declared return type of readResolve().
+        if (Resolve.class.isAssignableFrom(constructClass)) {
+            Class<?> resolvesTo = declaredResolveType(constructClass);
+            return resolvesTo != null && boundsSomething(resolvesTo)
+                    && expectedSupertype.isAssignableFrom(resolvesTo);
+        }
+        return false;
+    }
+
+    /**
+     * Clauses 1 and 2 of {@link #admissibleConstructClass} and the unlisted-serializer rule:
+     * the class is what the slot declares, or a registered {@code @Serializer} for it. No
+     * {@link Resolve} clause and no proxy carrier.
+     */
+    private static boolean strictlyAdmissibleConstructClass(Class<?> expectedSupertype,
+                                                            Class<?> constructClass) {
+        Serializer ser = constructClass.getAnnotation(Serializer.class);
+        if (ser != null && !au.net.zeus.jgdms.der.serial.DerReplacer
+                .isRegisteredSerializer(constructClass)) {
+            // Not in the closed registry: it stands in for nothing, and is admitted only as
+            // the very class a parameter declares.
+            return expectedSupertype == constructClass;
+        }
         // (1) Ordinary polymorphism / Object / broad-interface slot (residual).
         if (expectedSupertype.isAssignableFrom(constructClass)) {
             return true;
         }
         // (2) @Serializer substitution: decided by the STATICALLY declared replaceObType.
-        Serializer ser = constructClass.getAnnotation(Serializer.class);
-        if (ser != null) {
-            return expectedSupertype.isAssignableFrom(ser.replaceObType());
+        return ser != null && expectedSupertype.isAssignableFrom(ser.replaceObType());
+    }
+
+    /**
+     * The type {@code cls} declares its {@code readResolve()} to return: the value of its
+     * {@link org.apache.river.api.io.ResolvesTo} annotation where it carries one (the
+     * annotation is read from the class itself, it is not inherited), otherwise the declared
+     * return type of the method, or {@code null} if it has none. {@code getMethod} returns
+     * the most specific return type where a bridge method exists, so a class that narrows
+     * the interface's {@code Object} is seen as it declares. Neither read initialises the
+     * class.
+     */
+    private static Class<?> declaredResolveType(Class<?> cls) {
+        org.apache.river.api.io.ResolvesTo declared =
+                cls.getDeclaredAnnotation(org.apache.river.api.io.ResolvesTo.class);
+        if (declared != null) {
+            return declared.value();
         }
-        // (3) java.io Replace/Resolve serialization proxy: resolved type known only
-        //     post-construction; admitted, final type enforced by the caller's typed cast.
-        return Resolve.class.isAssignableFrom(constructClass);
+        try {
+            return cls.getMethod("readResolve").getReturnType();
+        } catch (NoSuchMethodException | SecurityException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether {@code type} bounds anything as a declared type: {@code false} for the types
+     * that every object, or every object of some unrelated family, satisfies.
+     * {@code @AtomicSerial} classes need not implement {@code Serializable}.
+     */
+    static boolean boundsSomething(Class<?> type) {
+        return type != Object.class && type != java.io.Serializable.class
+                && type != Comparable.class && type != Cloneable.class;
+    }
+
+    /**
+     * Resolves a decoded value for a slot of type {@code expected}, and refuses a result the
+     * slot cannot hold. The proxy carrier is resolved WITH the expected type, which bounds
+     * the proxy it carries before that proxy is constructed; any other {@link Resolve} value
+     * is replaced by its {@code readResolve()}. Every decode path that resolves goes through
+     * here: {@link DerProxySerializer#readResolve()} itself refuses.
+     *
+     * @param decoded  the decoded value, may be {@code null}
+     * @param expected the slot's type; {@code null} and {@code Object} bound nothing
+     * @param what     the slot, for the message
+     * @return the resolved value
+     * @throws InvalidObjectException if the resolved value is not an instance of {@code expected}
+     */
+    public static Object resolveAs(Object decoded, Class<?> expected, String what)
+            throws java.io.ObjectStreamException {
+        Class<?> bound = expected == null ? Object.class : expected;
+        Object resolved = decoded instanceof DerProxySerializer carrier
+                ? carrier.readResolve(bound)
+                : au.net.zeus.jgdms.der.serial.DerReplacer.resolve(decoded);
+        if (resolved != null && !bound.isPrimitive() && !bound.isInstance(resolved)) {
+            throw new InvalidObjectException("ObjectCodec: " + what + " resolved to "
+                    + resolved.getClass().getName() + ", which is not a " + bound.getName()
+                    + " -- refused");
+        }
+        return resolved;
+    }
+
+    /**
+     * The gate of {@link #admissibleConstructClass} for a caller outside this package that has
+     * loaded a wire-named class itself: a top-level stream item. It runs before the class's
+     * local schema is read, so before the class is initialised or anything is constructed.
+     *
+     * @param expected       the type the reader expects, or {@code null} when it expects none;
+     *                       with {@code null} nothing bounds the class a peer names, so every
+     *                       class is refused
+     * @param constructClass the wire-named class, loaded without initialisation
+     * @param what           the item, for the message
+     * @throws DerException if the class is not admissible
+     */
+    public static void requireAdmissibleConstructClass(Class<?> expected, Class<?> constructClass,
+                                                       String what) throws DerException {
+        if (expected == null) {
+            throw new DerException("ObjectCodec: " + what + " names class "
+                    + constructClass.getName() + " where the reader expects no particular type "
+                    + "-- nothing bounds the class a peer names; refused before construction");
+        }
+        if (!admissibleConstructClass(expected, constructClass)) {
+            throw new DerException("ObjectCodec: " + what + " names class "
+                    + constructClass.getName() + ", which is not admissible where the reader "
+                    + "expects " + expected.getName() + " (not a subtype, not a registered "
+                    + "@Serializer for it, and not a Resolve class declared to resolve to it) "
+                    + "-- refused before construction");
+        }
+    }
+
+    /**
+     * As {@link #requireAdmissibleConstructClass}, by the strict clauses only: the class is
+     * what the reader expects or a registered {@code @Serializer} for it. No {@link Resolve}
+     * class and no proxy carrier is admitted. For a slot whose value is used as it is
+     * decoded: the handler of an {@code [8]} proxy, and a fault.
+     *
+     * @throws DerException if the class is not admissible
+     */
+    public static void requireStrictlyAdmissibleConstructClass(Class<?> expected,
+                                                               Class<?> constructClass,
+                                                               String what) throws DerException {
+        Objects.requireNonNull(expected, "expected");
+        if (!strictlyAdmissibleConstructClass(expected, constructClass)) {
+            throw new DerException("ObjectCodec: " + what + " names class "
+                    + constructClass.getName() + ", which is not admissible where the reader "
+                    + "expects " + expected.getName() + " (not a subtype and not a registered "
+                    + "@Serializer for it) -- refused before construction");
+        }
     }
 
     /**
@@ -710,14 +1125,16 @@ public final class ObjectCodec {
 
         // Pre-construction admission gate (security review R2): the wire-named leaf must be
         // admissible into a slot declared as expectedSupertype -- ordinary polymorphism, a
-        // @Serializer substitution for a compatible replaceObType, or a java.io Resolve proxy
-        // (see admissibleConstructClass). Fail closed BEFORE any (GetArg) ctor / check runs.
+        // registered @Serializer for a compatible replaceObType, or a Resolve class declared
+        // to resolve to it (see admissibleConstructClass). Fail closed BEFORE any (GetArg)
+        // ctor / check runs.
         if (!admissibleConstructClass(expectedSupertype, constructClass)) {
             throw new DerException(
                     "ObjectCodec.decodeHierarchy: the chain's construct class '"
                     + constructClassName + "' is not admissible into a slot declared '"
-                    + expectedSupertype.getName() + "' (not a subtype, not a @Serializer for it, "
-                    + "and not a Resolve serialization proxy) -- fail-closed before construction.");
+                    + expectedSupertype.getName() + "' (not a subtype, not a registered "
+                    + "@Serializer for it, and not a Resolve class declared to resolve to it) "
+                    + "-- fail-closed before construction.");
         }
 
         // Reverse for superclass-first wire order
@@ -732,12 +1149,8 @@ public final class ObjectCodec {
         }
 
         // Build a DerFieldStore for each class, inserting superclass-first into the map
-        Map<Class<?>, DerFieldStore> storeMap = new LinkedHashMap<>();
-        for (AtomicSerialSchemaRecord schemaRecord : rootFirst) {
-            Class<?> cls = loadClass(schemaRecord.className(), resolution);
-            DerFieldStore store = new DerFieldStore(schemaRecord, outerSeq, resolution);
-            storeMap.put(cls, store);
-        }
+        Map<Class<?>, DerFieldStore> storeMap =
+                buildStores(rootFirst, outerSeq, constructClass, resolution);
         if (outerSeq.hasMore()) {
             throw new DerException("ObjectCodec.decodeHierarchy: trailing bytes in outer SEQUENCE "
                     + "(more SEQUENCEs than schema records)");
@@ -1227,8 +1640,8 @@ public final class ObjectCodec {
 
     private static void encodeValueTo(Object value, String wireType,
                                       String fieldName, int depth, DerEncoder enc) throws DerException {
-        // Enum fields (STD-008 sec.17.1): "enum:<className>"
-        if (wireType.startsWith("enum:")) {
+        // Enum fields (STD-008 sec.17.1): "enum", the constant's name only
+        if ("enum".equals(wireType)) {
             encodeEnumTo(value, wireType, fieldName, enc);
             return;
         }
@@ -1417,15 +1830,8 @@ public final class ObjectCodec {
                     + "' (wireType " + wireType + ") but got "
                     + value.getClass().getName());
         }
-        // Type-check: runtime class must match the declared enum class in the wireType.
-        String className = wireType.substring(5); // strip "enum:"
-        Class<?> declaredClass = loadClass(className, ResolutionContext.NONE);
-        if (!declaredClass.isInstance(value)) {
-            throw new DerException(
-                    "ObjectCodec: enum field '" + fieldName
-                    + "' has declared class '" + className
-                    + "' but got runtime class '" + value.getClass().getName() + "'");
-        }
+        // The wire type names no class: the receiver takes the enum's class from its own
+        // declaration of this parameter, so only the constant's name is written.
         enc.utf8(ev.name());
     }
 
@@ -1677,7 +2083,11 @@ public final class ObjectCodec {
             throw new DerException("ObjectCodec.encodeTopLevelArray: unsupported top-level array '"
                     + array.getClass().getName() + "' (wireType " + arrayWireType + ")");
         }
-        enc.utf8(arrayWireType);
+        // A top-level item has no declaration on the receiving side, so an enum array's token
+        // names its component class here (and only here): "array:enum:<class>".
+        enc.utf8("array:enum".equals(arrayWireType)
+                ? DerFieldStore.TOP_LEVEL_ENUM_ARRAY + array.getClass().getComponentType().getName()
+                : arrayWireType);
         encodeArrayTo(array, arrayWireType, "<top-level array>", 0, enc);
     }
 
@@ -1767,12 +2177,70 @@ public final class ObjectCodec {
                                                   DeserializationCompletion decodeUnit,
                                                   ResolutionContext resolution)
             throws DerException, IOException, ClassNotFoundException {
+        return decodeTopLevelCollection(content, Object.class, decodeUnit, resolution);
+    }
+
+    /**
+     * As {@link #decodeTopLevelCollection(byte[], DeserializationCompletion, ResolutionContext)}
+     * for a reader that expects a type. The collection is refused, before any element is
+     * decoded, when {@code expected} is {@code null} (the reader expects no type, so nothing
+     * bounds what the collection may hold) or cannot hold a collection of the token's shape.
+     * {@code expected} also chooses the sorted wrapper for an ordered token, as a declared
+     * parameter type does. It does not bound the elements: a {@code Class} carries no element
+     * type, so they are admitted as for a parameter declared without type arguments.
+     *
+     * @param expected the type the reader expects, or {@code null} when it expects none
+     */
+    public static Object decodeTopLevelCollection(byte[] content, Class<?> expected,
+                                                  DeserializationCompletion decodeUnit,
+                                                  ResolutionContext resolution)
+            throws DerException, IOException, ClassNotFoundException {
         Objects.requireNonNull(content, "content");
         Objects.requireNonNull(resolution, "resolution");
         TopLevelCollectionContent parsed = parseTopLevelCollection(content);
-        // declaredType == null: a top-level value has no receiving field; the preserve-ordered
-        // disciplines still return a SequencedSet/SequencedMap (via decodeSetOrList/decodeMap).
-        return decodeCollection(parsed.collectionTlv(), parsed.token(), 0, decodeUnit, resolution, null);
+        if (expected == null) {
+            throw new DerException("ObjectCodec.decodeTopLevelCollection: a '" + parsed.token()
+                    + "' collection where the reader expects no particular type -- nothing "
+                    + "bounds what it may hold; refused before any element is decoded");
+        }
+        if (ParameterAdmission.mentionsClassValue(parsed.token())) {
+            // A Class element makes the decoder load every class the peer names, and a
+            // top-level read carries no element type that could say Class is expected.
+            throw new DerException("ObjectCodec.decodeTopLevelCollection: a '" + parsed.token()
+                    + "' collection carries java.lang.Class values, which no top-level read "
+                    + "declares -- refused before any class is loaded");
+        }
+        requireSlotAdmitsShape(expected, WireShape.of(parsed.token()), "a top-level collection");
+        requireKindExpected(parsed.token(), expected);
+        return decodeCollection(parsed.collectionTlv(), parsed.token(), 0, decodeUnit, resolution,
+                                expected);
+    }
+
+    /**
+     * A set, a list and a bag are different kinds (as for a parameter, see
+     * {@code ParameterAdmission}): a top-level collection of one kind is refused, before any
+     * element is decoded, where the reader expects another. A reader that expects a supertype
+     * of them all ({@code Collection}, {@code Object}) names no kind and admits each.
+     */
+    private static void requireKindExpected(String token, Class<?> expected) throws DerException {
+        if (CollectionWireTypes.isMap(token)) {
+            return; // the shape check has decided a map
+        }
+        boolean expectsSet = Set.class.isAssignableFrom(expected);
+        boolean expectsList = List.class.isAssignableFrom(expected);
+        boolean admitted;
+        if (CollectionWireTypes.isSetKind(token)) {
+            admitted = expectsSet || expected.isAssignableFrom(Set.class);
+        } else if (CollectionWireTypes.isMultiset(token)) {
+            admitted = !expectsSet && !expectsList;
+        } else {
+            admitted = expectsList || expected.isAssignableFrom(List.class);
+        }
+        if (!admitted) {
+            throw new DerException("ObjectCodec.decodeTopLevelCollection: a '" + token
+                    + "' collection is not the kind the reader expects (" + expected.getName()
+                    + ") -- refused before any element is decoded");
+        }
     }
 
     /** A {@code [16]} item's content split into its collection wire-type token and its collection TLV. */
@@ -2120,31 +2588,11 @@ public final class ObjectCodec {
         if (er.hasMore()) {
             throw new DerException("ObjectCodec.decodeEnumLeaf: trailing bytes in [7] enum content");
         }
-        // Endpoint-assigned resolution (NEVER the thread-context loader -- Warres).
-        Class<?> enumClass = loadClass(className, resolution);
-        if (!enumClass.isEnum()) {
-            throw new DerException("ObjectCodec.decodeEnumLeaf: [7] enum class '" + className
-                    + "' is not an enum");
-        }
-        // Pre-resolution admission gate: fail closed BEFORE resolving the constant if the named
-        // enum class is not admissible into the declared slot type (clause 1 assignability).
-        if (!admissibleConstructClass(expectedSupertype, enumClass)) {
-            throw new DerException("ObjectCodec.decodeEnumLeaf: enum class '" + className
-                    + "' is not admissible into a slot declared '" + expectedSupertype.getName()
-                    + "' (not assignable) -- fail-closed before resolution.");
-        }
-        try {
-            return enumValueOf(enumClass, constant);
-        } catch (IllegalArgumentException e) {
-            throw new DerException("ObjectCodec.decodeEnumLeaf: unknown enum constant '" + constant
-                    + "' in " + className, e);
-        }
-    }
-
-    /** Resolves an enum constant by declaring-class + name (raw-type bridge for {@link Enum#valueOf}). */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object enumValueOf(Class<?> enumClass, String name) {
-        return Enum.valueOf((Class<? extends Enum>) enumClass, name);
+        // The one rule for an enum whose class a peer names: bounded by the slot's declared
+        // type and gated by the ATOMIC permission, all before a constant is resolved.
+        return au.net.zeus.jgdms.der.getarg.EnumName.resolveNamed(className, constant,
+                expectedSupertype, resolution, "an enum in a slot declared "
+                        + (expectedSupertype == null ? "nothing" : expectedSupertype.getName()));
     }
 
     /** The nearest class in {@code c}'s hierarchy annotated {@code @AtomicSerial}, or null if none. */
@@ -2206,8 +2654,8 @@ public final class ObjectCodec {
     /**
      * Type-threading variant of {@link #decodeNested(byte[], int, DeserializationCompletion,
      * ResolutionContext)}: {@code expectedSupertype} is the receiving slot's <b>declared</b>
-     * Java type (e.g. {@code callerClass.getDeclaredField(name).getType()} for a nested field,
-     * or the array component type), enforced by the pre-construction admission gate
+     * type (the type the class's own {@code serialForm()} parameter declares, never a Java
+     * field's type; or the array component type), enforced by the pre-construction admission gate
      * ({@link #admissibleConstructClass}) BEFORE the nested object's {@code (GetArg)} ctor /
      * {@code check(GetArg)} runs. Pass {@code Object.class} when no declared type is known
      * (preserving the untyped behaviour). Accounts for the {@code @Serializer}/{@code Resolve}
@@ -2229,7 +2677,7 @@ public final class ObjectCodec {
         // Non-injecting entry point (all callers except the proxy-handler decode): nested frames
         // NEVER carry an injected value (DC-3).
         return decodeNested(nestedRecordBytes, expectedSupertype, depth, decodeUnit, resolution,
-                            DerGetArg.NO_INJECTION);
+                            DerGetArg.NO_INJECTION, false);
     }
 
     /**
@@ -2282,9 +2730,15 @@ public final class ObjectCodec {
         }
     }
 
+    /**
+     * @param strict {@code true} for a slot whose value is used as it is decoded (the handler
+     *               of a proxy): a record's class is then admitted by the strict clauses only,
+     *               see {@link #requireStrictlyAdmissibleConstructClass}
+     */
     static Object decodeNested(byte[] nestedRecordBytes, Class<?> expectedSupertype,
                                int depth, DeserializationCompletion decodeUnit,
-                               ResolutionContext resolution, Map<String, Object> injected)
+                               ResolutionContext resolution, Map<String, Object> injected,
+                               boolean strict)
             throws DerException, IOException, ClassNotFoundException {
         Objects.requireNonNull(nestedRecordBytes, "nestedRecordBytes");
         Objects.requireNonNull(expectedSupertype, "expectedSupertype");
@@ -2306,7 +2760,7 @@ public final class ObjectCodec {
         }
         // [8] CTX_PROXY -> a nested java.lang.reflect.Proxy field value (see encodeProxy).
         if (CTX_PROXY.equals(new DerReader(nestedRecordBytes).peekTag())) {
-            return decodeProxy(nestedRecordBytes, depth, decodeUnit, resolution);
+            return decodeProxy(nestedRecordBytes, expectedSupertype, depth, decodeUnit, resolution);
         }
         // [7] CTX_ENUM -> an enum constant sitting in this polymorphic slot (see encodeNested's
         // enum branch). Resolved and admission-gated against the declared slot type in
@@ -2357,13 +2811,14 @@ public final class ObjectCodec {
         // Thread the receiving slot's DECLARED type into decodeHierarchy, which enforces the
         // pre-construction admission gate (admissibleConstructClass) against the wire-named
         // leaf BEFORE the nested (GetArg) ctor / check(GetArg) runs. A legitimate @Serializer
-        // (e.g. X500PrincipalSerializer for an X500Principal slot) or java.io Resolve proxy is
-        // admitted; a foreign @AtomicSerial named in a concrete slot is failed closed. For a
+        // (e.g. X500PrincipalSerializer for an X500Principal slot), or a Resolve class declared
+        // to resolve to the slot's type, is admitted; a foreign @AtomicSerial named in a concrete slot is failed closed. For a
         // genuinely Object/broad-interface slot expectedSupertype is broad (residual).
-        Object decoded = decodeHierarchy(expectedSupertype, chain, payloadBytes, depth + 1, decodeUnit, resolution, injected);
+        Object decoded = decodeHierarchy(expectedSupertype, chain, payloadBytes, depth + 1, decodeUnit, resolution, injected, strict);
         // DER replacement: if the decoded value is a serializer (implements Resolve),
-        // rebuild the original object via readResolve(); otherwise pass it through.
-        return au.net.zeus.jgdms.der.serial.DerReplacer.resolve(decoded);
+        // rebuild the original object via readResolve(); otherwise pass it through. The slot's
+        // declared type bounds what a proxy carrier resolves to, and the result is checked.
+        return resolveAs(decoded, expectedSupertype, "a nested record");
     }
 
     /**
@@ -2378,7 +2833,7 @@ public final class ObjectCodec {
      * @param decodeUnit the per-decode-unit completion sink (DGC batching), or {@code null}
      * @param resolution the endpoint resolution context for class/proxy loading
      */
-    private static Object decodeProxy(byte[] proxyTlv, int depth,
+    private static Object decodeProxy(byte[] proxyTlv, Class<?> expectedSupertype, int depth,
                                       DeserializationCompletion decodeUnit,
                                       ResolutionContext resolution)
             throws DerException, IOException, ClassNotFoundException {
@@ -2422,10 +2877,18 @@ public final class ObjectCodec {
         // dropped (and logged); the proxy still builds over the resolvable subset. Resolved FIRST
         // (before decoding the handler) so we know whether narrowing occurred, hence whether to
         // hand the handler its original [8] bytes for verbatim re-forward.
-        ProxyWireSupport.Resolved resolved = ProxyWireSupport.resolveTolerant(names, resolution);
-        // DeSerializationPermission("PROXY") gate runs on the RESOLVED (narrowed) interfaces
-        // actually being instantiated, not the full original names.
-        checkProxyDeSerializationPermitted(resolved.interfaces);
+        // The slot's declared type and the DeSerializationPermission("PROXY") gate (on the
+        // RESOLVED, narrowed interfaces actually being instantiated) are both applied inside,
+        // BEFORE the proxy class is defined.
+        ProxyWireSupport.Resolved resolved = ProxyWireSupport.resolveTolerant(
+                names, resolution, expectedSupertype, ObjectCodec::checkProxyDeSerializationPermitted);
+        // The slot's declared type bounds a proxy as it bounds any other value: a proxy that the
+        // slot cannot hold is refused HERE, before its handler is decoded and constructed.
+        if (!expectedSupertype.isAssignableFrom(resolved.proxyClass)) {
+            throw new DerException("ObjectCodec.decodeProxy: a proxy implementing "
+                    + Arrays.toString(resolved.interfaces) + " is not admissible into a slot declared '"
+                    + expectedSupertype.getName() + "' -- fail-closed before its handler is constructed.");
+        }
         // If (and only if) narrowing occurred, INJECT the FULL original [8] content bytes into the
         // handler's top-level GetArg (DC-1/DC-2: a LOCAL, trusted-decoder value keyed on the
         // receiver's own decode intent, disjoint from the wire field store). The handler's
@@ -2438,9 +2901,10 @@ public final class ObjectCodec {
                 rawFormInjection(resolved.droppedNames.length == 0 ? null : content);
         // The handler slot is known to require an InvocationHandler: thread that declared type
         // so the pre-construction admission gate rejects a foreign leaf before its ctor runs
-        // (the post-decode instanceof check below remains as defence in depth).
+        // (the post-decode instanceof check below remains as defence in depth). Strict: a
+        // handler is used as decoded, so no Resolve class and no proxy carrier stands in for it.
         Object handler = decodeNested(handlerTlv, InvocationHandler.class, depth + 1, decodeUnit,
-                                      resolution, injected);
+                                      resolution, injected, true);
         if (!(handler instanceof InvocationHandler)) {
             throw new DerException("ObjectCodec.decodeProxy: handler is not an InvocationHandler ("
                     + (handler == null ? "null" : handler.getClass().getName()) + ")");
@@ -2464,7 +2928,8 @@ public final class ObjectCodec {
                                           int depth,
                                           DeserializationCompletion decodeUnit,
                                           ResolutionContext resolution,
-                                          Map<String, Object> injected)
+                                          Map<String, Object> injected,
+                                          boolean strict)
             throws DerException, IOException, ClassNotFoundException {
         Objects.requireNonNull(expectedSupertype, "expectedSupertype");
         Objects.requireNonNull(chain, "chain");
@@ -2486,12 +2951,14 @@ public final class ObjectCodec {
         // X500Principal slot is rejected before its reflective-construction ctor fires); for a
         // genuinely Object/broad-interface slot expectedSupertype is broad and clause 1 admits
         // (documented residual). See admissibleConstructClass.
-        if (!admissibleConstructClass(expectedSupertype, constructClass)) {
+        if (strict ? !strictlyAdmissibleConstructClass(expectedSupertype, constructClass)
+                   : !admissibleConstructClass(expectedSupertype, constructClass)) {
             throw new DerException(
                     "ObjectCodec.decodeHierarchy: the chain's construct class '"
                     + constructClassName + "' is not admissible into a nested slot declared '"
-                    + expectedSupertype.getName() + "' (not a subtype, not a @Serializer for it, "
-                    + "and not a Resolve serialization proxy) -- fail-closed before construction.");
+                    + expectedSupertype.getName() + "' (not a subtype, not a registered "
+                    + "@Serializer for it" + (strict ? "" : ", and not a Resolve class declared "
+                    + "to resolve to it") + ") -- fail-closed before construction.");
         }
 
         List<AtomicSerialSchemaRecord> rootFirst = new ArrayList<>(leafFirst);
@@ -2503,12 +2970,8 @@ public final class ObjectCodec {
             throw new DerException("ObjectCodec.decodeHierarchy: trailing bytes after outer SEQUENCE");
         }
 
-        Map<Class<?>, DerFieldStore> storeMap = new LinkedHashMap<>();
-        for (AtomicSerialSchemaRecord schemaRecord : rootFirst) {
-            Class<?> cls = loadClass(schemaRecord.className(), resolution);
-            DerFieldStore store = new DerFieldStore(schemaRecord, outerSeq, resolution);
-            storeMap.put(cls, store);
-        }
+        Map<Class<?>, DerFieldStore> storeMap =
+                buildStores(rootFirst, outerSeq, constructClass, resolution);
         if (outerSeq.hasMore()) {
             throw new DerException("ObjectCodec.decodeHierarchy: trailing bytes in outer SEQUENCE "
                     + "(more SEQUENCEs than schema records)");
@@ -2629,8 +3092,8 @@ public final class ObjectCodec {
     /**
      * Type-threading variant of {@link #decodeNestedArray(byte[], String, int,
      * DeserializationCompletion, ResolutionContext)}: {@code expectedComponentType} is the
-     * receiving array field's <b>declared</b> component type (e.g.
-     * {@code callerClass.getDeclaredField(name).getType().getComponentType()}), enforced by the
+     * receiving array parameter's <b>declared</b> component type (from the class's own
+     * {@code serialForm()} parameter, never a Java field's type), enforced by the
      * per-element pre-construction admission gate. {@code componentClassName} (the wire
      * component class) still governs the allocated array's runtime component type; the declared
      * component type governs admission of each element's wire-named leaf. Pass
@@ -2695,15 +3158,32 @@ public final class ObjectCodec {
 
         // Load component class and allocate a typed array
         Class<?> componentClass = loadClass(componentClassName, resolution);
+        // The wire names the component class; the receiver's declared component type bounds
+        // it before an array of it is allocated or any element is constructed.
+        if (!expectedComponentType.isAssignableFrom(componentClass)) {
+            throw new DerException("ObjectCodec.decodeNestedArray: the wire names component class "
+                    + componentClassName + ", which is not assignable to the declared component "
+                    + "type " + expectedComponentType.getName() + " -- refused before any "
+                    + "element is constructed");
+        }
         Object result = Array.newInstance(componentClass, elementRaws.size());
 
         for (int i = 0; i < elementRaws.size(); i++) {
-            // Each element is decoded with the THREADED depth (not 0!) and the receiving
-            // field's DECLARED component type as the admission bound (pre-construction gate).
+            // Each element is decoded with the THREADED depth (not 0!) and the wire-named
+            // component class as the admission bound (pre-construction gate). That class is
+            // itself bounded by the declared component type above and is the type the array
+            // can hold, so an element the array would refuse is never constructed.
             // This is the critical invariant for the cumulative depth guard.
-            Object element = decodeNested(elementRaws.get(i), expectedComponentType, depth,
+            Object element = decodeNested(elementRaws.get(i), componentClass, depth,
                                           decodeUnit, resolution);
-            Array.set(result, i, element); // null element is fine (nullable elements)
+            try {
+                Array.set(result, i, element); // null element is fine (nullable elements)
+            } catch (IllegalArgumentException e) {
+                // an element admitted by the declared type that the wire-named component
+                // class cannot hold
+                throw new DerException("ObjectCodec.decodeNestedArray: element " + i + " ("
+                        + element.getClass().getName() + ") is not a " + componentClassName);
+            }
         }
 
         return result;
@@ -2764,7 +3244,7 @@ public final class ObjectCodec {
     /**
      * As {@link #decodeCollection(byte[], String, int, DeserializationCompletion,
      * ResolutionContext)}, additionally taking the receiving field's LOCAL declared Java type
-     * (e.g. from {@code callerClass.getDeclaredField(name).getType()}), consulted <b>only</b> to
+     * (the type its {@code serialForm()} parameter declares, never a Java field's type), consulted <b>only</b> to
      * choose which immutable wrapper INTERFACE shape to hand back for an {@code orderedset:}/
      * {@code orderedmap:} field: {@link CollectionWireTypes#disciplineFor} maps both a {@code
      * SortedSet}/{@code NavigableSet} field and a {@code LinkedHashSet}/{@code EnumSet} field to
@@ -2823,6 +3303,27 @@ public final class ObjectCodec {
                                           Class<?> declaredType,
                                           Class<?> expectedKeyType,
                                           Class<?> expectedValueType)
+            throws DerException, IOException, ClassNotFoundException {
+        return decodeCollection(rawBytes, wireType, depth, decodeUnit, resolution, declaredType,
+                                (Type) expectedKeyType, (Type) expectedValueType);
+    }
+
+    /**
+     * As the {@code Class}-bounded overload, with the declared element types given as
+     * {@link Type}s, so that a declared element that is itself a collection or map
+     * ({@code List<Set<X500Principal>>}) carries its own type arguments down: every nesting
+     * level is bounded by what the receiver declared, not only the outermost.
+     *
+     * @param expectedKeyType   the map key's declared type, or {@code Object.class}
+     * @param expectedValueType the collection element's or map value's declared type, or
+     *                          {@code Object.class}
+     */
+    public static Object decodeCollection(byte[] rawBytes, String wireType, int depth,
+                                          DeserializationCompletion decodeUnit,
+                                          ResolutionContext resolution,
+                                          Class<?> declaredType,
+                                          Type expectedKeyType,
+                                          Type expectedValueType)
             throws DerException, IOException, ClassNotFoundException {
         Objects.requireNonNull(rawBytes, "rawBytes");
         Objects.requireNonNull(wireType, "wireType");
@@ -2901,7 +3402,7 @@ public final class ObjectCodec {
     private static Object decodeSetOrList(DerReader body, String wireType, boolean canonicalise,
                                           int depth, DeserializationCompletion decodeUnit,
                                           ResolutionContext resolution, Class<?> declaredType,
-                                          Class<?> expectedElementType)
+                                          Type expectedElementType)
             throws DerException, IOException, ClassNotFoundException {
         String elemWT = CollectionWireTypes.elementWireType(wireType);
         boolean setKind = CollectionWireTypes.isSetKind(wireType);   // set: / orderedset: -> Set
@@ -2985,7 +3486,7 @@ public final class ObjectCodec {
     private static Object decodeMap(DerReader body, String wireType, boolean canonicalise,
                                     int depth, DeserializationCompletion decodeUnit,
                                     ResolutionContext resolution, Class<?> declaredType,
-                                    Class<?> expectedKeyType, Class<?> expectedValueType)
+                                    Type expectedKeyType, Type expectedValueType)
             throws DerException, IOException, ClassNotFoundException {
         String[] kv = CollectionWireTypes.mapKeyValueWireTypes(wireType);
         String keyWT = kv[0];
@@ -3069,16 +3570,19 @@ public final class ObjectCodec {
      * bridge; {@code @AtomicSerial} and nested-collection types are decoded here so the
      * nesting depth is threaded. The reader advances past the element TLV.
      *
-     * @param expectedElementType the receiving field's DECLARED element (or map key/value) type,
-     *        recovered from its generic signature, threaded into the {@code @AtomicSerial}
-     *        element's pre-construction admission gate (security review R2 F1). {@code Object.class}
-     *        for a raw/wildcard/type-variable element or a nested-generic inner element (residual).
+     * @param declaredElementType the receiving parameter's DECLARED element (or map key/value)
+     *        type, from its generic signature. Its raw class bounds an {@code @AtomicSerial}
+     *        element before construction (security review R2 F1) and names an enum element's
+     *        class; its own type arguments bound the elements of an element that is itself a
+     *        collection or map. {@code Object.class} for an element declared open; a type
+     *        variable or an unbounded wildcard is treated as {@code Object}.
      */
     private static Object decodeElementValue(DerReader reader, String elemWT, int depth,
                                              DeserializationCompletion decodeUnit,
                                              ResolutionContext resolution,
-                                             Class<?> expectedElementType)
+                                             Type declaredElementType)
             throws DerException, IOException, ClassNotFoundException {
+        Class<?> expectedElementType = rawClassOf(declaredElementType);
         if ("@AtomicSerial".equals(elemWT)) {
             // Read the element's complete TLV (nested record SEQUENCE or DER NULL), then decode
             // it with the threaded depth so the cumulative MAX_NESTING guard applies AND the
@@ -3093,19 +3597,72 @@ public final class ObjectCodec {
             // Recurse at depth + 1 so each nested-collection level consumes one unit of the
             // MAX_NESTING budget (symmetric with the @AtomicSerial decodeNested->decodeHierarchy
             // depth+1 step); decodeCollection's entry check rejects the over-deep level fail-secure.
-            // The INNER element type is NOT recovered (nested-generic residual, chosen flat scope):
-            // recurse with unknown element types (Object.class) -- see the F1 residual note.
+            // A declared element type that cannot hold a collection of this shape
+            // (Set<X500Principal> sent as set:set:...) is refused here, before any inner
+            // element is decoded. The inner elements are then bounded by the declared element
+            // type's own type arguments (List<Set<X500Principal>> bounds the inner set's
+            // elements at X500Principal); an element type with none leaves them at Object.
+            requireSlotAdmitsShape(expectedElementType, WireShape.of(elemWT), "an element");
             byte[] elemTlv = readOneTlv(reader);
-            return decodeCollection(elemTlv, elemWT, depth + 1, decodeUnit, resolution);
+            Type[] inner = elementTypes(declaredElementType);
+            return decodeCollection(elemTlv, elemWT, depth + 1, decodeUnit, resolution, null,
+                                    inner[0], inner[1]);
         }
         if (AnyCodec.ANY.equals(elemWT)) {
             // The self-describing Any element (memo §4): dispatch on the element's own context tag.
             // AnyCodec.decode reads exactly one AnyElement TLV, advancing the reader, and enforces
             // the four decoder fences (depth-thread, ATOMIC-gate reuse, hard-reject, canonical tag).
-            return AnyCodec.decode(reader, depth, decodeUnit, resolution);
+            // The wire chose "any"; the receiver's declared element type still bounds what an
+            // Any object or Any collection may be (Object.class when the local type is open).
+            return AnyCodec.decode(reader, depth, decodeUnit, resolution, expectedElementType);
         }
         // Scalar / String / byte[] / enum: / array: element -> WireTypes via the getarg bridge.
-        return DerFieldStore.decodeScalarElement(reader, elemWT, resolution);
+        // An enum element arrives as its constant's name; its class is the declared element type.
+        return au.net.zeus.jgdms.der.getarg.EnumName.resolveDeclared(
+                DerFieldStore.decodeScalarElement(reader, elemWT, resolution),
+                expectedElementType, "a collection element");
+    }
+
+    /**
+     * The raw class of a declared type, for the admission gate: a class is itself; a
+     * parameterized type is its raw class; {@code ? extends B} is the raw class of {@code B};
+     * anything else (a type variable, an unbounded or {@code super} wildcard, a generic array)
+     * is {@code Object}, the open bound.
+     */
+    static Class<?> rawClassOf(Type t) {
+        if (t instanceof Class<?> c) {
+            return c;
+        }
+        if (t instanceof ParameterizedType pt) {
+            return pt.getRawType() instanceof Class<?> rc ? rc : Object.class;
+        }
+        if (t instanceof WildcardType w) {
+            Type[] upper = w.getUpperBounds();
+            return upper.length == 1 ? rawClassOf(upper[0]) : Object.class;
+        }
+        return Object.class;
+    }
+
+    /**
+     * The declared {@code [key, value]} types of the elements of a collection or map declared
+     * as {@code declared}: a {@code Map} with two type arguments gives both, a
+     * {@code Collection} with one gives {@code [Object, element]}, and anything else (a raw
+     * type, a supertype such as {@code Object}) gives {@code [Object, Object]}.
+     */
+    static Type[] elementTypes(Type declared) {
+        if (declared instanceof WildcardType w && w.getUpperBounds().length == 1) {
+            declared = w.getUpperBounds()[0];
+        }
+        if (declared instanceof ParameterizedType pt && pt.getRawType() instanceof Class<?> raw) {
+            Type[] args = pt.getActualTypeArguments();
+            if (args.length == 2 && Map.class.isAssignableFrom(raw)) {
+                return new Type[] { args[0], args[1] };
+            }
+            if (args.length == 1 && Collection.class.isAssignableFrom(raw)) {
+                return new Type[] { Object.class, args[0] };
+            }
+        }
+        return new Type[] { Object.class, Object.class };
     }
 
     /**

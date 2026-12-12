@@ -347,6 +347,11 @@ public final class DerMarshalInputStream implements AtomicObjectInput {
      * <p>
      * Dispatches on the context tag. See {@link DerObjectStreamCodec} for the tag-to-kind
      * table. Returns {@code null} for a [0] NULL item.
+     * <p>
+     * This read expects no type, so nothing bounds a class the peer names: an item that names
+     * one (a record, a record array, a proxy, an enum) and a collection are refused. A null,
+     * a string, bytes, a boxed scalar and an array of primitives or strings are read. Use
+     * {@link #readObject(Class)} for anything else.
      *
      * @return the decoded object (may be null)
      * @throws IOException if the stream is malformed
@@ -399,13 +404,41 @@ public final class DerMarshalInputStream implements AtomicObjectInput {
     public <T> T readObject(Class<T> type) throws IOException, ClassNotFoundException {
         Objects.requireNonNull(type, "type");
         return guardedObject(() -> {
-            Object obj = codec.readObject();
+            Object obj = codec.readObject(type);
             if (obj != null && !type.isInstance(obj)) {
                 throw new InvalidObjectException(
                         "DER stream: decoded object of type " + obj.getClass().getName()
                         + " is not assignable to expected type " + type.getName());
             }
             return (T) obj;
+        });
+    }
+
+    /**
+     * Reads a remote fault: a {@link Throwable}, or the
+     * {@link org.apache.river.api.io.DerThrowableForm} carrier that stands for one. A record
+     * of any other class is refused before its class is initialised or constructed, by the
+     * strict gate: a subtype of {@code Throwable} or a registered serializer for one, and no
+     * {@code Resolve} class or proxy carrier. The carrier names the fault's class as text;
+     * that class is loaded and constructed only later, by
+     * {@code DerThrowableForm.toThrowable}, which checks every class the carrier names first.
+     *
+     * @return the {@code Throwable} or the carrier, or {@code null}
+     * @throws InvalidObjectException if the item is neither
+     * @throws IOException            if the stream is malformed
+     * @throws ClassNotFoundException if a class named in the embedded schema cannot be loaded
+     */
+    public Object readFault() throws IOException, ClassNotFoundException {
+        return guardedObject(() -> {
+            Object obj = codec.readObject(Throwable.class,
+                    org.apache.river.api.io.DerThrowableForm.class);
+            if (obj != null && !(obj instanceof Throwable)
+                    && !(obj instanceof org.apache.river.api.io.DerThrowableForm)) {
+                throw new InvalidObjectException(
+                        "DER stream: decoded object of type " + obj.getClass().getName()
+                        + " is neither a Throwable nor a DerThrowableForm");
+            }
+            return obj;
         });
     }
 

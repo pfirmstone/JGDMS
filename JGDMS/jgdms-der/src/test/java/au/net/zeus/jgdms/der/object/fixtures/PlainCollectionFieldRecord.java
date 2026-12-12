@@ -42,7 +42,7 @@ public final class PlainCollectionFieldRecord {
         return new AtomicSerial.SerialForm[] {
             // Interface collection type -> toWireType returns "@AtomicSerial"; encode then throws
             // because the runtime HashSet is neither @AtomicSerial nor a registered DER serializer.
-            new AtomicSerial.SerialForm("ifaceSet", Set.class),
+            new AtomicSerial.SerialForm("ifaceSet", Set.class, Integer.class),
         };
     }
 

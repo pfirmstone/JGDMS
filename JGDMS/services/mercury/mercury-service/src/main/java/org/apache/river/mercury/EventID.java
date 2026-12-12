@@ -88,7 +88,8 @@ class EventID implements Serializable {
             return null;
         }
         try {
-            return mi.get(false);
+            // Open bound, stated: an event source is declared Object.
+            return mi.get(false, Object.class);
         } catch (Throwable e) {
             if (e instanceof Error
                     && !(e instanceof LinkageError
@@ -219,7 +220,8 @@ class EventID implements Serializable {
                 : new MarshalledInstance((MarshalledObject) o);
 
         try {
-            source = mi.get(false);
+            // Open bound, stated: an event source is declared Object.
+            source = mi.get(false, Object.class);
         } catch (Throwable e) {
             if (e instanceof Error &&
                 !(e instanceof LinkageError ||

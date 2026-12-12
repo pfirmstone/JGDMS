@@ -59,9 +59,9 @@ public class KerberosEndpointAtomicTest {
         try (ObjectOutput out = new DerMarshalOutputStream(bos, NO_CONTEXT, LOADER)) {
             out.writeObject(o);
         }
-        try (ObjectInput in = new DerMarshalInputStream(new ByteArrayInputStream(bos.toByteArray()),
+        try (DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(bos.toByteArray()),
                 new ResolutionContext(LOADER, false, LOADER), DerInputLimits.DEFAULT)) {
-            return in.readObject();
+            return in.readObject(KerberosEndpoint.class);
         }
     }
 

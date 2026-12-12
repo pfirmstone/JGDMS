@@ -158,7 +158,7 @@ class EventReader {
 	    MarshalledInstance mi = (o instanceof MarshalledInstance)
 		    ? (MarshalledInstance) o
 		    : new MarshalledInstance((MarshalledObject) o);
-	    return (RemoteEvent) mi.get(false);
+	    return mi.get(false, RemoteEvent.class);
 	} finally {
 	    // Reset target stream to null
 	    sin.setInputStream(null);

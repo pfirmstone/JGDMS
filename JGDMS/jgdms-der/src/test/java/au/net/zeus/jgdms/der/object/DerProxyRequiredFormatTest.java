@@ -63,7 +63,9 @@ public class DerProxyRequiredFormatTest {
     private static Object decode(byte[] bytes, String requiredFormat) throws Exception {
         ClassLoader cl = DerProxyRequiredFormatTest.class.getClassLoader();
         ResolutionContext rc = new ResolutionContext(cl, false, cl).withRequiredPayloadFormat(requiredFormat);
-        return new DerMarshalInputStream(new ByteArrayInputStream(bytes), rc).readObject();
+        // typed, because an untyped read refuses every record; Object because the carrier
+        // resolves to a String in one test and a Greeter in another
+        return new DerMarshalInputStream(new ByteArrayInputStream(bytes), rc).readObject(Object.class);
     }
 
     private static MarshalledInstance jossPayload() throws IOException {
@@ -78,9 +80,21 @@ public class DerProxyRequiredFormatTest {
     }
 
     @Test
-    public void jossSmartProxyIsDecodedWhenNothingRequired() throws Exception {
+    public void jossSmartProxyIsRejectedEvenWhenNothingRequired() throws Exception {
+        // CL-LATTICE-0038: no JOSS inside DER. It used to decode to "joss-payload".
         byte[] bytes = encodeCarrier(jossPayload());
-        assertEquals("joss-payload", decode(bytes, null));
+        assertThrows(IOException.class, () -> decode(bytes, null));
+    }
+
+    @Test
+    public void derSmartProxyIsAcceptedWhenNothingRequired() throws Exception {
+        // positive control: differs from the refusal above only in the inner payload format
+        Greeter real = (Greeter) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{Greeter.class}, new FixedHandler("hello"));
+        MarshalledInstance der = new DerMarshalledInstance(real, Collections.emptyList(), false);
+        Object back = decode(encodeCarrier(der), null);
+        assertTrue(back instanceof Greeter, "expected Greeter, got " + back);
+        assertEquals("hello", ((Greeter) back).greet());
     }
 
     @Test

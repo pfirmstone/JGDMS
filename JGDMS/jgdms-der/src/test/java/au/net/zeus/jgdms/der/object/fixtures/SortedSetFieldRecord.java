@@ -41,7 +41,7 @@ public final class SortedSetFieldRecord {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("items", SortedSet.class),
+            new AtomicSerial.SerialForm("items", SortedSet.class, Integer.class),
         };
     }
 

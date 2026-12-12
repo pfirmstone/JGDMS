@@ -85,9 +85,34 @@ public final class AtomicMarshalledInstance extends MarshalledInstance {
      */
     private final boolean useCodebaseAnnotations;
     
-    AtomicMarshalledInstance(AtomicSerial.GetArg arg) 
+    /**
+     * This class always unmarshals with Java Object Serialization (its own
+     * {@link #getMarshalFactory()}), whatever format its bytes name. A stream that requires
+     * any other format of the instances decoded from it therefore refuses this class
+     * outright, before any of its state is read.
+     */
+    private static AtomicSerial.GetArg checkFormat(AtomicSerial.GetArg arg)
+	    throws IOException {
+	String required = arg.requiredPayloadFormat();
+	if (required != null && !FORMAT_JOSS.equals(required)) {
+	    throw new java.io.InvalidObjectException(
+		"AtomicMarshalledInstance is Java Object Serialization; the stream requires "
+		+ required + " -- refused");
+	}
+	return arg;
+    }
+
+    AtomicMarshalledInstance(AtomicSerial.GetArg arg)
 	    throws IOException, ClassNotFoundException{
-	super(arg);
+	super(checkFormat(arg));
+	// The label must say what this class does. A peer that labels one of these as
+	// another format would pass any guard that reads getPayloadFormat() and then
+	// have its bytes read as Java Object Serialization by get().
+	if (!isNull() && !FORMAT_JOSS.equals(getPayloadFormat())) {
+	    throw new java.io.InvalidObjectException(
+		"AtomicMarshalledInstance is Java Object Serialization but its payloadFormat is "
+		+ getPayloadFormat() + " -- refused");
+	}
 	useCodebaseAnnotations = arg.get("useCodebaseAnnotations", false);
     }
     

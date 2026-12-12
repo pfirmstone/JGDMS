@@ -167,7 +167,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 		Lease l;
 		final MarshalledInstance ml = mls[i];
 		try {
-		    l = (Lease) ml.get(result.verifyCodebaseIntegrity());
+		    l = ml.get(result.verifyCodebaseIntegrity(), Lease.class);
 		    leases.add(l);
 		} catch (Throwable t) {
 		    // Keep the canonical MarshalledInstance (carries the DER

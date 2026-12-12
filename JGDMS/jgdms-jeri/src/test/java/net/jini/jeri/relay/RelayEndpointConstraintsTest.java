@@ -63,7 +63,7 @@ public class RelayEndpointConstraintsTest {
             RelayEndpointTestRelay.Received got = relay.nextReceived();
             r.abort();
             Object sent = new DerMarshalInputStream(
-                new ByteArrayInputStream(got.constraintBytes)).readObject();
+                new ByteArrayInputStream(got.constraintBytes)).readObject(InvocationConstraints.class);
             Assert.assertEquals(c, sent);
         }
     }

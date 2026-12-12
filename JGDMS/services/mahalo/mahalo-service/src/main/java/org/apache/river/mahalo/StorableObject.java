@@ -149,7 +149,8 @@ public class StorableObject implements java.io.Serializable {
     public Object get() throws RemoteException {
 	try {
 	    if (obj == null)
-		obj = instance.get(false);
+		// Open bound, stated: this store holds no type for the object.
+		obj = instance.get(false, Object.class);
 	    return obj;
 	} catch (RemoteException e) {
 	    if (DEBUG)

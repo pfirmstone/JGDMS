@@ -415,7 +415,7 @@ class Inc3EnumArrayTest {
     @Test
     void enumWireType_format() throws Exception {
         String wt = SchemaGenerator.toWireType(Status.class, Inc3EnumArrayTest.class);
-        assertEquals("enum:au.net.zeus.jgdms.der.object.fixtures.Status", wt);
+        assertEquals("enum", wt, "the enum wire type names no class");
     }
 
     @Test

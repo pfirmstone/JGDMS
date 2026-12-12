@@ -83,7 +83,8 @@ class ValueSerializersDerRoundTripTest {
         }
         try (DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(bos.toByteArray()),
                 new ResolutionContext(loader, false, loader), DerInputLimits.DEFAULT)) {
-            return in.readObject();
+            // typed read: the class the test wrote (an untyped read refuses a record)
+            return in.readObject(o.getClass());
         }
     }
 

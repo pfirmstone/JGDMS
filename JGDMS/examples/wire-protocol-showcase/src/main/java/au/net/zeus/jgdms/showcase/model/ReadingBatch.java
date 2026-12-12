@@ -36,7 +36,7 @@ public final class ReadingBatch {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("readings", List.class),
+            new AtomicSerial.SerialForm("readings", List.class, CalibratedReading.class),
         };
     }
 

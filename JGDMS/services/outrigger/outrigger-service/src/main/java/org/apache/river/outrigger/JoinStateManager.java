@@ -619,7 +619,7 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
                     + "be converted offline.");
             }
             try {
-                entries.add(((MarshalledInstance) o).get(false));
+                entries.add(((MarshalledInstance) o).get(false, Entry.class));
             } catch (IOException e) {
 		logger.log(Level.INFO, "Encountered IOException recovering " +
                     "attribute, dropping attribute", e);

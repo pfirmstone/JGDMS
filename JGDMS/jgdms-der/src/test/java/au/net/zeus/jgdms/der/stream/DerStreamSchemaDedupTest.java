@@ -111,7 +111,7 @@ class DerStreamSchemaDedupTest {
     public static final class RecordListHolder {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
-                new AtomicSerial.SerialForm("items", List.class),
+                new AtomicSerial.SerialForm("items", List.class, VersionedRecord.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, RecordListHolder h) throws IOException {
@@ -178,7 +178,8 @@ class DerStreamSchemaDedupTest {
         DerObjectStreamCodec c = new DerObjectStreamCodec();
         c.initReader(bytes);
         List<Object> out = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) out.add(c.readObject());
+        // Object.class: this helper is shared by 19 tests that read items of unrelated classes, proxies and arrays
+        for (int i = 0; i < count; i++) out.add(c.readObject(Object.class));
         return out;
     }
 
@@ -754,7 +755,7 @@ class DerStreamSchemaDedupTest {
         DerMarshalInputStream in = DerMarshalInputStream.recordLevelCapture(
                 new ByteArrayInputStream(captured),
                 au.net.zeus.jgdms.der.getarg.ResolutionContext.NONE);
-        Greet back = (Greet) in.readObject();
+        Greet back = in.readObject(Greet.class);
         assertEquals("cap", back.greet());
     }
 

@@ -134,7 +134,7 @@ class ClassEvolutionTest {
 
     /** Writes a Sub(7, "x") with {@code from} and reads it with {@code to}; the result is a class of {@code to}. */
     private static Object evolve(Codec c, ClassLoader from, ClassLoader to) throws Exception {
-        Object back = c.read(c.write(sub(from, 7, "x"), from), to);
+        Object back = c.read(c.write(sub(from, 7, "x"), from), to, "evo.Sub");
         assertSame(to, back.getClass().getClassLoader(), "the object must be built from the reader's class");
         return back;
     }
@@ -171,10 +171,12 @@ class ClassEvolutionTest {
 
     @ParameterizedTest
     @EnumSource(Codec.class)
-    void compositionReadsAnOldInheritanceStreamWithoutLoss(Codec c) throws Exception {
-        // v2c is not a Base, it holds one built with new Base(arg): the stack names Base, so Base's own record is read
+    void aComposedClassGetsNoRecordOfItsOwnUnderDer(Codec c) throws Exception {
+        // v2c is not a Base, it holds one built with new Base(arg). Under DER a record for a class outside the
+        // construct class's superclass chain is skipped and the class it names is never loaded (RL-JGDMS-0315),
+        // so Base's a is absent and defaults; JOSS still finds it. Sub's own b is intact either way.
         Object back = evolve(c, v1, v2c);
-        assertEquals(7, a(back));
+        assertEquals(c == Codec.JOSS ? 7 : -1, a(back));
         assertEquals("x", b(back));
     }
 

@@ -1684,7 +1684,11 @@ public class BasicInvocationHandler
 	if (proxy == null || method == null || context == null) {
 	    throw new NullPointerException();
 	}
-	Throwable t = (Throwable) in.readObject();
+	// A typed read where the stream offers one: a value that is not a Throwable is
+	// refused before it is constructed.
+	Throwable t = in instanceof org.apache.river.api.io.AtomicObjectInput
+		? ((org.apache.river.api.io.AtomicObjectInput) in).readObject(Throwable.class)
+		: (Throwable) in.readObject();
 	return postProcessRemoteThrowable(proxy, method, t);
     }
 

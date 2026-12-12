@@ -3773,7 +3773,7 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
 		    ? (MarshalledInstance) o
 		    : new MarshalledInstance((MarshalledObject) o);
 	    try {
-		target = (RemoteEventListener) mi.get(false);
+		target = mi.get(false, RemoteEventListener.class);
 	    } catch (Throwable e) {
 		if (e instanceof Error &&
 		    !(e instanceof LinkageError ||
@@ -4370,7 +4370,7 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
                 MarshalledInstance mi = (el instanceof MarshalledInstance)
                     ? (MarshalledInstance) el
                     : new MarshalledInstance((MarshalledObject) el);
-                attrs.add( (Entry)( mi.get(false) ) );
+                attrs.add( mi.get(false, Entry.class) );
             } catch(Throwable e) {
 	        if (RECOVERY_LOGGER.isLoggable(Levels.HANDLED)) {
                     RECOVERY_LOGGER.log(Levels.HANDLED, 

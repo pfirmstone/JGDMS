@@ -58,7 +58,7 @@ class DerThrowableFormStreamTest {
         Object decoded;
         try (DerMarshalInputStream in =
                 new DerMarshalInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
-            decoded = in.readObject();
+            decoded = in.readFault();
         }
         assertInstanceOf(DerThrowableForm.class, decoded,
                 "the DER decoder must yield the inert carrier, never a rebuilt Throwable");

@@ -474,6 +474,48 @@ public @interface AtomicSerial {
 	}
 
 	/**
+	 * Returns the encoded bytes that the stream carries under {@code name}
+	 * for the calling class when the class's own {@code serialForm()} does
+	 * not declare a parameter of that name, or {@code null}.
+	 * <p>
+	 * A name a class does not declare is not one of its parameters. A stream
+	 * may still carry something under it, for instance from a peer running
+	 * another version of the class. That value is never decoded and nothing
+	 * is constructed from it; a {@code get} for the name returns the default.
+	 * A transparent encoding (DER) makes the complete encoded value available
+	 * here instead, so the class can inspect it if it chooses to. The bytes
+	 * are untrusted input.
+	 * <p>
+	 * An encoding that is not transparent never exposes its bytes: for Java
+	 * serialization streams this always returns {@code null}.
+	 *
+	 * @param name the undeclared name
+	 * @return a copy of the encoded value, or {@code null} if the encoding
+	 *         does not expose it, the name is declared, or nothing was sent
+	 * @throws IOException if the calling class cannot be resolved
+	 * @throws NullPointerException if name is null
+	 */
+	public final byte[] undeclared(String name) throws IOException {
+	    if (name == null) throw new NullPointerException("name");
+	    return undeclaredBytes(callerClass(), name);
+	}
+
+	/**
+	 * Hook for {@link #undeclared(String)}. The default exposes nothing;
+	 * only an implementation over a transparent encoding overrides it.
+	 *
+	 * @param callerClass the resolved {@code @AtomicSerial} caller class
+	 * @param name        the undeclared name
+	 * @return the encoded value, or {@code null}
+	 * @throws IOException if the bytes cannot be produced
+	 */
+	protected byte[] undeclaredBytes(Class<?> callerClass, String name)
+		throws IOException
+	{
+	    return null;
+	}
+
+	/**
 	 * Returns a value INJECTED into this {@code GetArg} by trusted decode code, or
 	 * {@code null} if no value is injected under {@code name} (the default for every
 	 * {@code GetArg} implementation, and the value returned by this base class).
@@ -867,20 +909,144 @@ public @interface AtomicSerial {
      */
     public static final class SerialForm implements Comparable<SerialForm> {
 
+        private static final java.lang.reflect.Type[] NO_TYPE_ARGUMENTS =
+                new java.lang.reflect.Type[0];
+
         private final String name;
         private final Class<?> type;
         private final boolean unshared;
+        private final java.lang.reflect.Type[] typeArguments;
 
         public SerialForm(String name, Class<?> type, boolean unshared) {
-            if (name == null) throw new NullPointerException("name");
-            if (type == null) throw new NullPointerException("type");
-            this.name = name;
-            this.type = type;
-            this.unshared = unshared;
+            this(name, type, unshared, NO_TYPE_ARGUMENTS);
         }
 
         public SerialForm(String name, Class<?> type) {
-            this(name, type, false);
+            this(name, type, false, NO_TYPE_ARGUMENTS);
+        }
+
+        /**
+         * Declares a parameter with type arguments: the element type of a
+         * collection, or the key and value types of a map.
+         * <pre>
+         * new SerialForm("principals", Set.class, X500Principal.class)
+         * new SerialForm("byName", Map.class, String.class, X500Principal.class)
+         * new SerialForm("groups", Set.class, SerialForm.typeOf(List.class, Foo.class))
+         * </pre>
+         * The serial form is the class's serialization contract and its entries
+         * are parameters, like the parameters of a constructor; they are not
+         * fields. A codec takes everything it needs to know about a parameter
+         * from here and never from a Java field of the same name, so a
+         * collection or map parameter must state its type arguments.
+         * {@code Object.class} declares an element that may be of any type.
+         *
+         * @param name the parameter name
+         * @param type the parameter's raw type
+         * @param typeArguments one type for a {@code Collection}, two (key,
+         *        value) for a {@code Map}; each a {@code Class} or a type built
+         *        by {@link #typeOf(Class, java.lang.reflect.Type...)}
+         * @throws NullPointerException if any argument or element is null
+         */
+        public SerialForm(String name, Class<?> type, java.lang.reflect.Type... typeArguments) {
+            this(name, type, false, typeArguments.clone());
+        }
+
+        private SerialForm(String name, Class<?> type, boolean unshared,
+                           java.lang.reflect.Type[] typeArguments) {
+            if (name == null) throw new NullPointerException("name");
+            if (type == null) throw new NullPointerException("type");
+            for (java.lang.reflect.Type t : typeArguments) {
+                if (t == null) throw new NullPointerException("type argument");
+            }
+            this.name = name;
+            this.type = type;
+            this.unshared = unshared;
+            this.typeArguments = typeArguments;
+        }
+
+        /**
+         * A parameterised type for use as a nested type argument, for example
+         * {@code typeOf(List.class, Foo.class)} for {@code List<Foo>}.
+         *
+         * @param rawType the raw type
+         * @param typeArguments its type arguments, at least one
+         * @return a {@link java.lang.reflect.ParameterizedType}
+         * @throws NullPointerException if any argument or element is null
+         * @throws IllegalArgumentException if there are no type arguments
+         */
+        public static java.lang.reflect.Type typeOf(Class<?> rawType,
+                                                    java.lang.reflect.Type... typeArguments) {
+            if (rawType == null) throw new NullPointerException("rawType");
+            java.lang.reflect.Type[] args = typeArguments.clone();
+            if (args.length == 0) throw new IllegalArgumentException("no type arguments");
+            for (java.lang.reflect.Type t : args) {
+                if (t == null) throw new NullPointerException("type argument");
+            }
+            return new Parameterized(rawType, args);
+        }
+
+        /** Returns this parameter's type arguments; empty if it declares none. */
+        public java.lang.reflect.Type[] getTypeArguments() {
+            return typeArguments.clone();
+        }
+
+        /**
+         * Returns the parameter's full declared type: {@link #getType()} when it
+         * declares no type arguments, otherwise a
+         * {@link java.lang.reflect.ParameterizedType} over them.
+         */
+        public java.lang.reflect.Type getGenericType() {
+            return typeArguments.length == 0 ? type : new Parameterized(type, typeArguments);
+        }
+
+        /** An immutable parameterised type: a raw class and its type arguments. */
+        private static final class Parameterized implements java.lang.reflect.ParameterizedType {
+            private final Class<?> raw;
+            private final java.lang.reflect.Type[] args;
+
+            Parameterized(Class<?> raw, java.lang.reflect.Type[] args) {
+                this.raw = raw;
+                this.args = args;
+            }
+
+            @Override
+            public java.lang.reflect.Type[] getActualTypeArguments() {
+                return args.clone();
+            }
+
+            @Override
+            public java.lang.reflect.Type getRawType() {
+                return raw;
+            }
+
+            @Override
+            public java.lang.reflect.Type getOwnerType() {
+                return null;
+            }
+
+            @Override
+            public boolean equals(Object o) {
+                if (!(o instanceof java.lang.reflect.ParameterizedType)) return false;
+                java.lang.reflect.ParameterizedType p = (java.lang.reflect.ParameterizedType) o;
+                return p.getOwnerType() == null && raw.equals(p.getRawType())
+                        && java.util.Arrays.equals(args, p.getActualTypeArguments());
+            }
+
+            @Override
+            public int hashCode() {
+                return raw.hashCode() ^ java.util.Arrays.hashCode(args);
+            }
+
+            @Override
+            public String toString() {
+                StringBuilder sb = new StringBuilder(raw.getName()).append('<');
+                for (int i = 0; i < args.length; i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(args[i] instanceof Class
+                            ? ((Class<?>) args[i]).getName() : args[i].toString());
+                }
+                return sb.append('>').toString();
+            }
         }
 
         /** Returns the name of the field. */

@@ -34,7 +34,7 @@ public final class X500MapHolder {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("byName", Map.class),
+            new AtomicSerial.SerialForm("byName", Map.class, String.class, X500Principal.class),
         };
     }
 

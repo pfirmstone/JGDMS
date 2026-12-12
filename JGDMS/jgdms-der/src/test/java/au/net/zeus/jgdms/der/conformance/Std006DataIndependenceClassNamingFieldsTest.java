@@ -114,16 +114,16 @@ class Std006DataIndependenceClassNamingFieldsTest {
     @Test
     void absentClasses_decodeToNames() throws Exception {
         SchemaChain.Result chain = chainOf(ABSENT_HOLDER,
-                new AtomicSerialFieldDef("colour", "enum:" + ABSENT_ENUM),
+                new AtomicSerialFieldDef("colour", "enum"),
                 new AtomicSerialFieldDef("kind", "java.lang.Class"),
-                new AtomicSerialFieldDef("colours", "array:enum:" + ABSENT_ENUM),
+                new AtomicSerialFieldDef("colours", "array:enum"),
                 new AtomicSerialFieldDef("kinds", "array:java.lang.Class"),
                 new AtomicSerialFieldDef("count", "int"),
                 new AtomicSerialFieldDef("label", "java.lang.String"),
                 new AtomicSerialFieldDef("sizes", "array:int"),
-                new AtomicSerialFieldDef("noColour", "enum:" + ABSENT_ENUM),
+                new AtomicSerialFieldDef("noColour", "enum"),
                 new AtomicSerialFieldDef("noKind", "java.lang.Class"),
-                new AtomicSerialFieldDef("noColours", "array:enum:" + ABSENT_ENUM));
+                new AtomicSerialFieldDef("noColours", "array:enum"));
         byte[] payload = hierarchyOf(List.of(
                 utf8("RED"),
                 utf8("com.example.absent.Kind"),
@@ -141,10 +141,10 @@ class Std006DataIndependenceClassNamingFieldsTest {
         assertEquals(List.of(ABSENT_HOLDER), List.copyOf(fieldMap.keySet()));
         Map<String, Object> f = fieldMap.get(ABSENT_HOLDER);
         assertEquals(10, f.size(), "every schema field is present");
-        assertEquals(new EnumName(ABSENT_ENUM, "RED"), f.get("colour"));
+        assertEquals(new EnumName("RED"), f.get("colour"));
         assertEquals(new ClassName("com.example.absent.Kind"), f.get("kind"));
         assertArrayEquals(
-                new EnumName[] {new EnumName(ABSENT_ENUM, "RED"), null, new EnumName(ABSENT_ENUM, "BLUE")},
+                new EnumName[] {new EnumName("RED"), null, new EnumName("BLUE")},
                 (EnumName[]) f.get("colours"));
         assertArrayEquals(
                 new ClassName[] {new ClassName("com.example.absent.A"), null},
@@ -166,9 +166,9 @@ class Std006DataIndependenceClassNamingFieldsTest {
     @Test
     void presentEnumClass_isNeitherInitialisedNorConsulted() throws Exception {
         SchemaChain.Result chain = chainOf(ABSENT_HOLDER,
-                new AtomicSerialFieldDef("declared", "enum:" + TRIPWIRE_NAME),
-                new AtomicSerialFieldDef("undeclared", "enum:" + TRIPWIRE_NAME),
-                new AtomicSerialFieldDef("several", "array:enum:" + TRIPWIRE_NAME),
+                new AtomicSerialFieldDef("declared", "enum"),
+                new AtomicSerialFieldDef("undeclared", "enum"),
+                new AtomicSerialFieldDef("several", "array:enum"),
                 new AtomicSerialFieldDef("type", "java.lang.Class"),
                 new AtomicSerialFieldDef("types", "array:java.lang.Class"));
         byte[] payload = hierarchyOf(List.of(
@@ -182,9 +182,9 @@ class Std006DataIndependenceClassNamingFieldsTest {
 
         assertFalse(tripwireInitialised,
                 "decodeToFieldMap initialised an enum class named by the schema (STD-006 S3.11)");
-        assertEquals(new EnumName(TRIPWIRE_NAME, "ARMED"), f.get("declared"));
-        assertEquals(new EnumName(TRIPWIRE_NAME, "NO_SUCH_CONSTANT"), f.get("undeclared"));
-        assertArrayEquals(new EnumName[] {new EnumName(TRIPWIRE_NAME, "ARMED")}, (EnumName[]) f.get("several"));
+        assertEquals(new EnumName("ARMED"), f.get("declared"));
+        assertEquals(new EnumName("NO_SUCH_CONSTANT"), f.get("undeclared"));
+        assertArrayEquals(new EnumName[] {new EnumName("ARMED")}, (EnumName[]) f.get("several"));
         assertEquals(new ClassName(TRIPWIRE_NAME), f.get("type"));
         assertArrayEquals(new ClassName[] {new ClassName(TRIPWIRE_NAME)}, (ClassName[]) f.get("types"));
     }
@@ -197,7 +197,7 @@ class Std006DataIndependenceClassNamingFieldsTest {
         byte[] set = ObjectCodec.encodeHierarchy(new EnumRecord("a", Status.ACTIVE), chain);
         Map<String, Object> f = ObjectCodec.decodeToFieldMap(chain, set).get(EnumRecord.class.getName());
         assertEquals("a", f.get("label"));
-        assertEquals(new EnumName(Status.class.getName(), "ACTIVE"), f.get("status"));
+        assertEquals(new EnumName("ACTIVE"), f.get("status"));
 
         byte[] unset = ObjectCodec.encodeHierarchy(new EnumRecord("b", null), chain);
         Map<String, Object> g = ObjectCodec.decodeToFieldMap(chain, unset).get(EnumRecord.class.getName());
@@ -225,7 +225,7 @@ class Std006DataIndependenceClassNamingFieldsTest {
                 hierarchyOf(List.of(DerWriter.writeSequence(List.of(DerWriter.writeInteger(1), NULL))))));
         // An enum constant that is not a UTF8String.
         assertThrows(DerException.class, () -> ObjectCodec.decodeToFieldMap(
-                chainOf(ABSENT_HOLDER, new AtomicSerialFieldDef("e", "enum:" + ABSENT_ENUM)),
+                chainOf(ABSENT_HOLDER, new AtomicSerialFieldDef("e", "enum")),
                 hierarchyOf(List.of(DerWriter.writeInteger(1)))));
         // An unknown wire type.
         assertThrows(DerException.class, () -> ObjectCodec.decodeToFieldMap(
@@ -234,16 +234,24 @@ class Std006DataIndependenceClassNamingFieldsTest {
     }
 
     /**
-     * The object-constructing store is unchanged: it resolves the enum's class, so an absent
-     * class is a decode failure there. (This is what the class-free store exists to avoid.)
+     * The object-constructing store holds an enum as its constant's name too. The wire type
+     * {@code enum} names no class, so the store has none to resolve: the name becomes a
+     * constant only where the receiver's declared type is known ({@code EnumName.resolve}).
+     * A wire type that still names a class ({@code enum:<class>}) is not a wire type at all.
      */
     @Test
-    void constructingPath_stillResolvesTheClass() {
+    void constructingPath_holdsTheNameAndResolvesNoClass() throws Exception {
         AtomicSerialSchemaRecord schema = new AtomicSerialSchemaRecord(ABSENT_HOLDER,
-                List.of(new AtomicSerialFieldDef("colour", "enum:" + ABSENT_ENUM)));
+                List.of(new AtomicSerialFieldDef("colour", "enum")));
         byte[] classSequence = DerWriter.writeSequence(List.of(utf8("RED")));
 
-        DerException e = assertThrows(DerException.class, () -> new DerFieldStore(schema, classSequence));
-        assertTrue(e.getMessage().contains(ABSENT_ENUM), e.getMessage());
+        DerFieldStore store = new DerFieldStore(schema, classSequence);
+        assertEquals(new EnumName("RED"), store.get("colour", (Object) null));
+
+        AtomicSerialSchemaRecord named = new AtomicSerialSchemaRecord(ABSENT_HOLDER,
+                List.of(new AtomicSerialFieldDef("colour", "enum:" + TRIPWIRE_NAME)));
+        assertThrows(DerException.class, () -> new DerFieldStore(named, classSequence));
+        assertFalse(tripwireInitialised,
+                "a wire type naming an enum class must not cause that class to be initialised");
     }
 }

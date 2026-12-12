@@ -45,7 +45,7 @@ public class DerDecodedEndpointTest {
 
     private static final Collection<?> NO_CONTEXT = Collections.unmodifiableCollection(Collections.emptyList());
 
-    private static Object roundTrip(Object o) throws Exception {
+    private static <T> T roundTrip(T o, Class<T> type) throws Exception {
         ClassLoader loader = DerDecodedEndpointTest.class.getClassLoader();
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (DerMarshalOutputStream out = new DerMarshalOutputStream(bos, NO_CONTEXT, loader)) {
@@ -53,7 +53,7 @@ public class DerDecodedEndpointTest {
         }
         try (DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(bos.toByteArray()),
                 new ResolutionContext(loader, false, loader), DerInputLimits.DEFAULT)) {
-            return in.readObject();
+            return in.readObject(type);
         }
     }
 
@@ -75,7 +75,7 @@ public class DerDecodedEndpointTest {
     @Test
     public void aDecodedTcpEndpointIsUsable() throws Exception {
         TcpEndpoint original = TcpEndpoint.getInstance("127.0.0.1", 1);
-        Object decoded = roundTrip(original);
+        Object decoded = roundTrip(original, TcpEndpoint.class);
         assertTrue(decoded instanceof TcpEndpoint);
         assertEquals(original, decoded);
         assertUsable((TcpEndpoint) decoded);
@@ -84,7 +84,7 @@ public class DerDecodedEndpointTest {
     @Test
     public void aDecodedUdsEndpointIsUsable() throws Exception {
         UdsEndpoint original = UdsEndpoint.getInstance("/tmp/jgdms-no-such.sock");
-        Object decoded = roundTrip(original);
+        Object decoded = roundTrip(original, UdsEndpoint.class);
         assertTrue(decoded instanceof UdsEndpoint);
         assertEquals(original, decoded);
         assertUsable((UdsEndpoint) decoded);
@@ -93,7 +93,7 @@ public class DerDecodedEndpointTest {
     @Test
     public void aDecodedHttpEndpointIsUsable() throws Exception {
         HttpEndpoint original = HttpEndpoint.getInstance("127.0.0.1", 1);
-        Object decoded = roundTrip(original);
+        Object decoded = roundTrip(original, HttpEndpoint.class);
         assertTrue(decoded instanceof HttpEndpoint);
         assertEquals(original, decoded);
         assertUsable((HttpEndpoint) decoded);

@@ -259,7 +259,7 @@ class NestedAtomicSerialTest {
 
         // Read
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(streamBytes));
-        Object decoded = in.readObject();
+        Object decoded = in.readObject(OuterWithNested.class);
 
         assertInstanceOf(OuterWithNested.class, decoded,
                 "readObject must return an OuterWithNested");

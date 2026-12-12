@@ -63,12 +63,12 @@ class DerStreamReadAllocationTest {
         for (int i = 0; i < 2; i++) {                       // warm the paths
             DerObjectStreamCodec warm = new DerObjectStreamCodec();
             warm.initReader(stream);
-            warm.readObject();
+            warm.readObject(Bytes.class);
         }
         DerObjectStreamCodec c = new DerObjectStreamCodec();
         c.initReader(stream);
         long before = allocated();
-        Object o = c.readObject();
+        Object o = c.readObject(Bytes.class);
         long used = allocated() - before;
         assertTrue(o instanceof Bytes && ((Bytes) o).b.length == SIZE, "the record decodes");
         return used;

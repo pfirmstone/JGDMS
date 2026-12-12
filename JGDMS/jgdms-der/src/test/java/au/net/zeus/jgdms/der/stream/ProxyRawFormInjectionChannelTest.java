@@ -195,7 +195,7 @@ class ProxyRawFormInjectionChannelTest {
         try {
             DerObjectStreamCodec c = new DerObjectStreamCodec();
             c.initReader(b, null, ResolutionContext.of(loader));
-            return c.readObject();
+            return c.readObject(A.class);
         } finally {
             t.setContextClassLoader(prev);
         }

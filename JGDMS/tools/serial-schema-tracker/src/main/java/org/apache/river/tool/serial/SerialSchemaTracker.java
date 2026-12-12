@@ -130,11 +130,16 @@ public final class SerialSchemaTracker {
         String pendName, pendType;
         FormReader(List<String> out) { super(Opcodes.ASM9); this.out = out; }
         @Override public void visitLdcInsn(Object cst) {
-            if (cst instanceof String)      pendName = (String) cst;
-            else if (cst instanceof Type)   pendType = typeName((Type) cst);
+            // The entry's own type is the FIRST class constant after its name. A SerialForm
+            // entry may go on to list type arguments (new SerialForm("m", Map.class,
+            // String.class, Foo.class)); those are not the parameter's type.
+            if (cst instanceof String)      { pendName = (String) cst; pendType = null; }
+            else if (cst instanceof Type && pendType == null) pendType = typeName((Type) cst);
         }
         @Override public void visitFieldInsn(int op, String owner, String name, String desc) {
-            if (op == Opcodes.GETSTATIC && "TYPE".equals(name)) pendType = primName(owner);
+            if (op == Opcodes.GETSTATIC && "TYPE".equals(name) && pendType == null) {
+                pendType = primName(owner);
+            }
         }
         @Override public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
             if (op == Opcodes.INVOKESPECIAL && "<init>".equals(name)

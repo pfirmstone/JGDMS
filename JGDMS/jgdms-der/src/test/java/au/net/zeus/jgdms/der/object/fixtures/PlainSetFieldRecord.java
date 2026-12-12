@@ -35,7 +35,7 @@ public final class PlainSetFieldRecord {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("items", Set.class),
+            new AtomicSerial.SerialForm("items", Set.class, Integer.class),
         };
     }
 

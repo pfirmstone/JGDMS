@@ -157,8 +157,16 @@ class DecodeAdmissionGateTest {
 
         // Declared Object.class: clause 1 (Object.isAssignableFrom(anything)=true) admits, so the
         // foreign serializer IS constructed here -- the acknowledged residual for broad slots.
-        Object decoded = ObjectCodec.decodeNested(hostile, Object.class, 0, null,
-                ResolutionContext.NONE);
+        // Registered for this test: an unregistered @Serializer is admitted only where the slot
+        // names that very class.
+        Object decoded;
+        au.net.zeus.jgdms.der.serial.DerReplacerTestSupport.register(ProbeValue.class, ForeignSerializer.class);
+        try {
+            decoded = ObjectCodec.decodeNested(hostile, Object.class, 0, null,
+                    ResolutionContext.NONE);
+        } finally {
+            au.net.zeus.jgdms.der.serial.DerReplacerTestSupport.reset();
+        }
         assertTrue(ForeignSerializer.DECODE_CONSTRUCTED.get(),
                 "RESIDUAL: an Object-typed slot is NOT closed by this gate; the serializer's "
                 + "ctor runs (bounded only by the ATOMIC gate + check(GetArg))");

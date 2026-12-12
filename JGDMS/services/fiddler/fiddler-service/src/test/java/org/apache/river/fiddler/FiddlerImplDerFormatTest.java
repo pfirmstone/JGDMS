@@ -448,7 +448,7 @@ public class FiddlerImplDerFormatTest {
         MarshalledInstance mi = regInfo.discoveredRegsMap.get(registrar);
         assertEquals(MarshallingFormat.ATOMIC_DER.getFormat(), payloadFormatOf(mi));
         assertEquals("the marshalled registrar must decode back to an equal instance",
-                registrar, mi.get(false));
+                registrar, mi.get(false, TestRegistrar.class));
     }
 
     // ── Site 3: RegistrationInfo.writeObject/readObject (plain java.io) ────
@@ -528,7 +528,7 @@ public class FiddlerImplDerFormatTest {
         assertEquals(2, marshalled.length);
         for (int i = 0; i < marshalled.length; i++) {
             assertEquals(MarshallingFormat.ATOMIC_DER.getFormat(), payloadFormatOf(marshalled[i]));
-            assertEquals(attrs[i], marshalled[i].get(false));
+            assertEquals(attrs[i], marshalled[i].get(false, TestAttr.class));
         }
 
         Object[] recovered = (Object[]) unmarshalAttributesMethod()

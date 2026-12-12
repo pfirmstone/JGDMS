@@ -32,7 +32,7 @@ public final class SortedMapFieldRecord {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("items", SortedMap.class),
+            new AtomicSerial.SerialForm("items", SortedMap.class, Integer.class, String.class),
         };
     }
 

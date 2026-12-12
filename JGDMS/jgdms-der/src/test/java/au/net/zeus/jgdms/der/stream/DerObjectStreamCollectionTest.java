@@ -55,10 +55,10 @@ class DerObjectStreamCollectionTest {
         return bos.toByteArray();
     }
 
-    private static Object read(byte[] bytes) throws Exception {
+    private static Object read(byte[] bytes, Class<?> expected) throws Exception {
         DerObjectStreamCodec c = new DerObjectStreamCodec();
         c.initReader(bytes);
-        return c.readObject();
+        return c.readObject(expected);
     }
 
     /** The version-octet prefix a fresh stream begins with (a no-write codec drains just that). */
@@ -76,7 +76,7 @@ class DerObjectStreamCollectionTest {
     @Test
     void stream_roundTrip_set_int() throws Exception {
         Set<Integer> v = new HashSet<>(List.of(9, 1, 5));
-        Object back = read(writeColl(v, "set:int"));
+        Object back = read(writeColl(v, "set:int"), Set.class);
         assertEquals(Set.of(1, 5, 9), new HashSet<>((Set<?>) back));
     }
 
@@ -91,7 +91,7 @@ class DerObjectStreamCollectionTest {
     @Test
     void stream_roundTrip_orderedset_isSequencedSet() throws Exception {
         LinkedHashSet<Integer> v = new LinkedHashSet<>(List.of(3, 1, 2));
-        Object back = read(writeColl(v, "orderedset:int"));
+        Object back = read(writeColl(v, "orderedset:int"), SequencedSet.class);
         assertInstanceOf(SequencedSet.class, back);
         assertEquals(List.of(3, 1, 2), new ArrayList<>((Set<?>) back));
     }
@@ -100,7 +100,7 @@ class DerObjectStreamCollectionTest {
     void stream_roundTrip_orderedmap_isSequencedMap() throws Exception {
         LinkedHashMap<Integer, String> v = new LinkedHashMap<>();
         v.put(3, "c"); v.put(1, "a"); v.put(2, "b");
-        Object back = read(writeColl(v, "orderedmap:{int}{java.lang.String}"));
+        Object back = read(writeColl(v, "orderedmap:{int}{java.lang.String}"), SequencedMap.class);
         assertInstanceOf(SequencedMap.class, back);
         assertEquals(List.of(3, 1, 2), new ArrayList<>(((Map<?, ?>) back).keySet()));
     }
@@ -108,7 +108,7 @@ class DerObjectStreamCollectionTest {
     @Test
     void stream_roundTrip_atomicSerialElements() throws Exception {
         Set<IntBox> v = new HashSet<>(List.of(new IntBox(7), new IntBox(3), new IntBox(11)));
-        Object back = read(writeColl(v, "set:@AtomicSerial"));
+        Object back = read(writeColl(v, "set:@AtomicSerial"), Set.class);
         assertEquals(v, new HashSet<>((Set<?>) back));
     }
 

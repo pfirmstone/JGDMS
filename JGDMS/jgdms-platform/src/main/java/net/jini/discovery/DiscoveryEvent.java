@@ -55,7 +55,7 @@ public class DiscoveryEvent extends EventObject {
     public static SerialForm[] serialForm(){
         return new SerialForm[]{
             new SerialForm("regs", ServiceRegistrar[].class),
-            new SerialForm("groups", Map.class)
+            new SerialForm("groups", Map.class, ServiceRegistrar.class, String[].class)
         };
     }
     

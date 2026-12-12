@@ -122,9 +122,9 @@ public class RemoteDiscoveryEvent extends RemoteEvent {
     public static SerialForm[] serialForm(){
         return new SerialForm[]{
             new SerialForm(DISCARDED, Boolean.TYPE),
-            new SerialForm(MARSHALLED_REGS, List.class),
+            new SerialForm(MARSHALLED_REGS, List.class, MarshalledInstance.class),
             new SerialForm(REGS, ServiceRegistrar[].class),
-            new SerialForm(GROUPS, Map.class)
+            new SerialForm(GROUPS, Map.class, ServiceID.class, String[].class)
         };
     }
     
@@ -669,7 +669,7 @@ public class RemoteDiscoveryEvent extends RemoteEvent {
                 /* Success: record the un-marshalled element
                  *          delete the corresponding un-marshalled element
                  */
-                unmarshalledRegs.add( (ServiceRegistrar) marshalledInstance.get(integrity));
+                unmarshalledRegs.add( marshalledInstance.get(integrity, ServiceRegistrar.class));
                 marshalledRegs.remove(i);
             } catch(Throwable e) {
                 exceptions.add(e);

@@ -111,7 +111,7 @@ public class RemoteEventData {
                 "Failed to create server-side remote event");
         RemoteEvent re = null;
         try {
-            re = (RemoteEvent)mi.get(integrity);
+            re = mi.get(integrity, RemoteEvent.class);
         } catch (IOException ioe) {
             throw new ClassNotFoundException(
                 "Failed to create client-side remote event", ioe);

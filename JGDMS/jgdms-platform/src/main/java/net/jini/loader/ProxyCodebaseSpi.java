@@ -73,7 +73,38 @@ public interface ProxyCodebaseSpi {
 	    ClassLoader parentLoader,
 	    ClassLoader verifierLoader,
 	    Collection context) throws IOException, ClassNotFoundException;
-    
+
+    /**
+     * As {@link #resolve(CodebaseAccessor, MarshalledInstance, ClassLoader,
+     * ClassLoader, Collection)}, for a caller that knows the type the proxy
+     * must have.  The implementation must pass {@code type} to the typed
+     * {@link MarshalledInstance#get(ClassLoader, boolean, ClassLoader,
+     * Collection, Class)}, so that the type bounds the class the marshalled
+     * proxy names before that class is constructed, and must return an
+     * instance of {@code type} or throw.  The Atomic DER decoder calls only
+     * this method.
+     *
+     * @param <T> the type the caller expects.
+     * @param bootstrapProxy as for the untyped method.
+     * @param serviceProxy marshalled serviceProxy to be deserialized.
+     * @param parentLoader default loader of the current stream.
+     * @param verifierLoader verifier loader of the current stream.
+     * @param context as for the untyped method.
+     * @param type the type the proxy must have, not null.
+     * @return unmarshalled serviceProxy instance, an instance of {@code type}.
+     * @throws IOException as for the untyped method, or if the unmarshalled
+     *         proxy is not an instance of {@code type}.
+     * @throws ClassNotFoundException as for the untyped method.
+     * @since 4.0
+     */
+    public <T> T resolve(
+	    CodebaseAccessor bootstrapProxy,
+	    MarshalledInstance serviceProxy,
+	    ClassLoader parentLoader,
+	    ClassLoader verifierLoader,
+	    Collection context,
+	    Class<T> type) throws IOException, ClassNotFoundException;
+
     /**
      * Used in modular environments when class visibility is expected to
      * be identical at the local and remote endpoints.

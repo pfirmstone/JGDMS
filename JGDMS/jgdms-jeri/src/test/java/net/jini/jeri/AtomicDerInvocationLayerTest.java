@@ -331,7 +331,7 @@ public class AtomicDerInvocationLayerTest {
 
         // B2: the dispatcher admits the whole stream between checkAccess and unmarshalArguments; do the same here
         ((org.apache.river.api.io.AtomicObjectInput) in).admitStream();
-        Object decoded = in.readObject();
+        Object decoded = ((DerMarshalInputStream) in).readObject(Point.class);
         Assert.assertTrue("decoded object must be a Point", decoded instanceof Point);
 
         Point decodedPoint = (Point) decoded;

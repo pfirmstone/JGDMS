@@ -209,7 +209,7 @@ class DerObjectStreamTest {
     void roundTrip_atomicSerial_flat() throws Exception {
         VersionedRecord orig = new VersionedRecord(42, "label-val", "extra-val");
         byte[] bytes = encode(out -> out.writeObject(orig));
-        Object result = decode(bytes, in -> in.readObject());
+        Object result = decode(bytes, in -> in.readObject(VersionedRecord.class));
         assertInstanceOf(VersionedRecord.class, result);
         assertEquals(orig, result);
     }
@@ -264,8 +264,8 @@ class DerObjectStreamTest {
         // (2) No aliasing: each occurrence deserializes to its own validated copy.
         VersionedRecord[] r = new VersionedRecord[2];
         decode(sameInstanceTwice, in -> {
-            r[0] = (VersionedRecord) in.readObject();
-            r[1] = (VersionedRecord) in.readObject();
+            r[0] = in.readObject(VersionedRecord.class);
+            r[1] = in.readObject(VersionedRecord.class);
             return null;
         });
         assertEquals(v, r[0]);
@@ -291,7 +291,7 @@ class DerObjectStreamTest {
 
         long readHash = decode(bytes, in -> {
             long h = in.readLong();
-            Object a1 = in.readObject();
+            Object a1 = in.readObject(VersionedRecord.class);
             int a2 = in.readInt();
             assertEquals(arg1, a1, "arg1 mismatch");
             assertEquals(arg2, a2, "arg2 mismatch");
@@ -405,9 +405,12 @@ class DerObjectStreamTest {
     void readObjectTyped_rejectsTypeMismatch() throws Exception {
         byte[] bytes = encode(out -> out.writeObject(new VersionedRecord(1, "a", "b")));
         try (DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(bytes))) {
-            assertThrows(java.io.InvalidObjectException.class,
+            IOException e = assertThrows(IOException.class,
                     () -> in.readObject(String.class),
                     "decoding a VersionedRecord as String must be rejected (type gate)");
+            assertTrue(e.getMessage().contains("record refused")
+                            && e.getMessage().contains("is not admissible where the reader expects"),
+                    "the refusal must come before construction: " + e.getMessage());
         }
     }
 

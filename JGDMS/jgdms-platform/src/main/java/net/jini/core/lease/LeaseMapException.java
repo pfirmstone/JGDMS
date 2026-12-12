@@ -63,7 +63,7 @@ public class LeaseMapException extends LeaseException {
     
     public static SerialForm[] serialForm(){
         return new SerialForm[]{
-            new SerialForm("exceptionMap", Map.class)
+            new SerialForm("exceptionMap", Map.class, Lease.class, Throwable.class)
         };
     }
     

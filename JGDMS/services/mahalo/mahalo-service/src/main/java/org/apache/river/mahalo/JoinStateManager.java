@@ -767,7 +767,7 @@ class JoinStateManager extends LogHandler {
                 MarshalledInstance mi = (o instanceof MarshalledInstance)
                         ? (MarshalledInstance) o
                         : new MarshalledInstance((MarshalledObject) o);
-                entries.add(mi.get(false));
+                entries.add(mi.get(false, Entry.class));
             } catch (IOException e) {
                 if(initlogger.isLoggable(Levels.HANDLED)) {
 	            initlogger.log(Levels.HANDLED,

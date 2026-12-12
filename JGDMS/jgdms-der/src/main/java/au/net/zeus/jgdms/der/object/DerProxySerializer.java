@@ -171,8 +171,36 @@ class DerProxySerializer implements Resolve {
         return ctx;
     }
 
+    /**
+     * Refuses. The carrier resolves to a proxy whose class the peer chooses, so it is resolved
+     * only with the type its slot declares: {@link #readResolve(Class)}, reached through
+     * {@link ObjectCodec#resolveAs}. A caller that resolves it with no type would unmarshal
+     * the carried proxy with nothing bounding its class.
+     */
     @Override
     public Object readResolve() throws ObjectStreamException {
+        throw new InvalidObjectException("DerProxySerializer: a proxy carrier is resolved only "
+                + "with the type its slot declares -- refused");
+    }
+
+    /**
+     * Rebuilds the bootstrap proxy and has the provider unmarshal the carried proxy as an
+     * {@code expected}: that type bounds the class the carried {@link MarshalledInstance}
+     * names before it is constructed (a typed {@code get}).
+     *
+     * @param expected the type the slot declares, never {@code null}; {@code Object} bounds
+     *                 nothing
+     */
+    Object readResolve(Class<?> expected) throws ObjectStreamException {
+        java.util.Objects.requireNonNull(expected, "expected");
+        // The carried proxy is unmarshalled by the codec its instance names. Only DER applies
+        // this decoder's admission rules, so an instance in any other format is refused here
+        // whatever context it was decoded in.
+        if (!serviceProxy.isNull()
+                && !MarshallingFormat.ATOMIC_DER.getFormat().equals(serviceProxy.getPayloadFormat())) {
+            throw new InvalidObjectException("DerProxySerializer: the carried proxy is marshalled as "
+                    + serviceProxy.getPayloadFormat() + ", not Atomic DER -- refused");
+        }
         try {
             // serviceProxy.get(...) (via the provider) requires a non-null context; the decoded
             // carrier's context may be null (DerGetArg.getObjectStreamContext() carries only the
@@ -181,7 +209,7 @@ class DerProxySerializer implements Resolve {
             CodebaseAccessor bootstrap = (CodebaseAccessor) Proxy.newProxyInstance(
                     bootstrapLoader(defaultLoader), BOOTSTRAP_PROXY_INTERFACES, handler);
             return getProvider(defaultLoader)
-                    .resolve(bootstrap, serviceProxy, defaultLoader, verifierLoader, ctx);
+                    .resolve(bootstrap, serviceProxy, defaultLoader, verifierLoader, ctx, expected);
         } catch (IOException | ClassNotFoundException | RuntimeException e) {
             InvalidObjectException ioe = new InvalidObjectException("DER proxy resolution failed: " + e);
             ioe.initCause(e);
@@ -263,6 +291,13 @@ class DerProxySerializer implements Resolve {
                                   ClassLoader parentLoader, ClassLoader verifierLoader, Collection context)
                     throws IOException, ClassNotFoundException {
                 return smartProxy.get(parentLoader, true, verifierLoader, context);
+            }
+            @Override
+            public <T> T resolve(CodebaseAccessor bootstrapProxy, MarshalledInstance smartProxy,
+                                 ClassLoader parentLoader, ClassLoader verifierLoader,
+                                 Collection context, Class<T> type)
+                    throws IOException, ClassNotFoundException {
+                return smartProxy.get(parentLoader, true, verifierLoader, context, type);
             }
             @Override
             public boolean substitute(Class serviceClass, ClassLoader streamLoader) {

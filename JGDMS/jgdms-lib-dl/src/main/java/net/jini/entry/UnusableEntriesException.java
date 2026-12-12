@@ -63,8 +63,8 @@ public class UnusableEntriesException extends AtomicException {
 
     public static SerialForm[] serialForm() {
         return new SerialForm[] {
-            new SerialForm("entries", Collection.class),
-            new SerialForm("exceptions", Collection.class)
+            new SerialForm("entries", Collection.class, Entry.class),
+            new SerialForm("exceptions", Collection.class, UnusableEntryException.class)
         };
     }
 

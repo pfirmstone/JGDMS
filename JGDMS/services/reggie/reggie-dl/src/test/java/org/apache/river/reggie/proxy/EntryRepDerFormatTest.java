@@ -236,7 +236,8 @@ public class EntryRepDerFormatTest {
         PayloadEntry entry = new PayloadEntry(payload);
         EntryRep rep = repFor(entry, true);
         MarshalledInstance instance = wrappedField(rep);
-        Object decoded = instance.get(false);
+        // typed: the no-type get refuses a record (CL-LATTICE-0043)
+        Object decoded = instance.get(false, Payload.class);
         assertEquals("DER-tagged instance must decode back to the original value",
             payload, decoded);
     }

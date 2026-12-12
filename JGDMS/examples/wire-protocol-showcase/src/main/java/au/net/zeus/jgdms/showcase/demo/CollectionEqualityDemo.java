@@ -88,7 +88,7 @@ public final class CollectionEqualityDemo {
     public static final class StationRoster {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
-                new AtomicSerial.SerialForm("stationNames", Set.class),
+                new AtomicSerial.SerialForm("stationNames", Set.class, String.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, StationRoster o) throws IOException {
@@ -112,7 +112,7 @@ public final class CollectionEqualityDemo {
     public static final class MaintenanceLog {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
-                new AtomicSerial.SerialForm("entries", List.class),
+                new AtomicSerial.SerialForm("entries", List.class, String.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, MaintenanceLog o) throws IOException {
@@ -136,7 +136,7 @@ public final class CollectionEqualityDemo {
     public static final class SensorSerialNumbers {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
-                new AtomicSerial.SerialForm("serialByStation", Map.class),
+                new AtomicSerial.SerialForm("serialByStation", Map.class, String.class, Long.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, SensorSerialNumbers o) throws IOException {
@@ -167,7 +167,7 @@ public final class CollectionEqualityDemo {
     public static final class PatrolRoute {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
-                new AtomicSerial.SerialForm("waypoints", LinkedHashSet.class),
+                new AtomicSerial.SerialForm("waypoints", LinkedHashSet.class, String.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, PatrolRoute o) throws IOException {

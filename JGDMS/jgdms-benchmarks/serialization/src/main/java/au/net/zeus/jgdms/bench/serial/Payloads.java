@@ -173,7 +173,7 @@ public final class Payloads {
     @AtomicSerial
     public static final class Batch {
         public static SerialForm[] serialForm() {
-            return new SerialForm[] { new SerialForm("items", List.class) };
+            return new SerialForm[] { new SerialForm("items", List.class, Record.class) };
         }
         public static void serialize(PutArg arg, Batch b) throws IOException {
             arg.put("items", b.items);

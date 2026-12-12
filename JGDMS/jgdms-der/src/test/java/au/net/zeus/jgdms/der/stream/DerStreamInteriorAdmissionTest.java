@@ -72,8 +72,8 @@ class DerStreamInteriorAdmissionTest {
                 new AtomicSerial.SerialForm("str", String.class), new AtomicSerial.SerialForm("bytes", byte[].class),
                 new AtomicSerial.SerialForm("color", Color.class), new AtomicSerial.SerialForm("cls", Class.class),
                 new AtomicSerial.SerialForm("ints", int[].class), new AtomicSerial.SerialForm("strs", String[].class),
-                new AtomicSerial.SerialForm("set", Set.class), new AtomicSerial.SerialForm("list", List.class),
-                new AtomicSerial.SerialForm("map", Map.class),
+                new AtomicSerial.SerialForm("set", Set.class, String.class), new AtomicSerial.SerialForm("list", List.class, Integer.class),
+                new AtomicSerial.SerialForm("map", Map.class, String.class, Integer.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, Wide w) throws IOException {
@@ -113,7 +113,7 @@ class DerStreamInteriorAdmissionTest {
     public static final class Lazy {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
-                new AtomicSerial.SerialForm("n", int.class), new AtomicSerial.SerialForm("set", Set.class),
+                new AtomicSerial.SerialForm("n", int.class), new AtomicSerial.SerialForm("set", Set.class, String.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, Lazy w) throws IOException {
@@ -165,7 +165,8 @@ class DerStreamInteriorAdmissionTest {
             DerObjectStreamCodec c = new DerObjectStreamCodec();
             c.initReader(stream);
             while (c.available() > 0) {
-                c.readObject();
+                // Object.class: this helper deliberately reads items of unrelated classes (Wide, Lazy, Holder, MapHolder)
+                c.readObject(Object.class);
             }
             return null;
         } catch (Throwable t) {
@@ -607,7 +608,7 @@ class DerStreamInteriorAdmissionTest {
     @AtomicSerial
     public static final class MapHolder {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class, Wide.class, Integer.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, MapHolder h) throws IOException {
             arg.put("items", h.items);
@@ -625,7 +626,7 @@ class DerStreamInteriorAdmissionTest {
     @AtomicSerial
     public static final class Holder {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class, Wide.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, Holder h) throws IOException {
             arg.put("items", h.items);

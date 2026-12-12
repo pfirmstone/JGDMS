@@ -976,7 +976,7 @@ class RegistrarImpl implements Registrar, ProxyAccessor, ServerProxyTrust, Start
 	    MarshalledInstance mi = arg.get("listener", null, MarshalledInstance.class);
 	    if (mi == null) return null;
 	    try {
-		return (RemoteEventListener) mi.get(false);
+		return mi.get(false, RemoteEventListener.class);
 	    } catch (Throwable e) {
 		if (e instanceof Error &&
 		    ThrowableConstants.retryable(e) == ThrowableConstants.BAD_OBJECT)
@@ -1098,7 +1098,7 @@ class RegistrarImpl implements Registrar, ProxyAccessor, ServerProxyTrust, Start
 	    stream.defaultReadObject();
 	    MarshalledInstance mi = (MarshalledInstance) stream.readObject();
 	    try {
-		listener = (RemoteEventListener) mi.get(false);
+		listener = mi.get(false, RemoteEventListener.class);
 	    } catch (Throwable e) {
 		if (e instanceof Error &&
 		    ThrowableConstants.retryable(e) ==
@@ -4522,7 +4522,7 @@ class RegistrarImpl implements Registrar, ProxyAccessor, ServerProxyTrust, Start
 	MarshalledInstance mi = null;
 	while ((mi = (MarshalledInstance) in.readObject()) != null) {
 	    try {
-		attributes.add((Entry) mi.get(false));
+		attributes.add(mi.get(false, Entry.class));
 	    } catch (Throwable e) {
 		if (e instanceof Error &&
 		    ThrowableConstants.retryable(e) ==
@@ -4567,7 +4567,7 @@ class RegistrarImpl implements Registrar, ProxyAccessor, ServerProxyTrust, Start
 	MarshalledInstance mi;
 	while ((mi = (MarshalledInstance) in.readObject()) != null) {
 	    try {
-		l.add((LookupLocator) mi.get(false));
+		l.add(mi.get(false, LookupLocator.class));
 	    } catch (Throwable e) {
 		if (e instanceof Error &&
 		    ThrowableConstants.retryable(e) ==

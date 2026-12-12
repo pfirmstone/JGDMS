@@ -105,9 +105,10 @@ final class Variants {
             return b.toByteArray();
         }
 
-        Object read(byte[] bytes, ClassLoader l) throws Exception {
+        /** Reads one object as {@code className} loaded by {@code l}: a typed read, as an untyped one refuses a record. */
+        Object read(byte[] bytes, ClassLoader l, String className) throws Exception {
             try (ObjectInput in = in(bytes, l)) {
-                return in.readObject();
+                return ((org.apache.river.api.io.AtomicObjectInput) in).readObject(l.loadClass(className));
             }
         }
     }

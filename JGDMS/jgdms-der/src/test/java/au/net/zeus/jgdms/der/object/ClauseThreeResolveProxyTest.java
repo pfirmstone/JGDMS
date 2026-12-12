@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -71,20 +72,23 @@ class ClauseThreeResolveProxyTest {
     // =========================================================================
 
     @Test
-    void clauseThreeAdmitsButResolvedValueCannotMasqueradeAsDeclaredType() throws Exception {
+    void aResolveClassIsRefusedWhereItsDeclaredReturnTypeDoesNotFit() throws Exception {
         byte[] wire = ObjectCodec.encodeNested(new ResolveOnlyProbe(), "x", 0);
 
-        // Declared X500Principal; wire leaf ResolveOnlyProbe (Resolve, no @Serializer): clause 3
-        // admits (ctor runs = residual), readResolve yields a ProbeValue.
-        Object decoded = ObjectCodec.decodeNested(wire, X500Principal.class, 0, null,
-                ResolutionContext.NONE);
-        assertTrue(ResolveOnlyProbe.DECODE_CONSTRUCTED.get(),
-                "clause 3 admits a Resolve proxy -> its ctor runs (documented residual)");
-        // BOUNDED: the resolved value is NOT an X500Principal, so the outer caller's
-        // arg.get(name, X500Principal.class) cast rejects it -- it cannot populate the slot.
-        assertFalse(decoded instanceof X500Principal,
-                "a clause-3 value must not be able to masquerade as the declared slot type");
-        assertInstanceOf(ProbeValue.class, decoded);
+        // Declared X500Principal; wire leaf ResolveOnlyProbe (Resolve, no @Serializer) whose
+        // readResolve() is declared to return Object: the declared return type bounds nothing, so
+        // the class is refused BEFORE its constructor runs (it used to be admitted and fail only
+        // at the caller's cast).
+        Throwable t = assertThrows(Throwable.class, () ->
+                ObjectCodec.decodeNested(wire, X500Principal.class, 0, null, ResolutionContext.NONE));
+        StringBuilder all = new StringBuilder();
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            all.append(c.getMessage()).append(" | ");
+        }
+        assertTrue(all.toString().contains("is not admissible into a nested slot declared"),
+                all.toString());
+        assertFalse(ResolveOnlyProbe.DECODE_CONSTRUCTED.get(),
+                "the Resolve class's constructor must not have run");
     }
 
     @Test

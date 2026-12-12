@@ -33,21 +33,21 @@ import org.junit.Test;
  */
 public class RelayEndpointSerialTest {
 
-    private static Object roundTrip(Object o) throws Exception {
+    private static <T> T roundTrip(Object o, Class<T> type) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (DerMarshalOutputStream out = new DerMarshalOutputStream(bos)) {
             out.writeObject(o);
         }
         try (DerMarshalInputStream in = new DerMarshalInputStream(
                  new ByteArrayInputStream(bos.toByteArray()))) {
-            return in.readObject();
+            return in.readObject(type);
         }
     }
 
     @Test
     public void derRoundTrip() throws Exception {
         RelayEndpoint ep = RelayEndpoint.getInstance("d-1.x_y");
-        Object decoded = roundTrip(ep);
+        Object decoded = roundTrip(ep, RelayEndpoint.class);
         Assert.assertTrue(decoded instanceof RelayEndpoint);
         Assert.assertNotSame(ep, decoded);
         Assert.assertEquals(ep, decoded);
@@ -59,7 +59,7 @@ public class RelayEndpointSerialTest {
         Uuid id = UuidFactory.create(0x0123456789abcdefL, 0xfedcba9876543210L);
         BasicObjectEndpoint boe = new BasicObjectEndpoint(
             RelayEndpoint.getInstance("dest42"), id, false);
-        Object decoded = roundTrip(boe);
+        Object decoded = roundTrip(boe, BasicObjectEndpoint.class);
         Assert.assertTrue(decoded instanceof BasicObjectEndpoint);
         Assert.assertEquals(boe, decoded);
         Assert.assertEquals(RelayEndpoint.getInstance("dest42"),

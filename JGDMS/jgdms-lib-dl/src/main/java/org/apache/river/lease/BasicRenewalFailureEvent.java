@@ -180,7 +180,7 @@ public class BasicRenewalFailureEvent extends RenewalFailureEvent {
      */
     public Lease getLease() throws IOException, ClassNotFoundException {
 	if (lease == null) {
-	    lease = (Lease) marshalledLease.get(verifyCodebaseIntegrity);
+	    lease = marshalledLease.get(verifyCodebaseIntegrity, Lease.class);
 	}
 	return lease;
     };
@@ -215,7 +215,7 @@ public class BasicRenewalFailureEvent extends RenewalFailureEvent {
 
 	if (throwable == null) {
 	    throwable =
-		(Throwable) marshalledThrowable.get(verifyCodebaseIntegrity);
+		marshalledThrowable.get(verifyCodebaseIntegrity, Throwable.class);
 	}
 
 	return throwable;

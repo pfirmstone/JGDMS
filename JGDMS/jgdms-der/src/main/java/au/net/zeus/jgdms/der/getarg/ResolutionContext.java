@@ -51,8 +51,9 @@ public record ResolutionContext(ClassLoader defaultLoader,
                                 String requiredPayloadFormat) {
 
     /**
-     * A context with no required payload format: nested {@code MarshalledInstance} payloads are
-     * accepted in whatever format their wire form names.
+     * A context that names no required payload format. The decoder then requires its own
+     * format, DER, of every nested {@code MarshalledInstance} (see
+     * {@code DerGetArg.requiredPayloadFormat()}).
      */
     public ResolutionContext(ClassLoader defaultLoader,
                              boolean verifyCodebaseIntegrity,
@@ -63,7 +64,8 @@ public record ResolutionContext(ClassLoader defaultLoader,
     /**
      * This context with the payload format that every nested {@code MarshalledInstance}
      * unmarshalled from this decode must carry (the call's required {@code MarshallingFormat}),
-     * or {@code null} for none. The format named on the wire is never what decides.
+     * or {@code null} to leave it to the decoder, which then requires DER. The format named on
+     * the wire is never what decides.
      */
     public ResolutionContext withRequiredPayloadFormat(String format) {
         return new ResolutionContext(defaultLoader, verifyCodebaseIntegrity, verifierLoader, format);

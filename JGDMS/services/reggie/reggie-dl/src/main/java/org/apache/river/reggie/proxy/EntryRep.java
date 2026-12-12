@@ -298,7 +298,8 @@ public final class EntryRep implements Cloneable {
 		Field rf = f.field;
 		try {
 		    if (val != null)
-			val = ((MarshalledInstance) val).get(integrity);
+			// The entry's own field type bounds the class the bytes name.
+			val = ((MarshalledInstance) val).get(integrity, rf.getType());
 		    rf.set(entry, val);
 		} catch (Throwable e) {
 		    if (e instanceof IllegalArgumentException) {
@@ -337,7 +338,11 @@ public final class EntryRep implements Cloneable {
 		Object val = flds.get(i);
 		if (val instanceof MarshalledInstance) {
 		    try {
-			val = ((MarshalledInstance) val).get(integrity);
+			// The declared wire field type bounds the class the bytes
+			// name; a primitive is carried boxed, so it bounds nothing.
+			Class<?> bound = wireFields[i].getType();
+			if (bound.isPrimitive()) bound = Object.class;
+			val = ((MarshalledInstance) val).get(integrity, bound);
 		    } catch (Throwable e) {
 			RegistrarProxy.handleException(e);
 			val = null;

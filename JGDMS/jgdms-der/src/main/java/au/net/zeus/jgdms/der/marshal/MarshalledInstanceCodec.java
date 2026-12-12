@@ -46,8 +46,9 @@ import net.jini.io.context.DeserializationCompletion;
  *
  * <h2>Three decoding cases (S3.9)</h2>
  * <p>
- * In all three cases the payload is decoded using the embedded chain (never the
- * receiver's current {@code serialForm()}):
+ * In all three cases the payload is laid out by the embedded chain. The receiver's own
+ * {@code serialForm()} parameters decide which of the transmitted fields are decoded, and
+ * admit each against the receiver's declaration ({@code ObjectCodec.buildStores}):
  * <dl>
  *   <dt><b>Case (a)</b> -- schema digest matches code.</dt>
  *   <dd>{@code schemaDigest} in the record equals the digest computed from the
@@ -56,9 +57,8 @@ import net.jini.io.context.DeserializationCompletion;
  *
  *   <dt><b>Case (b)</b> -- embedded schema has MORE fields than the receiver knows.</dt>
  *   <dd>The sender was newer than the receiver. The embedded schema carries fields
- *       that the receiver's constructor never requests via {@code arg.get()}. Those
- *       fields are decoded and stored in {@code GetArg} but silently discarded after
- *       construction. No error occurs. Backward-compatibility: new data, old code.</dd>
+ *       that the receiver's serial form does not declare. Those fields are kept as raw
+ *       bytes and never decoded. No error occurs. Backward-compatibility: new data, old code.</dd>
  *
  *   <dt><b>Case (c)</b> -- embedded schema has FEWER fields than the receiver expects.</dt>
  *   <dd>The receiver was updated after the data was serialised. The receiver's
@@ -80,7 +80,8 @@ import net.jini.io.context.DeserializationCompletion;
  * {@link ObjectCodec#decodeHierarchy(Class, SchemaChain.Result, byte[])} with the
  * <em>embedded chain</em> as the second argument. This means the {@link
  * au.net.zeus.jgdms.der.getarg.DerFieldStore} per class is populated from the
- * embedded schema's field list -- never from the receiver's {@code serialForm()}.
+ * embedded schema's field list, restricted to the parameters the receiver's own
+ * {@code serialForm()} declares.
  * The receiver's constructor then issues {@code arg.get(name, default)} calls; each
  * either finds a value in the store (data was present in the payload) or returns the
  * declared default (data was absent from the embedded schema). The store silently
@@ -156,15 +157,16 @@ public final class MarshalledInstanceCodec {
      *       The embedded schema builds the per-class {@link
      *       au.net.zeus.jgdms.der.getarg.DerFieldStore}s. The receiver's
      *       {@code (GetArg)} constructor then calls {@code arg.get()} for the fields
-     *       it knows; extra embedded-only fields sit in the store unrequested; absent
+     *       it knows; an embedded field the receiver does not declare is kept as raw bytes and never decoded; absent
      *       fields return their {@code get(name, default)} defaults.</li>
      *   <li>Return the constructed object together with the detected
      *       {@link SchemaCase}.</li>
      * </ol>
      *
-     * <p>The receiver's {@code serialForm()} is <b>never</b> used to build
-     * {@code DerFieldStore}s -- it is only queried to compute the digest for
-     * schema-match detection (step 2).
+     * <p>The receiver's {@code serialForm()} is queried to compute the digest for
+     * schema-match detection (step 2), and its parameters decide which transmitted
+     * fields are decoded and admit each before construction
+     * ({@code ObjectCodec.buildStores}).
      *
      * @param <T>            the expected return type
      * @param rec            the {@code MarshalledInstanceRecord} to decode
@@ -239,9 +241,32 @@ public final class MarshalledInstanceCodec {
             DeserializationCompletion decodeUnit,
             ResolutionContext resolution)
             throws DerException, IOException, ClassNotFoundException {
+        return decodeMarshalledInstance(rec, receiverClass, verifiedChain, decodeUnit, resolution,
+                ObjectCodec::checkPermittedBeforeLocalSchema);
+    }
+
+    /**
+     * Testable seam: the gate that runs before the local schema is read is passed in, so a
+     * test can refuse a class without installing a process-wide {@link SecurityManager}.
+     * Production code always passes {@link ObjectCodec#checkPermittedBeforeLocalSchema(Class)}.
+     */
+    static <T> Result<T> decodeMarshalledInstance(
+            MarshalledInstanceRecord rec,
+            Class<T> receiverClass,
+            SchemaChain.Result verifiedChain,
+            DeserializationCompletion decodeUnit,
+            ResolutionContext resolution,
+            java.util.function.Consumer<Class<?>> gateBeforeLocalSchema)
+            throws DerException, IOException, ClassNotFoundException {
 
         Objects.requireNonNull(rec,           "rec");
         Objects.requireNonNull(receiverClass, "receiverClass");
+
+        // The local schema is consulted below (generateChain / verifiedLocalChain), which
+        // invokes serialForm() and so initialises receiverClass and its @AtomicSerial
+        // ancestors. A class the ATOMIC gate refuses must not be initialised, so the gate
+        // comes first. It runs again, on everything about to be constructed, in ObjectCodec.
+        gateBeforeLocalSchema.accept(receiverClass);
 
         if (verifiedChain != null) {
             if (!Arrays.equals(verifiedChain.leafDigest(), rec.schemaDigest())) {
@@ -305,8 +330,9 @@ public final class MarshalledInstanceCodec {
         }
 
         // Step 3: ALWAYS decode using the embedded chain (S7.8 normative).
-        // The embedded schema builds the DerFieldStores; the receiver's serialForm()
-        // is never consulted for decoding.
+        // The embedded schema drives the decode. The receiver's own serialForm() parameters
+        // decide which transmitted fields are decoded at all and admit each against the
+        // receiver's declaration, before construction (ObjectCodec.buildStores).
         T object = ObjectCodec.decodeHierarchy(
                 receiverClass,
                 embeddedChain,

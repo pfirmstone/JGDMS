@@ -70,9 +70,10 @@ class DerMarshalInputStreamAbortTest {
         AtomicInteger fired = new AtomicInteger();
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(goodGoodBad()));
         in.registerValidation(fired::incrementAndGet, 0);
-        assertNotNull(in.readObject());
-        assertNotNull(in.readObject());
-        assertThrows(IOException.class, in::readObject, "the third item must be rejected");
+        assertNotNull(in.readObject(VersionedRecord.class));
+        assertNotNull(in.readObject(VersionedRecord.class));
+        assertThrows(IOException.class, () -> in.readObject(DerStreamAdmissionCharacterisationTest.Counted.class),
+                "the third item must be rejected");
         in.close();
         assertEquals(0, fired.get(), "a failed decode unit must not run its completion callbacks on close");
     }
@@ -82,9 +83,9 @@ class DerMarshalInputStreamAbortTest {
         AtomicInteger fired = new AtomicInteger();
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(goodGoodBad()));
         in.registerValidation(fired::incrementAndGet, 0);
-        in.readObject();
-        in.readObject();
-        assertThrows(IOException.class, in::readObject);
+        in.readObject(VersionedRecord.class);
+        in.readObject(VersionedRecord.class);
+        assertThrows(IOException.class, () -> in.readObject(DerStreamAdmissionCharacterisationTest.Counted.class));
         in.endDecodeUnit();
         in.close();
         assertEquals(0, fired.get());
@@ -95,7 +96,7 @@ class DerMarshalInputStreamAbortTest {
         AtomicInteger fired = new AtomicInteger();
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(goodGood()));
         in.registerValidation(fired::incrementAndGet, 0);
-        in.readObject();
+        in.readObject(VersionedRecord.class);
         // the next item is an @AtomicSerial record, not a BOOLEAN: a malformed positional read
         assertThrows(IOException.class, in::readBoolean);
         in.close();
@@ -105,9 +106,9 @@ class DerMarshalInputStreamAbortTest {
     @Test
     void registrationAfterAbortIsRefused() throws Exception {
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(goodGoodBad()));
-        in.readObject();
-        in.readObject();
-        assertThrows(IOException.class, in::readObject);
+        in.readObject(VersionedRecord.class);
+        in.readObject(VersionedRecord.class);
+        assertThrows(IOException.class, () -> in.readObject(DerStreamAdmissionCharacterisationTest.Counted.class));
         assertThrows(NotActiveException.class, () -> in.registerValidation(() -> { }, 0));
         in.close();
     }
@@ -117,8 +118,8 @@ class DerMarshalInputStreamAbortTest {
         AtomicInteger fired = new AtomicInteger();
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(goodGood()));
         in.registerValidation(fired::incrementAndGet, 0);
-        in.readObject();
-        in.readObject();
+        in.readObject(VersionedRecord.class);
+        in.readObject(VersionedRecord.class);
         in.endDecodeUnit();
         assertEquals(1, fired.get());
         in.close();
@@ -130,8 +131,8 @@ class DerMarshalInputStreamAbortTest {
         AtomicInteger fired = new AtomicInteger();
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(goodGood()));
         in.registerValidation(fired::incrementAndGet, 0);
-        in.readObject();
-        in.readObject();
+        in.readObject(VersionedRecord.class);
+        in.readObject(VersionedRecord.class);
         in.close();
         assertEquals(1, fired.get(), "the defensive close() flush for a unit that did not fail is kept");
     }

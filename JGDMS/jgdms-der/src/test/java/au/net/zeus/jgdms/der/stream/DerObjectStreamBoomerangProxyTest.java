@@ -167,7 +167,7 @@ class DerObjectStreamBoomerangProxyTest {
         try {
             DerObjectStreamCodec c = new DerObjectStreamCodec();
             c.initReader(b, null, ResolutionContext.of(loader));
-            return c.readObject();
+            return c.readObject(Greeter.class);
         } finally {
             thread.setContextClassLoader(prevTccl);
         }

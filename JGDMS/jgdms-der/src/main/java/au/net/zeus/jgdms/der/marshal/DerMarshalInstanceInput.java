@@ -180,7 +180,18 @@ public final class DerMarshalInstanceInput implements MarshalInstanceInput, Atom
             // no schema-chain dedup productions; canonical record-level form only.
             DerMarshalInputStream in = DerMarshalInputStream.recordLevelCapture(
                     new ByteArrayInputStream(payloadBytes), resolution);
+            if (type == null) {
+                @SuppressWarnings("unchecked")
+                T untyped = (T) in.readObject();
+                return untyped;
+            }
             return in.readObject(type);
+        }
+        if (type == null) {
+            // Before the class the record names is loaded.
+            throw new InvalidObjectException("DER MarshalledInstance: a record where the caller "
+                    + "expects no particular type -- nothing bounds the class a peer names; "
+                    + "refused before construction (use a getter that takes the type)");
         }
         try {
             // Reconstruct MarshalledInstanceRecord from the two separate first-class fields.
@@ -201,22 +212,27 @@ public final class DerMarshalInstanceInput implements MarshalInstanceInput, Atom
                     leafDigest,
                     MarshalledInstanceRecord.PAYLOAD_FORMAT);
 
-            // Decode at Object.class, NOT `type`: a @AtomicSerial SERIALIZER whose own class is not
-            // assignable to `type` -- a DerProxySerializer carrier that resolves to a proxy of
-            // `type` -- must not be rejected by the pre-construction assignability check before
-            // readResolve runs. JOSS parity: apply readResolve to the ROOT object so the carrier
+            // The root's class is named by the peer. Bound it by the requested type before its
+            // local schema is read, so before it is initialised or constructed: a subtype, a
+            // registered @Serializer for the type, a Resolve class declared to resolve to it, or
+            // the proxy carrier (DerProxySerializer, which is resolved below WITH `type`, so
+            // `type` bounds the proxy it carries). A caller that requests no type (null) is
+            // refused: nothing bounds the class.
+            au.net.zeus.jgdms.der.object.ObjectCodec.requireAdmissibleConstructClass(
+                    type,
+                    resolution.loadClass(leafRecord.className()),
+                    "a MarshalledInstance root");
+            // Then decode at Object.class, NOT `type`: the Resolve carrier's own class is not
+            // assignable to `type` and must not be rejected by decodeHierarchy's assignability
+            // check before readResolve runs. JOSS parity: apply readResolve to the ROOT object so the carrier
             // resolves to the real (downloaded/unmarshalled) proxy; plain @AtomicSerial values (not
             // Resolve) pass through unchanged (nested fields are already resolved by decodeNested).
             Object obj = MarshalledInstanceCodec.decodeMarshalledInstance(
                     rec, Object.class, null, resolution).object();
-            Object resolved = au.net.zeus.jgdms.der.serial.DerReplacer.resolve(obj);
-            // Enforce the requested type against the RESOLVED value (the same type guarantee as the
-            // pre-construction check, applied to what the caller actually receives).
-            if (resolved != null && type != null && !type.isAssignableFrom(resolved.getClass())) {
-                throw new InvalidObjectException(
-                        "DER MarshalledInstance: resolved object of type " + resolved.getClass().getName()
-                        + " is not assignable to the requested type " + type.getName());
-            }
+            // The requested type bounds what a proxy carrier resolves to (it is handed to the
+            // unmarshal of the carried proxy), and the RESOLVED value is checked against it.
+            Object resolved = au.net.zeus.jgdms.der.object.ObjectCodec.resolveAs(
+                    obj, type, "a MarshalledInstance root");
             @SuppressWarnings("unchecked")
             T result = (T) resolved;
             return result;
@@ -239,18 +255,19 @@ public final class DerMarshalInstanceInput implements MarshalInstanceInput, Atom
     }
 
     // -------------------------------------------------------------------------
-    // ObjectInput -- readObject() delegates to readObject(Object.class)
+    // ObjectInput -- readObject() reads with no expected type
     // -------------------------------------------------------------------------
 
     /**
-     * Delegates to {@link #readObject(Class) readObject(Object.class)}.
-     * {@link net.jini.io.MarshalledInstance#get} uses the {@link AtomicObjectInput} cast
-     * path ({@code readObject(type)}) in preference to this method when
-     * {@code in instanceof AtomicObjectInput}.
+     * Reads with no expected type, as {@code DerMarshalInputStream.readObject()} does: nothing
+     * bounds a class the peer names, so a record, an array, a proxy and a collection are
+     * refused before anything is constructed. The getters of
+     * {@link net.jini.io.MarshalledInstance} that take no type arrive here; a caller that means
+     * the open bound asks for {@code Object.class} through {@link #readObject(Class)}.
      */
     @Override
     public Object readObject() throws ClassNotFoundException, IOException {
-        return readObject(Object.class);
+        return readObject((Class<Object>) null);
     }
 
     // -------------------------------------------------------------------------

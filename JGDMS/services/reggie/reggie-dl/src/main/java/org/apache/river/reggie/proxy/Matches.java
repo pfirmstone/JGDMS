@@ -51,7 +51,7 @@ public class Matches {
 
     public static SerialForm[] serialForm(){
         return new SerialForm[]{
-            new SerialForm("items", List.class),
+            new SerialForm("items", List.class, Item.class),
             new SerialForm("totalMatches", Integer.TYPE)
         };
     }

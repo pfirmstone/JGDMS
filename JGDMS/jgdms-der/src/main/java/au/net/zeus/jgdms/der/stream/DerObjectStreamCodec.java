@@ -1566,6 +1566,32 @@ final class DerObjectStreamCodec {
      * Decodes the next context-tagged item from the stream and returns the object.
      */
     Object readObject() throws IOException, ClassNotFoundException {
+        return readObject(null);
+    }
+
+    /**
+     * {@link #readObject()} for a reader that expects a type. {@code expected} bounds every
+     * class the item names, before that class is initialised or anything is constructed: the
+     * class of a {@code [1]} record, the component class of a {@code [9]} record array, the
+     * proxy of an {@code [8]} item, an enum class ({@code [7]}, a {@code [9]} enum array), and
+     * the kind of a {@code [16]} collection. With {@code null} the reader expects no type, so
+     * nothing bounds a class the peer names, and each of those items is refused; a null, a
+     * string, bytes, a boxed scalar and an array of primitives or strings are still read.
+     *
+     * <p>The elements of a {@code [16]} collection are not bounded by {@code expected}: a
+     * {@code Class} carries no element type.
+     */
+    Object readObject(Class<?> expected) throws IOException, ClassNotFoundException {
+        return readObject(expected, null);
+    }
+
+    /**
+     * As {@link #readObject(Class)}, additionally admitting a {@code [1]} record of exactly
+     * the class {@code alsoRecord}: a carrier that stands for a value of the expected type
+     * without being one (the fault carrier for a {@code Throwable}). {@code null} admits none.
+     */
+    Object readObject(Class<?> expected, Class<?> alsoRecord)
+            throws IOException, ClassNotFoundException {
         requireAdmittedForNextItem();
         Tag tag;
         DerReader.TlvHeader hdr;
@@ -1633,15 +1659,25 @@ final class DerObjectStreamCodec {
             }
             byte[] seqBytes = Arrays.copyOfRange(content, ar.position(), content.length);
             String componentWT = awt.substring("array:".length());
+            if ("enum".equals(componentWT)) {
+                // The class-free token belongs to a parameter, whose declaration names the
+                // enum; a top-level item has none, and decoding it would hand the reader the
+                // decoder's own name holders.
+                throw new IOException("readObject: [9] array wire type 'array:enum' names no "
+                        + "enum class -- not a top-level form, refused");
+            }
             try {
                 if (componentWT.startsWith("@AtomicSerial:")) {
                     String cls = componentWT.substring("@AtomicSerial:".length());
+                    Class<?> componentBound = recordArrayComponentBound(expected, cls);
                     return streamFormat
-                            ? withVerifiedChains(() ->
-                                    ObjectCodec.decodeNestedArray(seqBytes, cls, 0, decodeUnit, resolution))
-                            : ObjectCodec.decodeNestedArray(seqBytes, cls, 0, decodeUnit, resolution);
+                            ? withVerifiedChains(() -> ObjectCodec.decodeNestedArray(
+                                    seqBytes, cls, componentBound, 0, decodeUnit, resolution))
+                            : ObjectCodec.decodeNestedArray(
+                                    seqBytes, cls, componentBound, 0, decodeUnit, resolution);
                 }
-                return DerFieldStore.decodePrimitiveArray(seqBytes, awt, resolution);
+                requireClassArrayExpected(awt, expected);
+                return DerFieldStore.decodePrimitiveArray(seqBytes, awt, resolution, expected);
             } catch (DerException | ClassNotFoundException e) {
                 throw new IOException("readObject: [9] array decode failed (" + awt + ")", e);
             }
@@ -1662,7 +1698,7 @@ final class DerObjectStreamCodec {
                 throw new IOException("readObject: failed to read [16] collection content", e);
             }
             try {
-                return ObjectCodec.decodeTopLevelCollection(content, decodeUnit, resolution);
+                return ObjectCodec.decodeTopLevelCollection(content, expected, decodeUnit, resolution);
             } catch (DerException e) {
                 throw new IOException("readObject: [16] collection decode failed", e);
             }
@@ -1698,7 +1734,7 @@ final class DerObjectStreamCodec {
                 // per-stream table.
                 MarshalledInstanceRecord rec = MarshalledInstanceRecord.adopt(
                         rc.payload(), rc.chainBytes(), rc.digest(), rc.payloadFormat());
-                return withVerifiedChains(() -> decodeAtomicRecord(rec, rc.topChain()));
+                return withVerifiedChains(() -> decodeAtomicRecord(rec, rc.topChain(), expected, alsoRecord));
             }
             byte[] recBytes;
             try {
@@ -1706,7 +1742,7 @@ final class DerObjectStreamCodec {
             } catch (DerException e) {
                 throw new IOException("readObject: failed to read @AtomicSerial record bytes", e);
             }
-            return decodeAtomicRecord(recBytes);
+            return decodeAtomicRecord(recBytes, expected, alsoRecord);
         }
 
         if (CTX_ENUM.equals(tag)) {
@@ -1720,17 +1756,13 @@ final class DerObjectStreamCodec {
             EnumParts enumParts = parseEnumParts(content);
             String className = enumParts.className();
             String constant = enumParts.constant();
-            // Endpoint-assigned resolution (NEVER the thread-context loader -- Warres).
-            Class<?> enumClass = resolution.loadClass(className);
-            if (!enumClass.isEnum()) {
-                throw new IOException("readObject: [7] enum class '" + className
-                        + "' is not an enum");
-            }
+            // The item names its class; what the reader expects bounds that name, and the
+            // ATOMIC permission gates it, before a constant is resolved (EnumName.admitNamedClass).
             try {
-                return enumValueOf(enumClass, constant);
-            } catch (IllegalArgumentException e) {
-                throw new IOException("readObject: unknown enum constant '" + constant
-                        + "' in " + className, e);
+                return au.net.zeus.jgdms.der.getarg.EnumName.resolveNamed(
+                        className, constant, expected, resolution, "a [7] enum item");
+            } catch (DerException e) {
+                throw new IOException("readObject: [7] enum refused: " + e.getMessage(), e);
             }
         }
 
@@ -1743,6 +1775,10 @@ final class DerObjectStreamCodec {
             } catch (DerException e) {
                 throw new IOException("readObject: failed to read [8] proxy content", e);
             }
+            if (expected == null) {
+                throw new IOException("readObject: [8] proxy item where the reader expects no "
+                        + "particular type -- nothing bounds the classes a peer names; refused");
+            }
             ProxyParts parts = parseProxy(content);
             String[] names = parts.names();
             byte[] handlerRec = parts.handlerRec();
@@ -1750,12 +1786,22 @@ final class DerObjectStreamCodec {
             // loader -- Warres): resolves each interface name independently rather than failing
             // the whole item when a single name doesn't resolve locally. Names that don't resolve
             // are dropped (and logged); the proxy still builds over the resolvable subset.
-            ProxyWireSupport.Resolved resolved = ProxyWireSupport.resolveTolerant(names, resolution);
-            // DeSerializationPermission("PROXY") gate before reconstruction -- DER counterpart of
-            // AtomicMarshalInputStream.instantiateProxy's deSerializationPermitted(PROXY). No-op w/o SM.
-            // Runs against the RESOLVED (narrowed) interface set actually being instantiated, not
-            // the full original names -- that's what's actually being granted a live proxy.
-            checkProxyDeSerializationPermitted(resolved.interfaces);
+            // The proxy must be what the reader expects, and the DeSerializationPermission("PROXY")
+            // gate (the DER counterpart of AtomicMarshalInputStream.instantiateProxy's; no-op w/o
+            // SM; asked about the RESOLVED, narrowed interfaces actually being instantiated) must
+            // pass, both BEFORE the proxy class is defined, so before its handler is constructed.
+            ProxyWireSupport.Resolved resolved;
+            try {
+                resolved = ProxyWireSupport.resolveTolerant(names, resolution, expected,
+                        DerObjectStreamCodec::checkProxyDeSerializationPermitted);
+            } catch (DerException e) {
+                throw new IOException("readObject: [8] proxy refused: " + e.getMessage(), e);
+            }
+            if (!expected.isAssignableFrom(resolved.proxyClass)) {
+                throw new IOException("readObject: [8] proxy of " + Arrays.toString(names)
+                        + " is not assignable to the expected type " + expected.getName()
+                        + " -- refused before its handler is constructed");
+            }
             // If (and only if) narrowing occurred, INJECT the FULL original [8] content bytes into
             // the handler's top-level GetArg (DC-1/DC-2: a LOCAL, trusted-decoder value keyed on
             // the receiver's own decode intent, disjoint from the wire field store). A retaining
@@ -1766,7 +1812,7 @@ final class DerObjectStreamCodec {
             // passes with no wrapper. Nothing dropped -> no injection (common case re-encodes fresh).
             // Pass the raw bytes (typed byte[]); RAW_FORM_KEY is applied internally by ObjectCodec.
             byte[] injectedRawForm = resolved.droppedNames.length == 0 ? null : content;
-            Object handler = decodeAtomicRecord(handlerRec, injectedRawForm);
+            Object handler = decodeProxyHandler(handlerRec, injectedRawForm);
             if (!(handler instanceof InvocationHandler)) {
                 throw new IOException("readObject: [8] proxy handler is not an InvocationHandler ("
                         + (handler == null ? "null" : handler.getClass().getName()) + ")");
@@ -2054,12 +2100,6 @@ final class DerObjectStreamCodec {
         }
     }
 
-    /** Resolves an enum constant by declaring-class + name (raw-type bridge for {@link Enum#valueOf}). */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object enumValueOf(Class<?> enumClass, String name) {
-        return Enum.valueOf((Class<? extends Enum>) enumClass, name);
-    }
-
     /** Encodes an {@code @AtomicSerial} object to its MarshalledInstanceRecord DER bytes (the [1] content). */
     private static void writeAtomicRecordTo(Object obj, DerEncoder enc) throws DerException {
         Class<?> cls = obj.getClass();
@@ -2068,9 +2108,49 @@ final class DerObjectStreamCodec {
                 payload -> ObjectCodec.encodeHierarchyTo(obj, chain, payload));
     }
 
-    /** Decodes the bytes inside a [1] {@code CTX_ATOMIC} TLV (a MarshalledInstanceRecord) into its object. */
-    private Object decodeAtomicRecord(byte[] recBytes) throws IOException, ClassNotFoundException {
-        return decodeAtomicRecord(recBytes, (SchemaChain.Result) null);
+    /**
+     * A top-level {@code [9]} array of {@code java.lang.Class} (of any dimension) loads every
+     * class the peer names. It is admitted only where the reader expects exactly that array
+     * type: a type it is merely assignable to ({@code Object}, {@code Object[]},
+     * {@code Serializable}) bounds nothing, and with no expected type it is refused.
+     */
+    private static void requireClassArrayExpected(String arrayWireType, Class<?> expected)
+            throws DerException {
+        String base = arrayWireType;
+        Class<?> exact = Class.class;
+        while (base.startsWith("array:")) {
+            base = base.substring("array:".length());
+            exact = exact.arrayType();
+        }
+        if ("java.lang.Class".equals(base) && expected != exact) {
+            throw new DerException("a [9] array of java.lang.Class where the reader expects "
+                    + (expected == null ? "no particular type" : expected.getName())
+                    + " -- it is admitted only where exactly " + exact.getTypeName()
+                    + " is expected; refused before any class is loaded");
+        }
+    }
+
+    /**
+     * The bound on the component class of a top-level {@code [9]} record array: the expected
+     * array type's component type, or {@code Object} when the reader expects a supertype of
+     * every array.
+     */
+    private static Class<?> recordArrayComponentBound(Class<?> expected, String componentClassName)
+            throws DerException {
+        if (expected == null) {
+            throw new DerException("a [9] array of " + componentClassName + " records where the "
+                    + "reader expects no particular type -- nothing bounds the class a peer "
+                    + "names; refused");
+        }
+        if (expected.isArray()) {
+            return expected.getComponentType();
+        }
+        if (expected.isAssignableFrom(Object[].class)) {
+            return Object.class;
+        }
+        throw new DerException("a [9] array of " + componentClassName + " records is not "
+                + "admissible where the reader expects " + expected.getName() + " -- refused "
+                + "before any element is constructed");
     }
 
     /**
@@ -2084,10 +2164,14 @@ final class DerObjectStreamCodec {
     }
 
     /**
-     * @param verifiedTopChain the record's own schema chain if the caller (the dedup layer) has
-     *                         already verified it, else {@code null} to parse it from the record
+     * Decodes the bytes inside a [1] {@code CTX_ATOMIC} TLV (a MarshalledInstanceRecord) into
+     * its object.
+     *
+     * @param expected the type the reader expects, or {@code null}: see
+     *                 {@link #decodeAtomicRecord(MarshalledInstanceRecord, SchemaChain.Result, Class, Class)}
      */
-    private Object decodeAtomicRecord(byte[] recBytes, SchemaChain.Result verifiedTopChain)
+    private Object decodeAtomicRecord(byte[] recBytes, Class<?> expected, Class<?> alsoRecord,
+                                      boolean strict)
             throws IOException, ClassNotFoundException {
         MarshalledInstanceRecord rec;
         try {
@@ -2095,11 +2179,37 @@ final class DerObjectStreamCodec {
         } catch (DerException e) {
             throw new IOException("readObject: malformed MarshalledInstanceRecord", e);
         }
-        return decodeAtomicRecord(rec, verifiedTopChain);
+        return decodeAtomicRecord(rec, null, expected, alsoRecord, strict);
     }
 
-    /** As {@link #decodeAtomicRecord(byte[], SchemaChain.Result)} for a record already in hand. */
-    private Object decodeAtomicRecord(MarshalledInstanceRecord rec, SchemaChain.Result verifiedTopChain)
+    /** {@link #decodeAtomicRecord(byte[], Class, Class, boolean)}, not strict. */
+    private Object decodeAtomicRecord(byte[] recBytes, Class<?> expected, Class<?> alsoRecord)
+            throws IOException, ClassNotFoundException {
+        return decodeAtomicRecord(recBytes, expected, alsoRecord, false);
+    }
+
+    /** {@link #decodeAtomicRecord(MarshalledInstanceRecord, SchemaChain.Result, Class, Class, boolean)}, not strict. */
+    private Object decodeAtomicRecord(MarshalledInstanceRecord rec, SchemaChain.Result verifiedTopChain,
+                                      Class<?> expected, Class<?> alsoRecord)
+            throws IOException, ClassNotFoundException {
+        return decodeAtomicRecord(rec, verifiedTopChain, expected, alsoRecord, false);
+    }
+
+    /**
+     * Decodes a record already in hand. The class the record names is bounded by
+     * {@code expected} before its local schema is read, so before it is initialised or
+     * constructed; with no expected type the record is refused before its class is loaded.
+     *
+     * @param verifiedTopChain the record's own schema chain if the caller (the dedup layer) has
+     *                         already verified it, else {@code null} to parse it from the record
+     * @param expected         the type the reader expects, or {@code null} when it expects none
+     * @param alsoRecord       a record class admitted as well, exactly, or {@code null}; when
+     *                         given, every other class is bounded by the strict gate
+     * @param strict           bound the class by the strict gate (no {@code Resolve} class, no
+     *                         proxy carrier): {@code ObjectCodec.requireStrictlyAdmissibleConstructClass}
+     */
+    private Object decodeAtomicRecord(MarshalledInstanceRecord rec, SchemaChain.Result verifiedTopChain,
+                                      Class<?> expected, Class<?> alsoRecord, boolean strict)
             throws IOException, ClassNotFoundException {
         String leafClassName;
         try {
@@ -2109,21 +2219,44 @@ final class DerObjectStreamCodec {
         } catch (DerException e) {
             throw new IOException("readObject: failed to decode embedded schema chain", e);
         }
+        if (expected == null) {
+            throw new IOException("readObject: record of " + leafClassName + " where the reader "
+                    + "expects no particular type -- nothing bounds the class a peer names; "
+                    + "refused before the class is loaded");
+        }
         // Endpoint-assigned resolution (NEVER the thread-context loader -- Warres).
         Class<?> leafClass = resolution.loadClass(leafClassName);
         try {
+            if (leafClass == alsoRecord) {
+                // The one carrier this read names: admitted as itself.
+            } else if (alsoRecord != null || strict) {
+                // A fault, or a proxy's handler: used as decoded, so nothing stands in for it.
+                ObjectCodec.requireStrictlyAdmissibleConstructClass(expected, leafClass,
+                        "a record item");
+            } else {
+                ObjectCodec.requireAdmissibleConstructClass(expected, leafClass, "a record item");
+            }
+        } catch (DerException e) {
+            throw new IOException("readObject: record refused: " + e.getMessage(), e);
+        }
+        try {
             Object decoded = MarshalledInstanceCodec.decodeMarshalledInstance(
                     rec, leafClass, verifiedTopChain, decodeUnit, resolution).object();
+            if (leafClass == alsoRecord) {
+                return decoded; // the carrier itself; the caller converts it
+            }
             // JOSS parity, and what nested values and a MarshalledInstance root already get: a value that
-            // implements Resolve (a singleton constraint, a serializer) is replaced by its readResolve()
-            return au.net.zeus.jgdms.der.serial.DerReplacer.resolve(decoded);
+            // implements Resolve (a singleton constraint, a serializer) is replaced by its readResolve().
+            // The expected type bounds what a proxy carrier resolves to, and the result is checked.
+            return ObjectCodec.resolveAs(decoded, expected, "a record item");
         } catch (DerException e) {
             throw new IOException("readObject: decode failed for " + leafClassName, e);
         }
     }
 
     /**
-     * As {@link #decodeAtomicRecord(byte[])}, additionally injecting {@code injectedRawForm} into
+     * Decodes the handler record of an {@code [8]} proxy item, bounded as an
+     * {@link InvocationHandler} before it is constructed, additionally injecting {@code injectedRawForm} into
      * the decoded object's top-level {@code GetArg} (read via
      * {@link org.apache.river.api.io.AtomicSerial.GetArg#getInjected(String)} under
      * {@link RawWireFormRetaining#RAW_FORM_KEY}, which the callee applies internally). Used ONLY for
@@ -2138,11 +2271,11 @@ final class DerObjectStreamCodec {
      * @param injectedRawForm the enclosing {@code [8]} TLV content bytes to inject, or {@code null}
      *                        to inject nothing (no narrowing at this hop)
      */
-    private Object decodeAtomicRecord(byte[] recBytes, byte[] injectedRawForm)
+    private Object decodeProxyHandler(byte[] recBytes, byte[] injectedRawForm)
             throws IOException, ClassNotFoundException {
         if (injectedRawForm == null) {
-            // No narrowing -> no injection: identical to the plain path.
-            return decodeAtomicRecord(recBytes);
+            // No narrowing -> no injection: the plain path, bounded strictly as a handler.
+            return decodeAtomicRecord(recBytes, InvocationHandler.class, null, true);
         }
         MarshalledInstanceRecord rec;
         SchemaChain.Result chain;
@@ -2156,8 +2289,14 @@ final class DerObjectStreamCodec {
         // Endpoint-assigned resolution (NEVER the thread-context loader -- Warres).
         Class<?> leafClass = resolution.loadClass(leafClassName);
         try {
-            return ObjectCodec.decodeHierarchy(leafClass, chain, rec.payloadBytes(),
-                    decodeUnit, resolution, injectedRawForm);
+            ObjectCodec.requireStrictlyAdmissibleConstructClass(InvocationHandler.class, leafClass,
+                    "an [8] proxy handler");
+            // Resolved as the plain path resolves: a handler that implements Resolve is
+            // replaced, and the result must still be a handler.
+            return ObjectCodec.resolveAs(
+                    ObjectCodec.decodeHierarchy(leafClass, chain, rec.payloadBytes(),
+                            decodeUnit, resolution, injectedRawForm),
+                    InvocationHandler.class, "an [8] proxy handler");
         } catch (DerException e) {
             throw new IOException("readObject: decode failed for " + leafClassName, e);
         }

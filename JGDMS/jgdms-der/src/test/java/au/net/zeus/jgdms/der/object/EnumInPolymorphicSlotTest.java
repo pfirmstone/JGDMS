@@ -146,7 +146,13 @@ class EnumInPolymorphicSlotTest {
         assertArrayEquals(enc1, enc2,
                 "a Set of enums must canonicalise to identical bytes regardless of insertion order");
 
-        Object decoded = ObjectCodec.decodeCollection(enc1, token, 0, null, ResolutionContext.NONE);
+        // The declared element type is what bounds the enum class each element names.
+        Object decoded = ObjectCodec.decodeCollection(enc1, token, 0, null, ResolutionContext.NONE,
+                null, Object.class, InvocationConstraint.class);
+        // With no declared element type (Object) nothing bounds the name: refused.
+        DerException open = assertThrows(DerException.class, () ->
+                ObjectCodec.decodeCollection(enc1, token, 0, null, ResolutionContext.NONE));
+        assertTrue(open.getMessage().contains("a type every enum satisfies"), open.getMessage());
         assertTrue(decoded instanceof Set, "set: token must decode to a Set");
         assertTrue(((Set<?>) decoded).contains(AtomicInputValidation.YES));
         assertTrue(((Set<?>) decoded).contains(AtomicInputValidation.NO));
@@ -162,9 +168,14 @@ class EnumInPolymorphicSlotTest {
     void enumInAnySlot_roundTrips() throws Exception {
         byte[] any = AnyCodec.encode(AtomicInputValidation.YES, "elem", 0);
         Object decoded = AnyCodec.decode(new au.net.zeus.jgdms.der.DerReader(any), 0, null,
-                ResolutionContext.NONE);
+                ResolutionContext.NONE, InvocationConstraint.class);
         assertSame(AtomicInputValidation.YES, decoded,
                 "an enum in an Any slot must round-trip to the identical singleton");
+        // An Any slot the receiver declares as Object bounds nothing: the enum is refused.
+        DerException open = assertThrows(DerException.class, () ->
+                AnyCodec.decode(new au.net.zeus.jgdms.der.DerReader(any), 0, null,
+                        ResolutionContext.NONE));
+        assertTrue(open.getMessage().contains("a type every enum satisfies"), open.getMessage());
     }
 
     // =========================================================================
@@ -179,7 +190,7 @@ class EnumInPolymorphicSlotTest {
         // Declared slot X500Principal; the wire enum AtomicInputValidation is NOT assignable to it.
         DerException ex = assertThrows(DerException.class, () ->
                 ObjectCodec.decodeNested(wire, X500Principal.class, 0, null, ResolutionContext.NONE));
-        assertTrue(ex.getMessage() != null && ex.getMessage().contains("admissible"),
+        assertTrue(ex.getMessage() != null && ex.getMessage().contains("is not assignable to"),
                 "an enum named into a slot it is not assignable to must fail closed as an "
                 + "admission error; got: " + ex);
     }
@@ -246,7 +257,7 @@ class EnumInPolymorphicSlotTest {
 
         DerException ex = assertThrows(DerException.class, () ->
                 ObjectCodec.decodeNested(wire, InvocationConstraint.class, 0, null, ResolutionContext.NONE));
-        assertTrue(ex.getMessage() != null && ex.getMessage().contains("admissible"),
+        assertTrue(ex.getMessage() != null && ex.getMessage().contains("is not assignable to"),
                 "a non-assignable enum must fail the admission gate; got: " + ex);
 
         // THE OBSERVABLE ORDERING GUARANTEE: admission fail-closed happened BEFORE Enum.valueOf,
@@ -299,7 +310,7 @@ class EnumInPolymorphicSlotTest {
         }
         try (DerMarshalInputStream in =
                      new DerMarshalInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
-            return (InvocationConstraints) in.readObject();
+            return in.readObject(InvocationConstraints.class);
         }
     }
 }

@@ -145,11 +145,12 @@ public class DerProxyMarshalledInstanceTest {
         DerProxySerializer carrier = new DerProxySerializer(
                 new FixedHandler("bootstrap"), serviceProxy, Collections.emptyList(), null, null);
 
-        // Encode the carrier as a normal MarshalledInstance's content; decode with the no-type
-        // get() (Object.class). DerMarshalInstanceInput applies readResolve to the root ->
+        // Encode the carrier as a normal MarshalledInstance's content; decode with the typed get
+        // naming the interface the carrier resolves to (CL-LATTICE-0043: the no-type get refuses
+        // a record). DerMarshalInstanceInput applies readResolve to the root ->
         // default provider resolve -> serviceProxy.get() (local unmarshal) -> the real proxy.
         MarshalledInstance outer = new DerMarshalledInstance(carrier, Collections.emptyList());
-        Object resolved = outer.get(cl, false, cl, Collections.emptyList());
+        Object resolved = outer.get(cl, false, cl, Collections.emptyList(), Greeter.class);
 
         assertTrue(resolved instanceof Greeter,
                 "carrier must readResolve to the Greeter proxy, got "
@@ -171,9 +172,41 @@ public class DerProxyMarshalledInstanceTest {
                 new FixedHandler("bootstrap"), serviceProxy, Collections.emptyList(), null, null);
         MarshalledInstance outer = new DerMarshalledInstance(carrier, Collections.emptyList());
 
+        // The read goes through a loader that exposes the recording provider, so that the type the
+        // carrier hands the provider can be observed (the provider is found via the endpoint loader).
+        java.io.File svc = java.io.File.createTempFile("ProxyCodebaseSpi-", ".services");
+        svc.deleteOnExit();
+        java.nio.file.Files.write(svc.toPath(),
+                (au.net.zeus.jgdms.der.marshal.CapturingProxyCodebaseProvider.class.getName() + "\n")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        java.net.URL svcUrl = svc.toURI().toURL();
+        ClassLoader endpoint = new ClassLoader(cl) {
+            @Override
+            public java.util.Enumeration<java.net.URL> getResources(String name) throws IOException {
+                if ("META-INF/services/net.jini.loader.ProxyCodebaseSpi".equals(name)) {
+                    return Collections.enumeration(Collections.singletonList(svcUrl));
+                }
+                return super.getResources(name);
+            }
+        };
+        au.net.zeus.jgdms.der.marshal.CapturingProxyCodebaseProvider.lastResolveType = null;
+
         // Typed get naming the RESOLVED interface (Greeter), not Object.class.
-        Greeter back = outer.get(cl, false, cl, Collections.emptyList(), Greeter.class);
+        Greeter back = outer.get(endpoint, false, endpoint, Collections.emptyList(), Greeter.class);
         assertEquals("typed", back.greet());
+        assertEquals(Greeter.class,
+                au.net.zeus.jgdms.der.marshal.CapturingProxyCodebaseProvider.lastResolveType,
+                "the carrier must hand the provider the type the read was made with");
+    }
+
+    /** The carrier's no-argument {@code readResolve()} always refuses: it resolves only with a slot's type. */
+    @Test
+    public void carrierResolvedWithNoTypeIsRefused() throws Exception {
+        MarshalledInstance serviceProxy = new DerMarshalledInstance(newProxy("x"), Collections.emptyList(), false);
+        DerProxySerializer carrier = new DerProxySerializer(
+                new FixedHandler("bootstrap"), serviceProxy, Collections.emptyList(), null, null);
+        java.io.InvalidObjectException e = assertThrows(java.io.InvalidObjectException.class, carrier::readResolve);
+        assertTrue(e.getMessage().contains("resolved only with the type its slot declares"), e.getMessage());
     }
 
     /**
@@ -225,7 +258,7 @@ public class DerProxyMarshalledInstanceTest {
 
         DerMarshalInputStream in = new DerMarshalInputStream(
                 new java.io.ByteArrayInputStream(bos.toByteArray()), ResolutionContext.of(cl));
-        Object back = in.readObject();
+        Object back = in.readObject(Greeter.class);
         assertTrue(back instanceof Greeter, "expected Greeter proxy, got " + (back == null ? "null" : back.getClass()));
         assertEquals("argstream", ((Greeter) back).greet());
     }
@@ -248,7 +281,10 @@ public class DerProxyMarshalledInstanceTest {
 
         // The depth-limit InvalidObjectException (an IOException), re-wrapped up the readResolve chain;
         // assertThrows(IOException) fails if a StackOverflowError (an Error) escapes instead.
-        assertThrows(java.io.IOException.class, () -> outer.get(cl, false, cl, Collections.emptyList()));
+        // Typed, so the refusal comes from the nesting bound and not from the no-type get.
+        java.io.IOException e = assertThrows(java.io.IOException.class,
+                () -> outer.get(cl, false, cl, Collections.emptyList(), Greeter.class));
+        assertTrue(e.getMessage() == null || !e.getMessage().contains("expects no particular type"), e.getMessage());
     }
 
     /** The handler must be @AtomicSerial: a carrier built from a non-@AtomicSerial handler is rejected. */

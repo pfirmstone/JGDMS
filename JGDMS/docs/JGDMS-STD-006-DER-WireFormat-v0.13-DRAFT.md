@@ -865,20 +865,29 @@ legal `WireType` because each nesting level is again one of the categories.
 Recursion bottoms out at a scalar, an `@AtomicSerial` object, or `Any`.
 
 **Element-derivation rule (declaration-based, no annotation).** For a collection
-field, the element wire-type is derived from the field's **declared generic type**
-(the `ParameterizedType` the JDK retains in the class file's generic `Signature`
-attribute, JVMS §4.7.9 — recovered via `Field.getGenericType()`), applied
-recursively; for a map, the key and value types are recovered and resolved
-independently. This is the same discriminator discipline as §3.8's ordering
-rule (which keys on the declared collection *class*): the developer's existing
-declaration is the sole signal, and **no annotation is read or required.** A
-declared element type that is unresolvable at the declaration site — a raw
-collection, an unbounded or lower-bounded wildcard, an `Object` element, or a type
-variable in a generic `@AtomicSerial` class — resolves to `Any` (below); a bounded
-wildcard `? extends B` resolves to `rule(B)`, the upper bound, and remains fully
-typed (not `Any`). The rule is total: every field resolves either to a concrete
-closed-subset wire-type or to `Any`; `Any` is a rule-selected fallback, never a
-developer choice and never the default for a resolvable type.
+parameter, the element wire-type is derived from the **type arguments its `SerialForm`
+entry declares** (`new SerialForm(name, rawType, typeArguments...)`, each a
+`java.lang.reflect.Type`; a nested parameterised type is written with
+`SerialForm.typeOf(rawType, typeArguments...)`), applied recursively; for a map, the
+key and value types are the first and second type arguments, resolved independently.
+The collection token (§3.8's ordering rule) is likewise taken from the raw class the
+entry declares. The serial form is the developer's declaration of the contract and is
+the sole signal: **no annotation is read or required, and no Java field is read.** A
+collection parameter MUST declare exactly one type argument and a map parameter exactly
+two; a schema generator MUST refuse an entry that declares none (it does not fall back
+to `Any`). A type argument of `Object.class` resolves to `Any` (below), and is how an
+element of any type is declared; `Any` is never the default for a resolvable type.
+
+> **Changed 2026-12-09 (operator ruling RL-JGDMS-0299).** Until this date the element
+> type was recovered from the generic signature of the Java field of the same name
+> (`Field.getGenericType()`), and a raw collection, an unbounded wildcard or a type
+> variable resolved to `Any`. That is withdrawn. Serial-form entries are parameters,
+> like the parameters of a constructor, and a class's Java fields may change type or
+> disappear independently of them (STD-008 §16.2), so a field cannot be the source of
+> a wire type. The 60 collection and map entries in this code base (26 in main
+> sources, 34 in test sources, by the census of 2026-12-09) were given type arguments
+> that restate what their fields declared, so no wire type was intended to change;
+> see STD-008 §4.4.1 for how the receiver uses the same declaration.
 
 **The exclusion boundary.** The model deliberately excludes, and a conformant
 schema/encoder MUST NOT admit:

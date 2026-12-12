@@ -68,11 +68,11 @@ class StreamSchemaDedupNonCanonicalChainTest {
 
         DerObjectStreamCodec ok = new DerObjectStreamCodec();
         ok.initReader(good);
-        assertNotNull(ok.readObject(), "the genuine stream still decodes");
+        assertNotNull(ok.readObject(DerGoldenBytesTest.Point.class), "the genuine stream still decodes");
 
         DerObjectStreamCodec in = new DerObjectStreamCodec();
         in.initReader(bad);
-        Exception e = assertThrows(Exception.class, in::readObject,
+        Exception e = assertThrows(Exception.class, () -> in.readObject(DerGoldenBytesTest.Point.class),
                 "a chain with an invalid-UTF-8 field name is not canonical and must be rejected");
         assertNotNull(e.getMessage());
     }

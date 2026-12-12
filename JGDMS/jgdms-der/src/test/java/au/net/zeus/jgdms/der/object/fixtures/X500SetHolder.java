@@ -35,7 +35,7 @@ public final class X500SetHolder {
 
     public static AtomicSerial.SerialForm[] serialForm() {
         return new AtomicSerial.SerialForm[] {
-            new AtomicSerial.SerialForm("principals", Set.class),
+            new AtomicSerial.SerialForm("principals", Set.class, X500Principal.class),
         };
     }
 

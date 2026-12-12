@@ -75,6 +75,7 @@ public final class ConstrainableAID extends AID
     private final MethodConstraints constraints;
 
     @AtomicSerial
+    @org.apache.river.api.io.ResolvesTo(ActivationID.class)
     static final class State implements Serializable, ProxyAccessor, Resolve {
 	private static final long serialVersionUID = 1673734348880788487L;
 	private final Activator activator;

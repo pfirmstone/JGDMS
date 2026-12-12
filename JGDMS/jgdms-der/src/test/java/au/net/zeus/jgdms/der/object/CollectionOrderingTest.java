@@ -216,16 +216,17 @@ class CollectionOrderingTest {
 
     @Test
     void enumSet_equalDifferentInsertionOrder_identicalBytes_noTension() throws Exception {
-        String tok = setTok(EnumSet.class, "enum:" + Day.class.getName());
+        String tok = setTok(EnumSet.class, "enum");
         assertTrue(tok.startsWith("orderedset:"), "EnumSet must map to preserve token, got " + tok);
         Set<Day> s1 = EnumSet.of(Day.WED, Day.MON);
         Set<Day> s2 = EnumSet.of(Day.MON, Day.WED);
         assertArrayEquals(encode(s1, tok), encode(s2, tok),
                 "two .equals EnumSets must encode identically -- ordinal order, no §3a tension");
-        // Round-trips in ordinal order.
-        @SuppressWarnings("unchecked")
-        Collection<Day> back = (Collection<Day>) roundTrip(s1, tok);
-        assertEquals(List.of(Day.MON, Day.WED), new ArrayList<>(back));
+        // The fixture declares its collection with open (Object) elements. An enum's class
+        // comes from the receiver's declared element type, never from the wire, so enum
+        // elements cannot be decoded into an open slot: the decode is refused.
+        Exception e = assertThrows(Exception.class, () -> roundTrip(s1, tok));
+        assertTrue(String.valueOf(e.getMessage()).contains("not an enum"), e.getMessage());
     }
 
     @Test

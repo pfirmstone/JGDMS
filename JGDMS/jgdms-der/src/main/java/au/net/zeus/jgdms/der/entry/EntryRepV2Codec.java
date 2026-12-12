@@ -107,6 +107,9 @@ public final class EntryRepV2Codec {
     private static final Tag SLICE_VALUE  = new Tag(Tag.CLASS_CONTEXT, true, 1);  // [1] IMPLICIT SEQUENCE
     private static final byte[] EMPTY = new byte[0];
 
+    /** The object-stream item tag of an {@code @AtomicSerial} record ({@code [1]}, constructed). */
+    private static final Tag OBJECT_STREAM_RECORD = new Tag(Tag.CLASS_CONTEXT, true, 1);
+
     // =========================================================================
     // Encode
     // =========================================================================
@@ -604,10 +607,21 @@ public final class EntryRepV2Codec {
             byte[] digest = r.readOctetString();
             byte[] payload = r.readOctetString();
             if (digest.length == 0) {
-                // self-describing object-stream item
+                // self-describing object-stream item. encodeFieldSlice never writes an
+                // @AtomicSerial record here (a record goes to the schema-separated form
+                // below), so a [1] record item in this form is not something this codec
+                // produced: refused before the class it names is loaded. That also keeps
+                // the proxy carrier, which is a record, out of this branch.
+                if (payload.length > 0 && OBJECT_STREAM_RECORD.equals(new DerReader(payload).peekTag())) {
+                    throw new DerException("EntryRepV2: an @AtomicSerial record in the "
+                            + "self-describing form of a field value -- refused before construction");
+                }
                 DerMarshalInputStream in = DerMarshalInputStream.recordLevelCapture(
                         new ByteArrayInputStream(payload), ResolutionContext.NONE);
-                Object o = in.readObject(Object.class);
+                // The field's declared type goes to the read: it is what bounds an enum class
+                // the item names (an enum field travels as a [7] item).
+                Class<?> expected = receiverType == null ? Object.class : receiverType;
+                Object o = in.readObject(expected);
                 if (o != null && receiverType != null && !receiverType.isInstance(o)) {
                     throw new DerException("EntryRepV2: decoded value type "
                             + o.getClass().getName() + " not assignable to " + receiverType.getName());
@@ -623,7 +637,18 @@ public final class EntryRepV2Codec {
             MarshalledInstanceRecord rec = new MarshalledInstanceRecord(
                     payload, chainBytes, digest, MarshalledInstanceRecord.PAYLOAD_FORMAT);
             Class<?> rt = receiverType == null ? Object.class : receiverType;
-            return MarshalledInstanceCodec.decodeMarshalledInstance(rec, rt).object();
+            // An entry field never holds a proxy (encode refuses one, see rejectProxyValue), so
+            // the proxy carrier is refused by name, before its class is loaded or built.
+            String leaf = AtomicSerialSchemaRecord.decode(new DerReader(chainBytes)).className();
+            if ("au.net.zeus.jgdms.der.object.DerProxySerializer".equals(leaf)) {
+                throw new DerException("EntryRepV2: a proxy carrier may not be an entry field "
+                        + "value -- refused before construction");
+            }
+            // The gate in decodeHierarchy admits a class by its Resolve declaration, so the
+            // value is resolved and the RESOLVED value checked against the field's type.
+            Object decoded = MarshalledInstanceCodec.decodeMarshalledInstance(
+                    rec, (Class<?>) rt).object();
+            return ObjectCodec.resolveAs(decoded, rt, "an entry field value");
         } catch (DerException e) {
             throw new IOException("EntryRepV2: cannot decode field value: " + e.getMessage(), e);
         }

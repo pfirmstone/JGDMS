@@ -127,7 +127,7 @@ class DerStreamAdmissionCharacterisationTest {
         Throwable failure = null;
         try {
             for (int i = 0; i < maxItems; i++) {
-                in.readObject();
+                in.readObject(Counted.class);
                 delivered++;
             }
         } catch (IOException | RuntimeException e) {

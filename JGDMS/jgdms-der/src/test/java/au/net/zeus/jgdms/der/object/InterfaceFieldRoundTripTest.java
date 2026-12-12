@@ -106,7 +106,7 @@ class InterfaceFieldRoundTripTest {
 
         byte[] bytes = encode(original);
         try (DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(bytes))) {
-            Object decoded = in.readObject();
+            Object decoded = in.readObject(AnimalHolder.class);
             assertTrue(decoded instanceof AnimalHolder);
             AnimalHolder h = (AnimalHolder) decoded;
             assertTrue(h.animal() instanceof Dog,
@@ -121,7 +121,7 @@ class InterfaceFieldRoundTripTest {
 
         byte[] bytes = encode(original);
         try (DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(bytes))) {
-            AnimalHolder h = (AnimalHolder) in.readObject();
+            AnimalHolder h = in.readObject(AnimalHolder.class);
             assertNull(h.animal(), "null interface-typed field must round-trip as null");
         }
     }

@@ -276,6 +276,58 @@ public class MarshalledWrapper implements Serializable {
     }
 
     /**
+     * As {@link #get()}, unmarshalling as a <code>type</code>.  The type bounds
+     * the class the marshalled bytes name before an object of it is constructed,
+     * where the format supports that (Atomic DER), and the result is checked
+     * against it.  The getters that take no type are refused by such a format
+     * for anything but a value whose class the bytes cannot choose.
+     *
+     * @param <T> the type of the object
+     * @param type the class the unmarshalled object must be an instance of;
+     *        <code>Object.class</code> bounds nothing
+     * @return the object unmarshalled by the wrapped
+     * <code>MarshalledInstance</code>
+     * @throws IOException if an <code>IOException</code> occurs during
+     * unmarshalling
+     * @throws ClassNotFoundException if any classes necessary for
+     * reconstructing the object being unmarshalled cannot be found
+     * @since JGDMS-4.0
+     */
+    public <T> T get(Class<T> type) throws IOException, ClassNotFoundException {
+	return instance.get(integrity, type);
+    }
+
+    /**
+     * As {@link #get(ClassLoader, ClassLoader, Collection)}, unmarshalling as a
+     * <code>type</code>; see {@link #get(Class)}.
+     *
+     * @param <T> the type of the object
+     * @param defaultLoader the class loader value (possibly
+     *	      <code>null</code>) to pass as the <code>defaultLoader</code>
+     *        argument to <code>RMIClassLoader</code> methods
+     * @param verifierLoader the class loader value (possibly
+     *        <code>null</code>) used to verify codebase integrity
+     * @param context the collection of context information objects or
+     *        <code>null</code>
+     * @param type the class the unmarshalled object must be an instance of
+     * @return the object unmarshalled by the wrapped
+     * <code>MarshalledInstance</code>
+     * @throws IOException if an <code>IOException</code> occurs during
+     * unmarshalling
+     * @throws ClassNotFoundException if any classes necessary for
+     * reconstructing the object being unmarshalled cannot be found
+     * @since JGDMS-4.0
+     */
+    public <T> T get(final ClassLoader defaultLoader,
+		     final ClassLoader verifierLoader,
+		     final Collection context,
+		     final Class<T> type)
+	throws IOException, ClassNotFoundException
+    {
+	return instance.get(defaultLoader, integrity, verifierLoader, context, type);
+    }
+
+    /**
      * Returns the <code>MarshalledInstance</code> wrapped by this
      * <code>MarshalledWrapper</code>.
      *

@@ -83,10 +83,10 @@ class DerObjectStreamProxyTest {
         return bos.toByteArray();
     }
 
-    private static Object read(byte[] b) throws IOException, ClassNotFoundException {
+    private static Object read(byte[] b, Class<?> expected) throws IOException, ClassNotFoundException {
         DerObjectStreamCodec c = new DerObjectStreamCodec();
         c.initReader(b);
-        return c.readObject();
+        return c.readObject(expected);
     }
 
     @Test
@@ -101,7 +101,7 @@ class DerObjectStreamProxyTest {
         assertEquals((byte) 0x8F, bytes[0], "stream must begin with the version octet");
         assertEquals((byte) 0xA8, bytes[3], "bare proxy must use the constructed context tag [8] (0xA8)");
 
-        Object back = read(bytes);
+        Object back = read(bytes, Greeter.class);
         assertTrue(Proxy.isProxyClass(back.getClass()), "reconstructed value must be a dynamic proxy");
         assertTrue(back instanceof Greeter, "reconstructed proxy must implement the original interface");
         assertEquals("hello-DER", ((Greeter) back).greet(),

@@ -75,7 +75,7 @@ class DerStreamResolveTest {
         in.initReader(bos.toByteArray());
         List<Object> back = new ArrayList<>();
         for (int i = 0; i < objs.length; i++) {
-            back.add(in.readObject());
+            back.add(in.readObject(objs[i].getClass()));
         }
         return back;
     }

@@ -507,8 +507,8 @@ class DerStreamWholeStreamAdmissionTest {
         assertEquals(0x1234_5678_9ABCL, in.readLong());
         in.admitStream();
         in.admitStream();                                             // idempotent
-        assertEquals(1, ((Counted) in.readObject()).n);
-        assertEquals(2, ((Counted) in.readObject()).n);
+        assertEquals(1, in.readObject(Counted.class).n);
+        assertEquals(2, in.readObject(Counted.class).n);
         assertEquals(2, CONSTRUCTED.get());
     }
 
@@ -532,7 +532,7 @@ class DerStreamWholeStreamAdmissionTest {
         DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(requestStream()));
         in.admitStream();
         in.readLong();
-        assertEquals(1, ((Counted) in.readObject()).n);
+        assertEquals(1, in.readObject(Counted.class).n);
     }
 
     // ------------------------------------------------------------------ admission loads no class and builds nothing
@@ -583,11 +583,18 @@ class DerStreamWholeStreamAdmissionTest {
 
     /** Reads every item the way the delivery path does, with no admission. Returns null if it read to the end, else the failure. */
     private static Throwable lazyFailure(byte[] stream) {
+        return lazyFailure(stream, null);
+    }
+
+    /** {@code sample} is the corpus object the stream was written from (null: read every item as Object.class). */
+    private static Throwable lazyFailure(byte[] stream, Object sample) {
         try {
             DerObjectStreamCodec c = new DerObjectStreamCodec();
             c.initReader(stream);
-            while (c.available() > 0) {
-                c.readObject();
+            for (int k = 0; c.available() > 0; k++) {
+                // Object.class for the corpus's records, proxies, arrays and collections of unrelated types; an enum
+                // item is read as its own enum class, which is all Object.class cannot bound (see DerGoldenBytesTest.expectedFor)
+                c.readObject(sample == null ? Object.class : DerGoldenBytesTest.expectedFor(sample, k));
             }
             return null;
         } catch (Throwable t) {
@@ -648,7 +655,8 @@ class DerStreamWholeStreamAdmissionTest {
             tests.add(DynamicTest.dynamicTest(e.getKey(), () -> {
                 byte[] valid = encodeCorpus(e.getValue());
                 if (valid == null) return;                                   // not writable through the stream codec
-                assertNull(lazyFailure(valid), "the corpus must read to the end lazily");
+                Object sample = e.getValue().get();
+                assertNull(lazyFailure(valid, sample), "the corpus must read to the end lazily");
                 assertNull(admissionFailure(valid), "the corpus must be admitted");
                 Random r = new Random(0xB2 ^ e.getKey().hashCode());
                 int wireRejects = 0;
@@ -659,7 +667,7 @@ class DerStreamWholeStreamAdmissionTest {
                                                   : StreamSchemaDedupEquivalenceTest.mutateTree(items, r, how);
                     if (mutated == null) continue;
                     byte[] stream = cat(new byte[] {(byte) 0x8F, 1, 1}, mutated);
-                    Throwable lazy = lazyFailure(stream);
+                    Throwable lazy = lazyFailure(stream, sample);
                     Throwable admitted = admissionFailure(stream);
                     String ctx = e.getKey() + " #" + i + " [" + how + "]";
                     if (admitted != null) {

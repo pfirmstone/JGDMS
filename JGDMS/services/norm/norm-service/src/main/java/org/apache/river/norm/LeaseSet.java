@@ -129,7 +129,7 @@ class LeaseSet implements Serializable, LeasedResource {
         return new SerialForm[] {
             new SerialForm("expiration", Long.TYPE),
             new SerialForm("ID", Uuid.class),
-            new SerialForm("leases", Set.class),
+            new SerialForm("leases", Set.class, ClientLeaseWrapper.class),
             new SerialForm("minWarning", Long.TYPE),
             new SerialForm("warningEventType", EventType.class),
             new SerialForm("warningSeqNum", Long.TYPE),

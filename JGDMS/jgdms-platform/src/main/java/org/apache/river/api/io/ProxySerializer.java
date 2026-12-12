@@ -252,6 +252,17 @@ class ProxySerializer {
 		return smartProxy.get(parentLoader, true, verifierLoader, context);
 	    }
 
+	    public <T> T resolve(
+		    CodebaseAccessor bootstrapProxy,
+		    MarshalledInstance smartProxy,
+		    ClassLoader parentLoader,
+		    ClassLoader verifierLoader,
+		    Collection context,
+		    Class<T> type) throws IOException, ClassNotFoundException
+	    {
+		return smartProxy.get(parentLoader, true, verifierLoader, context, type);
+	    }
+
 	    public boolean substitute(
 		    Class serviceClass, 
 		    ClassLoader streamLoader) 

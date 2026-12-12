@@ -51,7 +51,7 @@ public class RemoteEventIteratorData {
     public static SerialForm[] serialForm() {
         return new SerialForm[] {
             new SerialForm("uuid", Uuid.class),
-            new SerialForm("events", Collection.class)
+            new SerialForm("events", Collection.class, RemoteEventData.class)
         };
     }
 

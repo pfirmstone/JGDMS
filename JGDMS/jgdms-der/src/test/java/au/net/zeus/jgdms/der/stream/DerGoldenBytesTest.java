@@ -120,7 +120,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class Batch {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", List.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", List.class, Rec.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, Batch b) throws IOException {
             arg.put("items", b.items);
@@ -191,7 +191,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class RecSet {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class, Rec.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, RecSet h) throws IOException {
             arg.put("items", h.items);
@@ -209,7 +209,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class PolySet {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class, NestedValue.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, PolySet h) throws IOException {
             arg.put("items", h.items);
@@ -227,7 +227,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class RecMap {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class, String.class, Rec.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, RecMap h) throws IOException {
             arg.put("items", h.items);
@@ -330,9 +330,9 @@ class DerGoldenBytesTest {
             return new AtomicSerial.SerialForm[] {
                 new AtomicSerial.SerialForm("s", String.class),
                 new AtomicSerial.SerialForm("b", byte[].class),
-                new AtomicSerial.SerialForm("l", List.class),
-                new AtomicSerial.SerialForm("st", Set.class),
-                new AtomicSerial.SerialForm("m", Map.class),
+                new AtomicSerial.SerialForm("l", List.class, Rec.class),
+                new AtomicSerial.SerialForm("st", Set.class, Rec.class),
+                new AtomicSerial.SerialForm("m", Map.class, String.class, Rec.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, Empties e) throws IOException {
@@ -356,7 +356,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class StringBag {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", java.util.PriorityQueue.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", java.util.PriorityQueue.class, String.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, StringBag b) throws IOException {
             arg.put("items", b.items);
@@ -374,7 +374,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class SetOfRecSets {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Set.class, RecSet.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, SetOfRecSets h) throws IOException {
             arg.put("items", h.items);
@@ -392,7 +392,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class IterationOrderMap {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class, Object.class, String.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, IterationOrderMap h) throws IOException {
             arg.put("items", h.items);
@@ -410,7 +410,7 @@ class DerGoldenBytesTest {
     @AtomicSerial
     public static final class MapOfRecSets {
         public static AtomicSerial.SerialForm[] serialForm() {
-            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class) };
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("items", Map.class, String.class, RecSet.class) };
         }
         public static void serialize(AtomicSerial.PutArg arg, MapOfRecSets h) throws IOException {
             arg.put("items", h.items);
@@ -611,6 +611,16 @@ class DerGoldenBytesTest {
         return o instanceof MixedStream m ? m.items.length : 1;
     }
 
+    /**
+     * The type a typed read expects for item {@code k} of a corpus object. The corpus holds records, proxies, arrays and
+     * collections of unrelated types, so those are read as {@code Object.class}; but {@code Object} bounds no enum
+     * ("a type every enum satisfies"), so an enum item is read as its own enum class.
+     */
+    static Class<?> expectedFor(Object sample, int k) {
+        Object item = sample instanceof MixedStream m ? (k < m.items.length ? m.items[k] : null) : sample;
+        return item instanceof Enum<?> en ? en.getDeclaringClass() : Object.class;
+    }
+
     private static byte[] encode(Supplier<Object> s, int count) throws IOException {
         DerObjectStreamCodec c = new DerObjectStreamCodec();
         for (int i = 0; i < count; i++) writeOne(c, s.get());
@@ -679,9 +689,10 @@ class DerGoldenBytesTest {
                 DerObjectStreamCodec out = new DerObjectStreamCodec();
                 for (int i = 0; i < count; i++) {
                     if (sample instanceof TopLevelCollection t) {
-                        out.writeCollection(in.readObject(), t.token);
+                        // Object.class: the corpus holds records, proxies, enums, arrays and collections of unrelated types
+                        out.writeCollection(in.readObject(Object.class), t.token);
                     } else {
-                        for (int k = 0; k < itemCount(sample); k++) out.writeObject(in.readObject());
+                        for (int k = 0; k < itemCount(sample); k++) out.writeObject(in.readObject(expectedFor(sample, k)));
                     }
                 }
                 ByteArrayOutputStream bos = new ByteArrayOutputStream();

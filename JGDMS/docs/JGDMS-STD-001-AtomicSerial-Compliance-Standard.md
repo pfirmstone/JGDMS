@@ -182,6 +182,31 @@ private static final ObjectStreamField[] serialPersistentFields = serialForm();
 Classes with no serialized state (e.g. stateless proxy subclasses that add no new
 fields beyond their parent) are exempt from this rule; `serialForm()` is inherited.
 
+**Serial-form entries are parameters, and they are the contract (2026-12-09,
+RL-JGDMS-0298, RL-JGDMS-0299).** An entry is a parameter of the class, like a
+parameter of a constructor, in a namespace private to the declaring class. It is not a
+field: the class's Java fields may change type, or be refactored away, independently of
+it, and no tool or decoder may read a Java field to learn a parameter's type. The
+`(GetArg)` constructor is expected to check the types of the parameters it reads.
+
+- A parameter may be added, dropped, or re-declared as a supertype. Its kind may not
+  change (an array may not become a list): that breaches the contract.
+- A class hierarchy may be refactored to composition, because each class has its own
+  namespace independent of every other class.
+- A collection or map parameter MUST declare its type arguments in the entry: one for
+  a collection, two for a map. Use `Object.class` for an element of any type, and
+  `SerialForm.typeOf` for a nested parameterised type:
+
+```java
+new SerialForm("names",  Set.class, String.class),
+new SerialForm("byName", Map.class, String.class, X500Principal.class),
+new SerialForm("groups", List.class, SerialForm.typeOf(Set.class, String.class)),
+new SerialForm("mixed",  List.class, Object.class),
+```
+
+  A DER schema cannot be generated for a collection or map entry with no type
+  arguments (STD-006, "Element-derivation rule").
+
 > **AI-agent note:** The BAE `visitField` hook tracks `hasNonStaticInstanceFields`.
 > `MISSING_SERIAL_FORM` is only issued when that flag is `true` and `serialForm()` is
 > absent.

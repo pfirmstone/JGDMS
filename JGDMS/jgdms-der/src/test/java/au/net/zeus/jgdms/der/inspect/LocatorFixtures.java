@@ -201,10 +201,10 @@ final class LocatorFixtures {
                 new AtomicSerial.SerialForm("service", FxService.class),
                 new AtomicSerial.SerialForm("direct", FxEndpointType.class),
                 new AtomicSerial.SerialForm("array", FxEndpointType[].class),
-                new AtomicSerial.SerialForm("list", List.class),
-                new AtomicSerial.SerialForm("map", Map.class),
-                new AtomicSerial.SerialForm("set", Set.class),
-                new AtomicSerial.SerialForm("any", List.class),
+                new AtomicSerial.SerialForm("list", List.class, FxEndpointType.class),
+                new AtomicSerial.SerialForm("map", Map.class, String.class, FxEndpointType.class),
+                new AtomicSerial.SerialForm("set", Set.class, FxEndpointType.class),
+                new AtomicSerial.SerialForm("any", List.class, Object.class),
                 new AtomicSerial.SerialForm("mi", MarshalledInstance.class)
             };
         }

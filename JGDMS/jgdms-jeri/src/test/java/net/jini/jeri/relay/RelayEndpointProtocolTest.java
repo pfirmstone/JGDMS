@@ -108,7 +108,7 @@ public class RelayEndpointProtocolTest {
             want.putInt(cons.length).put(cons).put((byte) 0);
             Assert.assertArrayEquals(want.array(), got.rawHeader);
             Object decoded = new DerMarshalInputStream(
-                new ByteArrayInputStream(got.constraintBytes)).readObject();
+                new ByteArrayInputStream(got.constraintBytes)).readObject(InvocationConstraints.class);
             Assert.assertEquals(c, decoded);
         }
     }

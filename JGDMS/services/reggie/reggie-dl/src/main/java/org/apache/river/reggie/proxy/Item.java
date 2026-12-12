@@ -265,7 +265,9 @@ public final class Item implements Cloneable {
 	    MarshalledWrapper wrapper, MethodConstraints constraints, MarshallingFormat format) {
 	if (wrapper == null) return null;
 	try {
-	    Object obj = wrapper.get();
+	    // Open bound, stated: a value that is not a RemoteMethodControl is
+	    // returned as it came, so the type cannot be required here.
+	    Object obj = wrapper.get(Object.class);
 	    if (!(obj instanceof RemoteMethodControl)) return wrapper;
 	    Object reconstrained = ((RemoteMethodControl) obj).setConstraints(constraints);
 	    return new MarshalledWrapper(marshal(reconstrained, format == MarshallingFormat.ATOMIC_DER));
@@ -378,7 +380,8 @@ public final class Item implements Cloneable {
     public ServiceItem get() {
 	Object obj = null;
 	try {
-	    obj = service.get();
+	    // Open bound, stated: ServiceItem.service is declared Object.
+	    obj = service.get(Object.class);
 	} catch (Throwable e) {
 	    RegistrarProxy.handleException(e);
 	}
@@ -392,7 +395,8 @@ public final class Item implements Cloneable {
     public ServiceItem get(Collection context){
 	Object obj = null;
 	try {
-	    obj = service.get(null, null, context);
+	    // Open bound, stated: ServiceItem.service is declared Object.
+	    obj = service.get(null, null, context, Object.class);
 	} catch (Throwable e) {
 	    RegistrarProxy.handleException(e);
 	}
@@ -418,7 +422,8 @@ public final class Item implements Cloneable {
     public Proxy getProxy() {
 	if (bootstrapProxy == null) return null;
 	try {
-	    Object obj = bootstrapProxy.get();
+	    // Open bound, stated: checked to be a dynamic proxy below.
+	    Object obj = bootstrapProxy.get(Object.class);
 	    if (obj instanceof Proxy && Proxy.isProxyClass(obj.getClass())) {
 		return (Proxy) obj;
 	    }

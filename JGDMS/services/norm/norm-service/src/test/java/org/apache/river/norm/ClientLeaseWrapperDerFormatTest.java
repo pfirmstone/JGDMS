@@ -121,7 +121,8 @@ public class ClientLeaseWrapperDerFormatTest {
 
         MarshalledInstance mi = (MarshalledInstance)
             DerFormatTestSupport.getField(clw, "marshalledClientLease");
-        Object decoded = mi.get(false);
+        // typed: the no-type get refuses a record (CL-LATTICE-0043)
+        Object decoded = mi.get(false, TestLease.class);
 
         assertEquals("the DER-encoded client lease must decode back to the "
             + "original value", lease, decoded);

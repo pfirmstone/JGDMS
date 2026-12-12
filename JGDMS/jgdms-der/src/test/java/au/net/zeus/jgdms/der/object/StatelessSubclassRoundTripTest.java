@@ -81,7 +81,7 @@ class StatelessSubclassRoundTripTest {
         }
         try (DerMarshalInputStream in =
                 new DerMarshalInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
-            Object decoded = in.readObject();
+            Object decoded = in.readObject(Derived.class);
             assertTrue(decoded instanceof Derived,
                     "a @Stateless subclass must decode to its own concrete type");
             assertEquals(42, ((Derived) decoded).v(),

@@ -49,6 +49,7 @@ public class AID implements Serializable, Replace, ActivationID {
     protected final UID uid;
 
     @AtomicSerial
+    @org.apache.river.api.io.ResolvesTo(ActivationID.class)
     static final class State implements Serializable, ProxyAccessor, Resolve {
 	private static final long serialVersionUID = 4479839553358267720L;
 
@@ -129,7 +130,7 @@ public class AID implements Serializable, Replace, ActivationID {
  	    MarshalledWrapper marshalledProxy =
 		activator.activate(this, force);
 	    ClassLoader loader = classLoader();
- 	    return (Remote) marshalledProxy.get(loader, loader);
+ 	    return marshalledProxy.get(loader, loader, null, Remote.class);
  	} catch (RemoteException e) {
  	    throw e;
  	} catch (java.io.IOException e) {

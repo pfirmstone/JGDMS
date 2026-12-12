@@ -399,6 +399,134 @@ public class PreferredProxyCodebaseProviderIsolationTest {
                 serviceProxy.getCalled);
         assertFalse("the router must not be consulted with the flag off",
                 probe.invoked);
+        assertSame("the untyped resolve unmarshals at the open bound",
+                Object.class, serviceProxy.typeSeen);
+    }
+
+    // The typed resolve hands its type to the typed MarshalledInstance.get,
+    // so the type bounds the class the marshalled proxy names before that
+    // class is constructed, and a proxy of another type is refused.
+    @Test
+    public void typedResolve_unmarshalsWithTheTypeAndRefusesAnotherType()
+            throws Exception {
+        System.clearProperty(FLAG);
+        PreferredProxyCodebaseProvider.setIsolationRouter(
+                new ProbeRouter(new Object()));
+
+        Runnable sentinel = new Runnable() {
+            public void run() { }
+        };
+        RecordingMarshalledInstance serviceProxy =
+                new RecordingMarshalledInstance(sentinel);
+        Runnable result = new PreferredProxyCodebaseProvider().resolve(
+                accessor(null), serviceProxy, parentLoader(), null,
+                context(subject("spiffe://example/a")), Runnable.class);
+        assertSame(sentinel, result);
+        assertSame("the provider must unmarshal with the type it was given",
+                Runnable.class, serviceProxy.typeSeen);
+
+        try {
+            new PreferredProxyCodebaseProvider().resolve(
+                    accessor(null), new RecordingMarshalledInstance("text"),
+                    parentLoader(), null,
+                    context(subject("spiffe://example/a")), Runnable.class);
+            org.junit.Assert.fail("a proxy that is not a Runnable must be refused");
+        } catch (ClassCastException expected) {
+            // the stub's typed get refuses, as the real one does before construction
+        }
+    }
+
+    // The refusal above is produced by the stub's typed get.  The one the
+    // provider itself produces is on what it returns: when the client's
+    // constraints are applied, setConstraints returns a copy, and the copy
+    // must still be an instance of the type the caller asked for.
+
+    /** A bootstrap proxy that is a RemoteMethodControl, so that a constraint can be applied to it. */
+    private static CodebaseAccessor constrainableAccessor() {
+        final Object[] self = new Object[1];
+        InvocationHandler h = new InvocationHandler() {
+            @Override
+            public Object invoke(Object proxy, Method method, Object[] args) {
+                switch (method.getName()) {
+                    case "setConstraints": return proxy;
+                    case "hashCode": return System.identityHashCode(proxy);
+                    case "equals": return proxy == (args == null ? null : args[0]);
+                    case "toString": return "constrainableAccessor";
+                    default: return null;
+                }
+            }
+        };
+        return (CodebaseAccessor) Proxy.newProxyInstance(
+                CodebaseAccessor.class.getClassLoader(),
+                new Class<?>[]{ CodebaseAccessor.class, net.jini.core.constraint.RemoteMethodControl.class },
+                h);
+    }
+
+    /**
+     * A Runnable that is a RemoteMethodControl whose setConstraints returns
+     * {@code copy}.
+     */
+    private static Object constrainableRunnable(final Object copy) {
+        InvocationHandler h = new InvocationHandler() {
+            @Override
+            public Object invoke(Object proxy, Method method, Object[] args) {
+                switch (method.getName()) {
+                    case "setConstraints": return copy == null ? proxy : copy;
+                    case "hashCode": return System.identityHashCode(proxy);
+                    case "equals": return proxy == (args == null ? null : args[0]);
+                    case "toString": return "constrainableRunnable";
+                    default: return null;
+                }
+            }
+        };
+        return Proxy.newProxyInstance(parentLoader(),
+                new Class<?>[]{ Runnable.class, net.jini.core.constraint.RemoteMethodControl.class }, h);
+    }
+
+    private static Object constrainableNonRunnable() {
+        return Proxy.newProxyInstance(parentLoader(),
+                new Class<?>[]{ net.jini.core.constraint.RemoteMethodControl.class },
+                (proxy, method, args) -> "hashCode".equals(method.getName())
+                        ? (Object) System.identityHashCode(proxy) : null);
+    }
+
+    private static Collection constraintsContext() {
+        return context(subject("spiffe://example/a"),
+                new net.jini.constraint.BasicMethodConstraints(
+                        net.jini.core.constraint.InvocationConstraints.EMPTY));
+    }
+
+    @Test
+    public void typedResolve_providerRefusesAConstrainedCopyThatIsAnotherType()
+            throws Exception {
+        System.clearProperty(FLAG);
+        Object copy = constrainableNonRunnable();
+        Runnable first = (Runnable) constrainableRunnable(copy);
+        RecordingMarshalledInstance serviceProxy = new RecordingMarshalledInstance(first);
+        try {
+            new PreferredProxyCodebaseProvider().resolve(
+                    constrainableAccessor(), serviceProxy, parentLoader(), null,
+                    constraintsContext(), Runnable.class);
+            fail("a constrained copy that is not a Runnable must be refused");
+        } catch (java.io.InvalidObjectException expected) {
+            assertTrue(expected.getMessage(),
+                    expected.getMessage().contains("Proxy is not an instance of java.lang.Runnable"));
+        }
+        assertTrue("the stub's typed get returned a Runnable, so the refusal is the provider's",
+                serviceProxy.getCalled);
+    }
+
+    @Test
+    public void typedResolve_controlAConstrainedCopyThatIsTheTypeIsReturned()
+            throws Exception {
+        System.clearProperty(FLAG);
+        Runnable copy = (Runnable) constrainableRunnable(null);
+        Runnable first = (Runnable) constrainableRunnable(copy);
+        RecordingMarshalledInstance serviceProxy = new RecordingMarshalledInstance(first);
+        Runnable result = new PreferredProxyCodebaseProvider().resolve(
+                constrainableAccessor(), serviceProxy, parentLoader(), null,
+                constraintsContext(), Runnable.class);
+        assertSame(copy, result);
     }
 
     @Test
@@ -484,18 +612,25 @@ public class PreferredProxyCodebaseProviderIsolationTest {
         final Object result;
         volatile boolean getCalled;
         volatile ClassLoader loaderSeen;
+        /** The type the provider unmarshalled with; it must use the typed get. */
+        volatile Class<?> typeSeen;
         RecordingMarshalledInstance(Object result) throws IOException {
             super("dummy");
             this.result = result;
         }
+        // The provider unmarshals with the TYPED get, so the type it was given
+        // bounds the class the proxy names. The untyped get of the superclass
+        // delegates here with Object.class, so typeSeen tells the two apart.
         @Override
-        public Object get(ClassLoader defaultLoader,
-                          boolean verifyCodebaseIntegrity,
-                          ClassLoader verifierLoader,
-                          Collection context) {
+        public <T> T get(ClassLoader defaultLoader,
+                         boolean verifyCodebaseIntegrity,
+                         ClassLoader verifierLoader,
+                         Collection context,
+                         Class<T> type) {
             this.getCalled = true;
             this.loaderSeen = defaultLoader;
-            return result;
+            this.typeSeen = type;
+            return type.cast(result);
         }
     }
 

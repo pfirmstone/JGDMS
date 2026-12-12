@@ -354,7 +354,9 @@ class DerObjectStreamBoxedScalarTest {
     @Test
     void regression_enumTopLevel_stillRoundTrips() throws Exception {
         for (Regression r : Regression.values()) {
-            assertEquals(r, read(write(r)));
+            DerObjectStreamCodec c = new DerObjectStreamCodec();
+            c.initReader(write(r));
+            assertEquals(r, c.readObject(Regression.class));
         }
     }
 

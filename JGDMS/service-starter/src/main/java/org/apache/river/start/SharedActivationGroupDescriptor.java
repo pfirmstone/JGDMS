@@ -507,7 +507,7 @@ public class SharedActivationGroupDescriptor
             MarshalledInstance mi = (o instanceof MarshalledInstance)
                     ? (MarshalledInstance) o
                     : new MarshalledInstance((MarshalledObject) o);
-	    obj = (ActivationGroupID) mi.get(false);
+	    obj = mi.get(false, ActivationGroupID.class);
         } finally {
             if (ois != null) ois.close();
         }

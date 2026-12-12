@@ -275,7 +275,7 @@ public class EventType implements Serializable {
 	RemoteEventListener unpreparedListener = null;
 	try {
 	    unpreparedListener =
-		(RemoteEventListener) marshalledListener.get(false);
+		marshalledListener.get(false, RemoteEventListener.class);
 	} catch (IOException e) {
 	    logger.log(Levels.HANDLED,
 		       "Problem unmarshalling listener -- will retry later",

@@ -113,9 +113,10 @@ public class RealWireDerRoundTripTest {
      * calling this, so the encode-side regression proof always actually
      * runs even when decode has to be skipped.
      */
-    private static Object decode(MarshalledInstance wire) throws Exception {
+    private static <T> T decode(Class<T> type, MarshalledInstance wire) throws Exception {
         try {
-            return wire.get(false);
+            // typed: CL-LATTICE-0043 -- the no-type get refuses a DER record
+            return wire.get(false, type);
         } catch (SecurityException e) {
             Assume.assumeNoException(
                 "Skipping the decode/round-trip assertions below this point: "
@@ -271,7 +272,7 @@ public class RealWireDerRoundTripTest {
             + "-- this is the actual A3-rework blocker fix, not the per-field "
             + "encode the pre-rework tests already covered", wire);
 
-        EntryRep decoded = (EntryRep) decode(wire);
+        EntryRep decoded = decode(EntryRep.class,wire);
         assertNotNull(decoded);
         Entry decodedEntry = decoded.get();
         assertTrue(decodedEntry instanceof MixedEntry);
@@ -300,8 +301,8 @@ public class RealWireDerRoundTripTest {
             + "wire payloads under real DER encoding of the whole EntryRep",
             wireA, wireB);
 
-        EntryRep decodedA = (EntryRep) decode(wireA);
-        EntryRep decodedB = (EntryRep) decode(wireB);
+        EntryRep decodedA = decode(EntryRep.class,wireA);
+        EntryRep decodedB = decode(EntryRep.class,wireB);
         assertTrue("decoded EntryReps for equal values must be .equals()", decodedA.equals(decodedB));
         assertTrue(decodedA.matchEntry(decodedB));
         assertTrue(decodedB.matchEntry(decodedA));
@@ -318,8 +319,8 @@ public class RealWireDerRoundTripTest {
         assertNotNull(wireA);
         assertNotNull(wireB);
 
-        EntryRep decodedA = (EntryRep) decode(wireA);
-        EntryRep decodedB = (EntryRep) decode(wireB);
+        EntryRep decodedA = decode(EntryRep.class,wireA);
+        EntryRep decodedB = decode(EntryRep.class,wireB);
 
         assertFalse(decodedA.equals(decodedB));
         assertFalse(decodedA.matchEntry(decodedB));
@@ -338,8 +339,8 @@ public class RealWireDerRoundTripTest {
         assertNotNull(tmplWire);
         assertNotNull(entryWire);
 
-        EntryRep decodedTmpl = (EntryRep) decode(tmplWire);
-        EntryRep decodedEntry = (EntryRep) decode(entryWire);
+        EntryRep decodedTmpl = decode(EntryRep.class,tmplWire);
+        EntryRep decodedEntry = decode(EntryRep.class,entryWire);
 
         // NB. receiver/argument order: EntryRep.matchEntry(EntryRep tmpl)
         // tests whether the RECEIVER (an entry) matches the ARGUMENT (a
@@ -351,7 +352,7 @@ public class RealWireDerRoundTripTest {
         // And a mismatched constrained field must not match.
         EntryRep otherEntryRep = EntryRep.toEntryRep(
             new Entry[]{ new MixedEntry("other", Integer.valueOf(9001), Boolean.FALSE) }, true, true)[0];
-        EntryRep decodedOther = (EntryRep) decode(der(otherEntryRep));
+        EntryRep decodedOther = decode(EntryRep.class,der(otherEntryRep));
         assertFalse(decodedOther.matchEntry(decodedTmpl));
     }
 
@@ -378,7 +379,7 @@ public class RealWireDerRoundTripTest {
             + "non-null bootstrapProxy) must succeed -- the actual A3-rework "
             + "blocker fix", wire);
 
-        Item decoded = (Item) decode(wire);
+        Item decoded = decode(Item.class,wire);
         assertNotNull(decoded);
         assertEquals(item.getServiceID(), decoded.getServiceID());
         assertNotNull("bootstrapProxy must survive the wire round trip", decoded.bootstrapProxy);
@@ -414,7 +415,7 @@ public class RealWireDerRoundTripTest {
         MarshalledInstance wire = der(item);
         assertNotNull(wire);
 
-        Item decoded = (Item) decode(wire);
+        Item decoded = decode(Item.class,wire);
         MarshalledWrapper wrapperBeforeRelay = decoded.bootstrapProxy;
         assertNotNull(wrapperBeforeRelay);
 
@@ -448,14 +449,14 @@ public class RealWireDerRoundTripTest {
         MarshalledInstance wire = der(tmpl);
         assertNotNull("real DER encode of the Template object itself must succeed", wire);
 
-        Template decodedTmpl = (Template) decode(wire);
+        Template decodedTmpl = decode(Template.class,wire);
         assertEquals(1, decodedTmpl.attributeSetTemplatesLength());
 
         Object svc = fixtureServiceProxy();
         ServiceItem serviceItem = new ServiceItem(serviceID(), svc,
             new Entry[]{ new MixedEntry("server1", Integer.valueOf(42), Boolean.FALSE) });
         Item item = new Item(serviceItem, true);
-        Item decodedItem = (Item) decode(der(item));
+        Item decodedItem = decode(Item.class,der(item));
 
         // Receiver/argument order: the Item's attribute set (the entry) is
         // the receiver, the Template's attribute-set template the argument
@@ -473,14 +474,14 @@ public class RealWireDerRoundTripTest {
             null, null, new Entry[]{ new MixedEntry("server1", null, null) });
         MarshalledInstance tmplWire = der(new Template(st, true));
         assertNotNull(tmplWire);
-        Template decodedTmpl = (Template) decode(tmplWire);
+        Template decodedTmpl = decode(Template.class,tmplWire);
 
         Object svc = fixtureServiceProxy();
         ServiceItem serviceItem = new ServiceItem(serviceID(), svc,
             new Entry[]{ new MixedEntry("different-server", Integer.valueOf(42), Boolean.FALSE) });
         MarshalledInstance itemWire = der(new Item(serviceItem, true));
         assertNotNull(itemWire);
-        Item decodedItem = (Item) decode(itemWire);
+        Item decodedItem = decode(Item.class,itemWire);
 
         assertFalse(decodedItem.getAttributeSetAtIndex(0).matchEntry(
             decodedTmpl.attributeSetTemplateAtIndex(0)));

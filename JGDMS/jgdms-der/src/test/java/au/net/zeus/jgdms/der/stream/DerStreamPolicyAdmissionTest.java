@@ -248,8 +248,10 @@ class DerStreamPolicyAdmissionTest {
         byte[] stream = lastItem(channels().get("stream-level chain record").apply(TRIPWIRE_NAME));
         CountingLoader loader = new CountingLoader();
         DerMarshalInputStream in = open(stream, loader, DerStreamPolicy.BUILT_IN);
-        for (int i = 0; i < 3; i++) in.readObject();
-        assertThrows(Exception.class, in::readObject);
+        for (int i = 0; i < 3; i++) in.readObject(DerStreamAdmissionCharacterisationTest.Counted.class);
+        // Object.class: the last item names a class (the tripwire) that is deliberately unrelated to Counted,
+        // and the control needs delivery to be asked for that class.
+        assertThrows(Exception.class, () -> in.readObject(Object.class));
         assertTrue(loader.loads.contains(TRIPWIRE_NAME), "the fixture really does make delivery load the class: " + loader.loads);
     }
 

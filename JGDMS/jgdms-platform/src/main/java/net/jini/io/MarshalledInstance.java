@@ -192,6 +192,16 @@ public class MarshalledInstance implements Serializable, net.jini.activation.arg
     private final String payloadFormat;
 
     /**
+     * The payload format the stream this instance was decoded from required of it, or
+     * {@code null} if it required none or this instance was not decoded. Not serialized.
+     * When set, {@code payloadFormat} equals it and the codec is chosen from it alone:
+     * {@link #getMarshalFactory()}, which a subclass may override, is not consulted, so a
+     * subclass cannot decode with another codec the bytes of an instance that was admitted
+     * as this format.
+     */
+    private final transient String requiredFormat;
+
+    /**
      * @serial Stored hash code of contained object.
      *
      * @see #hashCode
@@ -240,12 +250,16 @@ public class MarshalledInstance implements Serializable, net.jini.activation.arg
 	hash = arg.get(HASH, 0);
 	// The sender names the format; a receiver that has fixed its own format refuses a
 	// mismatch here, so no later get(boolean), which carries no context, can decode it.
+	// An instance of null has no bytes for any codec to decode, and always names JOSS.
 	String required = arg.requiredPayloadFormat();
-	if (required != null && !required.equals(payloadFormat)) {
+	if (required != null && payloadBytes != null && !required.equals(payloadFormat)) {
 	    throw new UnsupportedConstraintException(
 		"payloadFormat " + payloadFormat + " does not satisfy required MarshallingFormat "
 		+ required);
 	}
+	// The name is the peer's; what decodes the bytes is the codec. Remember the
+	// requirement so the codec is chosen from it and never from a subclass override.
+	requiredFormat = required;
     }
     
     /*
@@ -292,6 +306,7 @@ public class MarshalledInstance implements Serializable, net.jini.activation.arg
 	this.schemaBytes = m.schemaBytes;
 	this.schemaDigest = m.schemaDigest;
 	this.payloadFormat = m.payloadFormat;
+	this.requiredFormat = null;
 	this.hash = m.hash;
     }
 
@@ -474,6 +489,7 @@ public class MarshalledInstance implements Serializable, net.jini.activation.arg
 	schemaBytes = EMPTY;
 	schemaDigest = EMPTY;
 	payloadFormat = FORMAT_JOSS;
+	requiredFormat = null;
 	hash = privateMO.hash;
     }
     
@@ -836,11 +852,13 @@ public class MarshalledInstance implements Serializable, net.jini.activation.arg
 		      final Collection context)
 	throws IOException, ClassNotFoundException 
     {
-	return get(defaultLoader,
+	// No type: a format that bounds a class by the requested type (Atomic DER) is asked
+	// with none, and refuses what only a type could bound.
+	return unmarshal(defaultLoader,
                 verifyCodebaseIntegrity,
                 verifierLoader,
                 context,
-                Object.class);
+                null);
     }
     
     /**
@@ -890,7 +908,27 @@ public class MarshalledInstance implements Serializable, net.jini.activation.arg
 		      final ClassLoader verifierLoader,
 		      final Collection context,
                       final Class<T> type)
-	throws IOException, ClassNotFoundException 
+	throws IOException, ClassNotFoundException
+    {
+	if (type == null) throw new NullPointerException("type");
+	@SuppressWarnings("unchecked") // unmarshal checks the type
+	T result = (T) unmarshal(defaultLoader, verifyCodebaseIntegrity,
+		verifierLoader, context, type);
+	return result;
+    }
+
+    /**
+     * Unmarshals with {@code type}, or with no type when {@code type} is {@code null} (the
+     * getters that take none). With no type an {@link AtomicObjectInput} is read with
+     * {@code readObject()}, so a format that bounds a peer-named class by the requested type
+     * refuses what nothing bounds.
+     */
+    private Object unmarshal(final ClassLoader defaultLoader,
+			      final boolean verifyCodebaseIntegrity,
+			      final ClassLoader verifierLoader,
+			      final Collection context,
+                              final Class<?> type)
+	throws IOException, ClassNotFoundException
     {
 	if (payloadBytes == null)   // must have been a null object
 	    return null;
@@ -917,16 +955,21 @@ public class MarshalledInstance implements Serializable, net.jini.activation.arg
 
 	MarshalInstanceInput in = null;
 	try {
-	    in = getMarshalFactory().createMarshalInput(
+	    // An instance decoded from a stream that required a format is decoded by that
+	    // format's codec, whatever getMarshalFactory() a subclass supplies.
+	    MarshalFactory factory = requiredFormat != null
+		    ? factoryForFormat(requiredFormat) : getMarshalFactory();
+	    in = factory.createMarshalInput(
 		bin, lin, schemaBytes, schemaDigest, payloadFormat,
 		defaultLoader, verifyCodebaseIntegrity,
 		verifierLoader, ctext);
 	    in.useCodebaseAnnotations();
             if (in instanceof AtomicObjectInput){
-                return ((AtomicObjectInput) in).readObject(type);
+                return type == null ? in.readObject()
+			: ((AtomicObjectInput) in).readObject(type);
             } else {
                 Object obj = in.readObject();
-                if (type.isInstance(obj)) return (T) obj;
+                if (type == null || obj == null || type.isInstance(obj)) return obj;
                 StringBuilder sb = new StringBuilder();
                 sb.append("Object not of type expected: ")
                     .append(type.toString())

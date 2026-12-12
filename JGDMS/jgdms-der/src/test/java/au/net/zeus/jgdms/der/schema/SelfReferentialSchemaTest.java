@@ -138,7 +138,7 @@ class SelfReferentialSchemaTest {
         Object decoded;
         try (DerMarshalInputStream in =
                 new DerMarshalInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
-            decoded = in.readObject();
+            decoded = in.readObject(Node.class);
         }
         assertNotNull(decoded);
         assertEquals(root, decoded, "self-referential value tree must round-trip by value");

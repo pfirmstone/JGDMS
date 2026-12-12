@@ -292,7 +292,7 @@ class ClientLeaseWrapper implements Lease, Serializable {
 	    Lease unmarshalledLease = null;
 	    try {
 		ClassLoader loader = getClass().getClassLoader();
-		unmarshalledLease = (Lease) marshalledClientLease.get(loader, false, loader, null);
+		unmarshalledLease = marshalledClientLease.get(loader, false, loader, null, Lease.class);
 	    } catch (IOException e) {
 		logger.log(Levels.HANDLED,
 			   "Problem unmarshalling lease -- will retry later",
@@ -509,7 +509,7 @@ class ClientLeaseWrapper implements Lease, Serializable {
 	    Lease unmarshalledLease;
 	    try {
 		ClassLoader loader = this.getClass().getClassLoader();
-		unmarshalledLease = (Lease) marshalledClientLease.get(loader, false, loader, null);
+		unmarshalledLease = marshalledClientLease.get(loader, false, loader, null, Lease.class);
 	    } catch (IOException e) {
 		UnmarshalException t = new UnmarshalException(
 		    "ClientLeaseWrapper.renew:Could not unmarshal client " +

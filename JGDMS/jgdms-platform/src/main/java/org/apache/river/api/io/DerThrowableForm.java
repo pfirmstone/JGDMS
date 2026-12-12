@@ -371,15 +371,69 @@ public final class DerThrowableForm {
             throws IOException, ClassNotFoundException {
         ClassLoader loader = resolver != null
                 ? resolver : DerThrowableForm.class.getClassLoader();
+        // Every node's class is resolved (without initialising it) and checked BEFORE any
+        // node is constructed: a tree that names one inadmissible class builds nothing.
+        IdentityHashMap<DerThrowableForm, Class<?>> classes =
+                new IdentityHashMap<DerThrowableForm, Class<?>>();
+        resolveClasses(loader, classes);
+        checkAtomicPermitted(classes.values(), System.getSecurityManager());
+        return build(classes);
+    }
+
+    /** Resolves this node's class and its descendants' into {@code out}; each must be a Throwable. */
+    private void resolveClasses(ClassLoader loader, IdentityHashMap<DerThrowableForm, Class<?>> out)
+            throws IOException, ClassNotFoundException {
+        if (out.containsKey(this)) return;
         Class<?> clas = Class.forName(className, false, loader);
         if (!Throwable.class.isAssignableFrom(clas)) {
             throw new InvalidObjectException(
                     "carried fault class is not a Throwable: " + className);
         }
-        Throwable rebuiltCause = cause == null ? null : cause.toThrowable(resolver);
+        out.put(this, clas);
+        if (cause != null) cause.resolveClasses(loader, out);
+        for (int i = 0; i < suppressed.length; i++) {
+            suppressed[i].resolveClasses(loader, out);
+        }
+    }
+
+    private static final java.security.Permission ATOMIC =
+            new org.apache.river.api.io.DeSerializationPermission("ATOMIC");
+
+    /**
+     * The {@code DeSerializationPermission("ATOMIC")} gate for the classes a carried fault
+     * names, asked of those classes' protection domains before any of them is constructed
+     * (the same question the decoder asks before it constructs a class a peer names). No-op
+     * without a security manager. Package-private, with the manager passed in, for tests.
+     *
+     * @throws SecurityException if a class's domain lacks the permission
+     */
+    @SuppressWarnings("removal")
+    static void checkAtomicPermitted(final java.util.Collection<Class<?>> classes,
+                                     SecurityManager sm) {
+        if (sm == null) return;
+        java.security.AccessControlContext ctx = java.security.AccessController.doPrivileged(
+                new java.security.PrivilegedAction<java.security.AccessControlContext>() {
+                    public java.security.AccessControlContext run() {
+                        java.util.Set<java.security.ProtectionDomain> domains =
+                                new java.util.LinkedHashSet<java.security.ProtectionDomain>();
+                        for (Class<?> c : classes) {
+                            java.security.ProtectionDomain pd = c.getProtectionDomain();
+                            if (pd != null) domains.add(pd);
+                        }
+                        return new java.security.AccessControlContext(domains.toArray(
+                                new java.security.ProtectionDomain[domains.size()]));
+                    }
+                });
+        sm.checkPermission(ATOMIC, ctx);
+    }
+
+    /** Constructs this node from classes {@link #resolveClasses} resolved and the gate admitted. */
+    private Throwable build(IdentityHashMap<DerThrowableForm, Class<?>> classes)
+            throws IOException {
+        Throwable rebuiltCause = cause == null ? null : cause.build(classes);
         @SuppressWarnings("unchecked")
         Throwable result = ThrowableSerializer.init(
-                (Class<? extends Throwable>) clas, message, rebuiltCause);
+                (Class<? extends Throwable>) classes.get(this), message, rebuiltCause);
         StackTraceElement[] frames = new StackTraceElement[stack.length];
         for (int i = 0; i < stack.length; i++) {
             frames[i] = stack[i].toStackTraceElement();
@@ -387,7 +441,7 @@ public final class DerThrowableForm {
         result.setStackTrace(frames);
         for (int i = 0; i < suppressed.length; i++) {
             // Only adds if enabled (not disabled by Throwable's protected ctor).
-            result.addSuppressed(suppressed[i].toThrowable(resolver));
+            result.addSuppressed(suppressed[i].build(classes));
         }
         return result;
     }

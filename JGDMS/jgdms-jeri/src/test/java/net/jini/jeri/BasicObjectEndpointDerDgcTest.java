@@ -116,7 +116,7 @@ public class BasicObjectEndpointDerDgcTest {
         // DGC registration path end-to-end.
         DerMarshalInputStream in =
                 new DerMarshalInputStream(new ByteArrayInputStream(baos.toByteArray()));
-        Object decoded = in.readObject();
+        Object decoded = in.readObject(BasicObjectEndpoint.class);
 
         Assert.assertTrue("decoded object must be a BasicObjectEndpoint",
                 decoded instanceof BasicObjectEndpoint);

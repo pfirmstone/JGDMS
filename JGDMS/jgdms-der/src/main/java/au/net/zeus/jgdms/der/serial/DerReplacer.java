@@ -312,6 +312,20 @@ public final class DerReplacer {
     }
 
     /**
+     * Whether the closed registry lists {@code serializerClass} as the serializer of some
+     * type. The decode gate ({@code ObjectCodec.admissibleConstructClass}) admits a
+     * {@code @Serializer} class in place of its {@code replaceObType} only when this holds:
+     * a serializer the platform resource leaves out (Throwable's, by decision) stands in
+     * for nothing on a DER stream.
+     *
+     * @param serializerClass a class annotated {@code @Serializer}
+     * @return {@code true} iff the registry maps a type to exactly this class
+     */
+    public static boolean isRegisteredSerializer(Class<?> serializerClass) {
+        return serializerClass != null && registry.containsValue(serializerClass);
+    }
+
+    /**
      * Substitutes a registered non-{@code @AtomicSerial} value with its
      * {@code @AtomicSerial} serializer (constructed via the serializer's
      * {@code replaceObType} constructor); otherwise returns {@code value} unchanged.

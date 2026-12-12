@@ -25,10 +25,7 @@ import org.apache.river.api.io.AtomicSerial;
 
 import java.io.IOException;
 import java.io.InvalidObjectException;
-import java.lang.reflect.Field;
-import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
-import java.lang.reflect.WildcardType;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -243,16 +240,20 @@ public final class DerGetArg extends AtomicSerial.GetArg {
 
     /**
      * Package-private: the payload format every nested {@code MarshalledInstance} in this decode
-     * must carry, or {@code null} if none is required (see {@link ResolutionContext#requiredPayloadFormat()}).
+     * must carry: always DER, whatever {@link ResolutionContext#requiredPayloadFormat()} names.
+     * The format an instance names is the peer's choice, and an instance in another format
+     * would later be decoded by that format's codec (for JOSS, a
+     * {@code java.io.ObjectInputStream}) with none of this decoder's admission rules; no
+     * context may relax that.
      */
     String streamRequiredPayloadFormat() {
-        return resolution.requiredPayloadFormat();
+        return au.net.zeus.jgdms.der.marshal.MarshalledInstanceRecord.PAYLOAD_FORMAT;
     }
 
     /** The format every nested {@code MarshalledInstance} must carry; see {@link #streamRequiredPayloadFormat()}. */
     @Override
     public String requiredPayloadFormat() {
-        return resolution.requiredPayloadFormat();
+        return streamRequiredPayloadFormat();
     }
 
     /** Package-private: the stream's verifier class loader (see {@link #streamDefaultLoader()}). */
@@ -282,100 +283,138 @@ public final class DerGetArg extends AtomicSerial.GetArg {
     }
 
     /**
-     * Untyped value hook. Returns the boxed field value, or {@link #ABSENT} when
-     * the field is absent/defaulted. Nested {@code @AtomicSerial} and
-     * {@code @AtomicSerial[]} fields are decoded here (depth-threaded); the base
-     * memoizes the result so the decode happens exactly once per field.
+     * Untyped value hook. Returns the boxed parameter value, or {@link #ABSENT} when the
+     * parameter is absent/defaulted. Nested {@code @AtomicSerial} and {@code @AtomicSerial[]}
+     * parameters are decoded here (depth-threaded); the base memoizes the result so the decode
+     * happens exactly once per parameter.
+     *
+     * <p>The authority for what a name is, and what it may hold, is the calling class's own
+     * serial form ({@link au.net.zeus.jgdms.der.schema.SchemaGenerator#parameter}). Its entries
+     * are parameters, like the parameters of a constructor, in a namespace private to the
+     * class; they are the serialization contract. No Java field is ever read: a field's type
+     * may change, or the field may be refactored away, without changing the contract.
+     *
+     * <p>A name the class does not declare is not one of its parameters. Whatever the
+     * transmitted schema carries under it is not decoded and nothing is constructed from it:
+     * the read returns the default, and the bytes are available from
+     * {@code GetArg.undeclared(name)} for the class to inspect.
      */
     @Override
     protected Object lookup(Class<?> callerClass, String name) throws IOException {
         DerFieldStore store = store(callerClass);
-        // Collection/Map field (STD-006 §3.8): decode lazily, threading depth so nested
+        AtomicSerial.SerialForm parameter =
+                au.net.zeus.jgdms.der.schema.SchemaGenerator.parameter(callerClass, name);
+        if (parameter == null || store.isUndeclared(name)) {
+            return ABSENT;
+        }
+        Class<?> bound = parameter.getType();
+        // Collection/Map parameter (STD-006 §3.8): decode lazily, threading depth so nested
         // @AtomicSerial / nested-collection elements share the cumulative MAX_NESTING guard.
         if (store.isCollection(name)) {
             try {
-                // Recover the DECLARED element type(s) from the field's generic signature and
-                // thread them into the per-element pre-construction admission gate (security
+                // The element bound means nothing unless the parameter is this kind of
+                // container: refuse a re-declared kind first.
+                String wireType = store.collectionWireType(name);
+                requireParameterAdmitsShape(callerClass, name, bound,
+                                            ObjectCodec.WireShape.of(wireType));
+                // The DECLARED element type(s), from the parameter's own type arguments, are
+                // threaded into the per-element pre-construction admission gate (security
                 // review R2 F1): a Collection<Concrete>/Map<K,V> element rejects a foreign
-                // wire-named serializer before its ctor runs. Recovery fails OPEN to Object.class
-                // (prior behaviour) -- never a spurious rejection of a legitimate element.
-                Class<?>[] elem = declaredElementTypes(callerClass, name);
+                // wire-named serializer before its ctor runs. A parameter declared as a
+                // supertype (Object, Iterable) has no type arguments: elements at Object.class.
+                Type[] elem = elementBounds(parameter);
                 return ObjectCodec.decodeCollection(
                         store.rawCollection(name),
-                        store.collectionWireType(name),
+                        wireType,
                         depth, decodeUnit, resolution,
-                        declaredFieldType(callerClass, name),
+                        bound,
                         elem[0], elem[1]);
             } catch (DerException e) {
-                throw nested("failed to decode collection field", name, e);
+                throw nested("failed to decode collection parameter", name, e);
             } catch (ClassNotFoundException e) {
-                throw nested("class not found decoding collection field", name, e);
+                throw nested("class not found decoding collection parameter", name, e);
             }
         }
-        // Nested @AtomicSerial[] array field: decode lazily (STD-008 sec.17.2).
+        // Nested @AtomicSerial[] array parameter: decode lazily (STD-008 sec.17.2).
         // Check BEFORE isNested (different wrapper type); depth is threaded so the
         // cumulative MAX_NESTING guard applies per element.
         if (store.isNestedArray(name)) {
             try {
-                // Thread the receiver's DECLARED array component type as the per-element
-                // pre-construction admission bound (security review R2). The WIRE component
-                // class name still drives array allocation; the declared component type gates
-                // which wire-named leaf each element may reconstruct. Unknown (no backing
-                // field / non-array) -> Object.class, preserving prior behaviour.
-                Class<?> declared = declaredFieldType(callerClass, name);
+                // The parameter's DECLARED component type is the per-element pre-construction
+                // admission bound (security review R2). The WIRE component class name still
+                // drives array allocation; the declared component type gates which wire-named
+                // leaf each element may reconstruct. A parameter that is not an array is
+                // refused before any element is decoded; one declared as a supertype of
+                // arrays (Object) bounds its elements at Object.class.
+                requireParameterAdmitsShape(callerClass, name, bound,
+                                            ObjectCodec.WireShape.ARRAY);
                 Class<?> expectedComponent =
-                        (declared != null && declared.isArray())
-                                ? declared.getComponentType()
-                                : Object.class;
+                        bound.isArray() ? bound.getComponentType() : Object.class;
                 return ObjectCodec.decodeNestedArray(
                         store.rawNestedArray(name),
                         store.nestedArrayComponentClassName(name),
                         expectedComponent,
                         depth, decodeUnit, resolution);
             } catch (DerException e) {
-                throw nested("failed to decode nested @AtomicSerial[] field", name, e);
+                throw nested("failed to decode nested @AtomicSerial[] parameter", name, e);
             } catch (ClassNotFoundException e) {
-                throw nested("class not found decoding nested array field", name, e);
+                throw nested("class not found decoding nested array parameter", name, e);
             }
         }
-        // Nested @AtomicSerial field: decode lazily (STD-008 sec.16). The store
+        // Nested @AtomicSerial parameter: decode lazily (STD-008 sec.16). The store
         // holds the raw TLV bytes; ObjectCodec.decodeNested does the actual decode
         // here in der.object so that der.getarg stays cycle-free.
         if (store.isNested(name)) {
             try {
-                // Thread the receiver's DECLARED field type as the pre-construction admission
-                // bound (security review R2): a concrete/narrowly-typed field (e.g. an
+                // The parameter's DECLARED type is the pre-construction admission bound
+                // (security review R2): a concrete/narrowly-typed parameter (e.g. an
                 // X500Principal) rejects a foreign wire-named @AtomicSerial/serializer BEFORE
                 // its ctor runs, while a legitimate @Serializer/Resolve substitution still
-                // decodes. Unknown (synthesized field / no backing Field) -> Object.class,
-                // preserving prior (untyped) behaviour -- a genuinely Object/broad-interface
-                // slot is the documented residual.
-                Class<?> declared = declaredFieldType(callerClass, name);
-                Class<?> expected = declared != null ? declared : Object.class;
-                return ObjectCodec.decodeNested(store.rawNested(name), expected,
+                // decodes. A genuinely Object/broad-interface parameter is the documented
+                // residual. A parameter declared as a container must not arrive as a single
+                // record: a wire-named collection class would pass clause 1 and carry
+                // unbounded elements of its own.
+                requireParameterAdmitsShape(callerClass, name, bound,
+                                            ObjectCodec.WireShape.RECORD);
+                return ObjectCodec.decodeNested(store.rawNested(name), bound,
                                                 depth, decodeUnit, resolution);
             } catch (DerException e) {
-                throw nested("failed to decode nested @AtomicSerial field", name, e);
+                throw nested("failed to decode nested @AtomicSerial parameter", name, e);
             } catch (ClassNotFoundException e) {
-                throw nested("class not found decoding nested field", name, e);
+                throw nested("class not found decoding nested parameter", name, e);
             }
         }
-        // Plain field: ABSENT (decode-free) when absent/defaulted, else the decoded
+        // Plain parameter: ABSENT (decode-free) when absent/defaulted, else the decoded
         // value. defaulted() already treats a null map value as absent, so a present
         // non-nested value is never null here.
         if (store.defaulted(name)) {
             return ABSENT;
         }
-        return store.get(name, null);
+        // An enum arrives as its constant's name; its class is the one this parameter declares.
+        return au.net.zeus.jgdms.der.getarg.EnumName.resolveDeclared(
+                store.get(name, null), bound,
+                "parameter '" + name + "' of " + callerClass.getName());
     }
 
     /**
-     * Decode free presence hook.
+     * Decode free presence hook. A name the calling class does not declare is not one of its
+     * parameters, so it is always defaulted.
      *
      * @return true if defaulted.
      */
     protected boolean isDefaulted(Class<?> callerClass, String name) throws IOException {
-        return store(callerClass).defaulted(name);
+        return au.net.zeus.jgdms.der.schema.SchemaGenerator.parameter(callerClass, name) == null
+                || store(callerClass).defaulted(name);
+    }
+
+    /**
+     * The complete DER TLV the transmitted schema carries under {@code name} for
+     * {@code callerClass} when the class does not declare a parameter of that name, or
+     * {@code null}. The bytes were never decoded.
+     */
+    @Override
+    protected byte[] undeclaredBytes(Class<?> callerClass, String name) throws IOException {
+        return store(callerClass).rawUndeclared(name);
     }
 
     /**
@@ -394,150 +433,74 @@ public final class DerGetArg extends AtomicSerial.GetArg {
         return injected.get(name);
     }
 
+    /**
+     * Refuses, before anything inside it is decoded, a wire shape that the declared parameter
+     * type cannot hold.
+     *
+     * <p>Decode always uses the schema that travelled with the data, so the peer chooses the
+     * wire type of every parameter. That schema is the sender's contract and no exception is
+     * made for it; the receiver compares it with its own. The kind of a parameter is part of
+     * the class's contract: a parameter may be added, dropped or re-declared as a supertype,
+     * but an array may not become a list, nor a single value a container. A peer that sends a
+     * different kind is in breach of the contract, and this is where the decoder says so.
+     * Without the check, an {@code X500Principal} parameter sent as a list, a map or an array
+     * has no declared element type, its elements are bounded only by {@code Object}, and every
+     * wire-named element is constructed before the constructor's own type check sees the
+     * container. In the other direction, a {@code Set} parameter sent as one nested record
+     * would let the peer name a general-purpose {@code @AtomicSerial} collection class, which
+     * the gate admits because it is a {@code Set}, carrying unbounded elements of its own.
+     *
+     * <p>A parameter declared as a supertype that can hold the shape ({@code Object},
+     * {@code Collection} for a list) admits it: that is the residual the gate documents for
+     * broadly-typed slots, and the constructor is expected to check what it receives.
+     *
+     * @param bound the declared parameter type
+     */
+    private static void requireParameterAdmitsShape(Class<?> callerClass, String name,
+                                                    Class<?> bound,
+                                                    ObjectCodec.WireShape wireShape)
+            throws InvalidObjectException {
+        if (ObjectCodec.slotAdmitsShape(bound, wireShape)) {
+            return;
+        }
+        throw new InvalidObjectException(
+                "DerGetArg: the transmitted schema declares parameter '" + name + "' of "
+                + callerClass.getName() + " as a " + wireShape + ", which is not admissible: "
+                + "the receiver declares it as " + bound.getName()
+                + " (fail-closed before anything inside it is constructed)");
+    }
+
+    /**
+     * The admission bounds for the elements of a collection or map parameter, taken from the
+     * type arguments its serial-form entry declares. Returns {@code [keyType, valueType]}:
+     * <ul>
+     *   <li>a {@code Map} parameter with two type arguments &rarr;
+     *       {@code [K, V]};</li>
+     *   <li>a {@code Collection} parameter with one type argument &rarr;
+     *       {@code [Object.class, E]};</li>
+     *   <li>a parameter with no type arguments (one declared as a supertype such as
+     *       {@code Object}) &rarr; {@code [Object.class, Object.class]}.</li>
+     * </ul>
+     * An {@code Object.class} argument is the explicit declaration of an element of any type.
+     * The types are handed on whole, so an element that is itself a collection or map carries
+     * its own type arguments to the decoder.
+     */
+    private static Type[] elementBounds(AtomicSerial.SerialForm parameter) {
+        Type[] args = parameter.getTypeArguments();
+        if (args.length == 2 && Map.class.isAssignableFrom(parameter.getType())) {
+            return new Type[] { args[0], args[1] };
+        }
+        if (args.length == 1 && Collection.class.isAssignableFrom(parameter.getType())) {
+            return new Type[] { Object.class, args[0] };
+        }
+        return new Type[] { Object.class, Object.class };
+    }
+
     private static InvalidObjectException nested(String what, String name, Throwable cause) {
         InvalidObjectException ioe = new InvalidObjectException(
                 "DerGetArg: " + what + " '" + name + "': " + cause.getMessage());
         ioe.initCause(cause);
         return ioe;
-    }
-
-    /**
-     * Best-effort resolution of the LOCAL declared Java type of {@code callerClass}'s field
-     * {@code name}. It is consulted for two purposes, both narrowing-only:
-     * <ol>
-     *   <li>by {@link ObjectCodec#decodeCollection(byte[], String, int,
-     *       DeserializationCompletion, ResolutionContext, Class)} to choose which immutable
-     *       wrapper INTERFACE shape (plain vs {@code SortedSet}/{@code SortedMap}) to hand the
-     *       receiving {@code check(GetArg)} for an {@code orderedset:}/{@code orderedmap:}
-     *       field; and</li>
-     *   <li>by {@link #lookup} as the receiving slot's declared type threaded into
-     *       {@link ObjectCodec#decodeNested(byte[], Class, int, DeserializationCompletion,
-     *       ResolutionContext)} / {@link ObjectCodec#decodeNestedArray(byte[], String, Class,
-     *       int, DeserializationCompletion, ResolutionContext)} so the pre-construction
-     *       admission gate can reject a foreign wire-named leaf in a concrete/narrowly-typed
-     *       nested field BEFORE its ctor runs (security review R2). A {@code null} return
-     *       (synthesized field / no backing {@code Field}) degrades to {@code Object.class} at
-     *       the caller -- the prior untyped behaviour, and the documented broad-slot residual.</li>
-     * </ol>
-     * As before, this never selects WHICH schema drives decoding (STD-006 §7.8 -- always the
-     * schema that travelled with the data); it only bounds/wraps the ALREADY-schema-selected
-     * decode. A disagreement with the wire degrades fail-secure (a type mismatch surfaced to
-     * the caller), never a data-integrity issue.
-     *
-     * <p>On purpose 1 specifically: STD-006 §3.8's {@code PRESERVE_ORDERED} discipline bundles
-     * {@code SortedSet}/{@code
-     * NavigableSet} together with {@code LinkedHashSet}/{@code EnumSet} into the SAME wire token,
-     * so the token alone cannot distinguish them (see {@code CollectionWireTypes#disciplineFor}).
-     * This mirrors, on the decode side, the same {@code declaring.getDeclaredField(sf.getName())}
-     * lookup {@code SchemaGenerator.backingFieldGenericType} performs on the encode side to derive
-     * the token in the first place.
-     *
-     * <h2>Scope -- never affects WHAT is decoded, only how it is WRAPPED</h2>
-     * <p>This lookup does <b>not</b> select which schema/field-list drives decoding -- per
-     * STD-006 §7.8 (normative), decode always uses the schema that travelled with the data; the
-     * receiver's own {@code serialForm()}/fields are never consulted for that. This is strictly
-     * narrower: it only ever changes which {@code java.util} interface the ALREADY-decoded,
-     * already-ordered elements are exposed through. A disagreement with the wire (schema
-     * mismatch, a renamed/retyped field, or a synthesized field with no backing {@code Field})
-     * degrades to the plain (non-sorted) shape -- the same shape this codec always returned
-     * before this feature existed -- so at worst a caller's {@code arg.get(name, val,
-     * SortedSet.class)} throws a fail-secure {@code InvalidObjectException}; it can never corrupt
-     * the decoded elements or their order.
-     *
-     * <p>Never throws: returns {@code null} (unknown) if there is no such field, if a {@code
-     * SecurityException} is thrown under a restrictive policy, or on any other reflective
-     * failure. Reading a {@link java.lang.reflect.Field}'s declared type is metadata-only (no
-     * {@code setAccessible} / value access), so this is run privileged purely to avoid making an
-     * optional, best-effort convenience fail under a caller-sensitive policy that would otherwise
-     * be unrelated to whether this field decodes correctly.
-     */
-    private static Class<?> declaredFieldType(Class<?> callerClass, String name) {
-        try {
-            return java.security.AccessController.doPrivileged(
-                    (java.security.PrivilegedExceptionAction<Class<?>>)
-                            () -> callerClass.getDeclaredField(name).getType());
-        } catch (Exception e) {
-            // Best-effort only -- see method Javadoc. Any failure here (no such field, a
-            // SecurityException, ...) simply means the plain, non-sorted wrapper shape is used.
-            return null;
-        }
-    }
-
-    /**
-     * Recovers the receiving collection/map field's DECLARED element type(s) from its generic
-     * signature, for the per-element pre-construction admission gate (security review R2 F1).
-     * Returns a 2-element array {@code [keyType, valueType]}:
-     * <ul>
-     *   <li>a {@code Map} field {@code M<K,V>} &rarr; {@code [rawClassOf(K), rawClassOf(V)]}
-     *       (KEY elements gated at {@code [0]}, VALUE elements at {@code [1]});</li>
-     *   <li>a {@code Collection}/{@code Iterable} field {@code C<E>} &rarr;
-     *       {@code [Object.class, rawClassOf(E)]} (elements gated at {@code [1]});</li>
-     *   <li>a raw {@code Set}/{@code Map} (no type args), an unparameterized field, or any
-     *       reflective failure &rarr; {@code [Object.class, Object.class]} (unchanged residual).</li>
-     * </ul>
-     *
-     * <p><b>Fail-open.</b> This is a narrowing-only, best-effort recovery: it NEVER throws and
-     * NEVER returns a type that could spuriously reject a legitimate element -- any uncertainty
-     * (raw type, wildcard, type variable, nested-generic inner type, missing/renamed field,
-     * {@code SecurityException}) degrades to {@code Object.class}, which the gate always admits
-     * (clause 1). Reading a {@code Field}'s generic type is metadata-only (no {@code setAccessible}
-     * / value access); run privileged only so an optional convenience does not fail under a
-     * caller-sensitive policy unrelated to whether the field decodes.
-     */
-    private static Class<?>[] declaredElementTypes(Class<?> callerClass, String name) {
-        Class<?>[] residual = { Object.class, Object.class };
-        try {
-            return java.security.AccessController.doPrivileged(
-                    (java.security.PrivilegedExceptionAction<Class<?>[]>) () -> {
-                        Field f = callerClass.getDeclaredField(name);
-                        Type generic = f.getGenericType();
-                        if (!(generic instanceof ParameterizedType pt)) {
-                            return residual; // raw Set/Map or non-generic field
-                        }
-                        Type[] args = pt.getActualTypeArguments();
-                        Class<?> raw = f.getType();
-                        if (Map.class.isAssignableFrom(raw) && args.length == 2) {
-                            return new Class<?>[] { rawClassOf(args[0]), rawClassOf(args[1]) };
-                        }
-                        // Collection / Iterable single-arg element (Set<E>, List<E>, ...).
-                        if (Iterable.class.isAssignableFrom(raw) && args.length == 1) {
-                            return new Class<?>[] { Object.class, rawClassOf(args[0]) };
-                        }
-                        return residual;
-                    });
-        } catch (Exception e) {
-            return residual;
-        }
-    }
-
-    /**
-     * The raw erasure {@link Class} of a generic {@link Type} for the F1 element-admission gate,
-     * fail-open to {@code Object.class}:
-     * <ul>
-     *   <li>a {@code Class} (e.g. {@code X500Principal}, {@code InvocationConstraint}) &rarr; itself;</li>
-     *   <li>a {@code ParameterizedType} (nested generic, e.g. {@code List<X>}) &rarr; its RAW type
-     *       erasure ({@code List.class}) -- the inner element stays an {@code Object.class} residual
-     *       (chosen flat scope);</li>
-     *   <li>a wildcard {@code ? extends B} &rarr; the raw class of {@code B} (its upper bound);
-     *       a bare {@code ?} or {@code ? super X} has upper bound {@code Object} &rarr;
-     *       {@code Object.class};</li>
-     *   <li>a type variable or generic array &rarr; {@code Object.class}.</li>
-     * </ul>
-     */
-    private static Class<?> rawClassOf(Type t) {
-        if (t instanceof Class<?> c) {
-            return c;
-        }
-        if (t instanceof ParameterizedType pt) {
-            Type raw = pt.getRawType();
-            return raw instanceof Class<?> rc ? rc : Object.class;
-        }
-        if (t instanceof WildcardType w) {
-            Type[] upper = w.getUpperBounds();
-            // ? extends B -> B; bare ? and ? super X both have upper bound Object -> Object.class.
-            return upper.length == 1 ? rawClassOf(upper[0]) : Object.class;
-        }
-        return Object.class; // TypeVariable, GenericArrayType, or anything unexpected
     }
 
     // =========================================================================

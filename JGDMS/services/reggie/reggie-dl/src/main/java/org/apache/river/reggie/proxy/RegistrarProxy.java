@@ -249,7 +249,8 @@ public abstract class RegistrarProxy
 	if (wrapper == null)
 	    return null;
 	try {
-	    return wrapper.get();
+	    // Open bound, stated: lookup(ServiceTemplate) is declared to return Object.
+	    return wrapper.get(Object.class);
 	} catch (IOException e) {
 	    throw new UnmarshalException("error unmarshalling return", e);
 	} catch (ClassNotFoundException e) {
@@ -349,7 +350,9 @@ public abstract class RegistrarProxy
 	    for (int i = values.length; --i >= 0; ) {
 		if (values[i] == null) continue;
 		try {
-		    values[i] = ((MarshalledWrapper) values[i]).get();
+		    // The entry field's own type bounds the class the bytes name.
+		    values[i] = ((MarshalledWrapper) values[i]).get(
+			    efields[fidx].field.getType());
 		    continue;
 		} catch (Throwable e) {
 		    handleException(e);

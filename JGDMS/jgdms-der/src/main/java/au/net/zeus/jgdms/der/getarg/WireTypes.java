@@ -104,8 +104,11 @@ final class WireTypes {
      */
     static Object decode(DerReader reader, String wireType, ResolutionContext res) throws DerException {
         // Enum fields: "enum:<className>" (STD-008 sec.17.1)
-        if (wireType.startsWith("enum:")) {
-            return decodeEnum(reader, wireType, res);
+        // An enum travels as its constant's name only. The wire type names no class: the
+        // enum's class is the one the RECEIVER declares for the value, so the name is returned
+        // here and turned into a constant where that declaration is known (EnumName.resolve).
+        if ("enum".equals(wireType)) {
+            return decodeEnumName(reader);
         }
         // Array fields: "array:<componentWireType>" (STD-008 sec.17.2)
         // Note: "array:@AtomicSerial:<class>" is NEVER decoded here; DerFieldStore
@@ -155,8 +158,8 @@ final class WireTypes {
      * @throws DerException if the wireType is unsupported or the DER encoding is malformed
      */
     static Object decodeClassFree(DerReader reader, String wireType) throws DerException {
-        if (wireType.startsWith("enum:")) {
-            return decodeEnumName(reader, wireType);
+        if ("enum".equals(wireType)) {
+            return decodeEnumName(reader);
         }
         if (wireType.startsWith("array:")) {
             return decodeArray(reader, wireType, null, true);
@@ -171,14 +174,13 @@ final class WireTypes {
         return decodeScalar(reader, wireType);
     }
 
-    /** {@link #decodeEnum} without a class: the declared class name and the constant's name, or {@code null} for DER NULL. */
-    private static EnumName decodeEnumName(DerReader reader, String wireType) throws DerException {
-        String className = wireType.substring(5); // strip "enum:"
+    /** An enum value as carried: the constant's name (DER UTF8String), or {@code null} for DER NULL. No class is involved. */
+    private static EnumName decodeEnumName(DerReader reader) throws DerException {
         if (peekIsNull(reader)) {
             readNull(reader);
             return null;
         }
-        return new EnumName(className, reader.readUtf8String());
+        return new EnumName(reader.readUtf8String());
     }
 
     /**
@@ -328,7 +330,7 @@ final class WireTypes {
      *                      accepts
      */
     static void validateClassFree(DerReader reader, String wireType) throws DerException {
-        if (wireType.startsWith("enum:") || "java.lang.Class".equals(wireType)) {
+        if ("enum".equals(wireType) || "java.lang.Class".equals(wireType)) {
             skipNameOrNull(reader);
             return;
         }
@@ -374,7 +376,9 @@ final class WireTypes {
                     + "DerFieldStore must store it as NestedArrayRaw");
         }
         boolean nullable = componentWT.equals("java.lang.String") || componentWT.equals("java.lang.Class")
-                || componentWT.startsWith("enum:");
+                // "enum:<class>" is only the component of a top-level [9] stream array item, which
+                // has no declaration and so names its class; a field's wire type never carries it.
+                || componentWT.equals("enum") || componentWT.startsWith("enum:");
         if (!nullable && !isPrimitiveArrayComponent(componentWT)) {
             throw new DerException("WireTypes.buildArray: unsupported component wireType '" + componentWT + "'");
         }
@@ -484,44 +488,6 @@ final class WireTypes {
     }
 
     /**
-     * Decodes an enum field from the next TLV in {@code reader}.
-     *
-     * <p>Wire format: DER UTF8String holding the constant name, or DER NULL for a
-     * null enum field. An unknown constant name is rejected with {@link DerException}
-     * (fail-secure -- no silent default).
-     *
-     * @param reader   reader positioned at the enum TLV
-     * @param wireType the full wireType string, e.g. {@code "enum:com.example.Color"}
-     * @return the {@link Enum} constant, or {@code null} for DER NULL
-     * @throws DerException if the name is unknown, the class cannot be loaded,
-     *                      or the TLV is malformed
-     */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    static Object decodeEnum(DerReader reader, String wireType, ResolutionContext res) throws DerException {
-        String className = wireType.substring(5); // strip "enum:"
-        if (peekIsNull(reader)) {
-            readNull(reader);
-            return null;
-        }
-        String name = reader.readUtf8String();
-        Class<?> enumClass = loadClass(className, res);
-        if (!enumClass.isEnum()) {
-            throw new DerException(
-                    "WireTypes.decodeEnum: class '" + className + "' is not an enum");
-        }
-        try {
-            return Enum.valueOf((Class<? extends Enum>) enumClass, name);
-        } catch (IllegalArgumentException e) {
-            DerException de = new DerException(
-                    "WireTypes.decodeEnum: unknown enum constant '"
-                    + name + "' for class '" + className + "' -- "
-                    + "fail-secure: removed constants are rejected on decode");
-            de.initCause(e);
-            throw de;
-        }
-    }
-
-    /**
      * Decodes an array field from the next TLV in {@code reader}.
      *
      * <p>Wire format: DER NULL for a null array, or a DER SEQUENCE of element TLVs.
@@ -578,7 +544,7 @@ final class WireTypes {
         // Class-free: refuse, before reading any element, every component type the class-free
         // validator refuses, so nothing reaches decode()'s class-resolving branches.
         if (classFree && !componentWT.equals("java.lang.String") && !componentWT.equals("java.lang.Class")
-                && !componentWT.startsWith("enum:") && !isPrimitiveArrayComponent(componentWT)) {
+                && !componentWT.equals("enum") && !isPrimitiveArrayComponent(componentWT)) {
             throw new DerException("WireTypes.buildArray: unsupported component wireType '" + componentWT + "'");
         }
 
@@ -624,8 +590,8 @@ final class WireTypes {
             String name = seq.readUtf8String();
             return classFree ? new ClassName(name) : resolveClass(name, res);
         }
-        if (componentWT.startsWith("enum:")) {
-            return classFree ? decodeEnumName(seq, componentWT) : decodeEnum(seq, componentWT, res);
+        if (componentWT.equals("enum")) {
+            return decodeEnumName(seq);
         }
         // Every remaining component is a value type whose array is a primitive array (int[], long[],
         // ...), which cannot hold null. decode() would return null for a NULL element and buildArray
@@ -660,9 +626,10 @@ final class WireTypes {
             if (componentWT.equals("java.lang.Class")) {
                 return elements.toArray(new ClassName[0]);
             }
-            if (componentWT.startsWith("enum:")) {
-                return elements.toArray(new EnumName[0]);
-            }
+        }
+        if (componentWT.equals("enum")) {
+            // Names only: the receiver's declared array type turns them into constants.
+            return elements.toArray(new EnumName[0]);
         }
         switch (componentWT) {
             case "boolean", "java.lang.Boolean" -> {
@@ -697,16 +664,6 @@ final class WireTypes {
                 return elements.toArray(new Class<?>[0]);
             }
             default -> {
-                // Enum array: "enum:<className>"
-                if (componentWT.startsWith("enum:")) {
-                    String enumClassName = componentWT.substring(5);
-                    Class<?> enumClass = loadClass(enumClassName, res);
-                    Object arr = Array.newInstance(enumClass, n);
-                    for (int i = 0; i < n; i++) {
-                        Array.set(arr, i, elements.get(i)); // element may be null
-                    }
-                    return arr;
-                }
                 throw new DerException(
                         "WireTypes.buildArray: unsupported component wireType '"
                         + componentWT + "'");
@@ -781,7 +738,7 @@ final class WireTypes {
         return loadClass(className, res);
     }
 
-    private static Class<?> loadClass(String className, ResolutionContext res) throws DerException {
+    static Class<?> loadClass(String className, ResolutionContext res) throws DerException {
         try {
             // Endpoint-assigned resolution via ClassLoading -- NEVER the thread-context loader
             // (the Warres ambient-resolution failure). DER carries no codebase, so the name

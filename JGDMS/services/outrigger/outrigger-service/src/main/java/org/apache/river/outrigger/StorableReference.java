@@ -104,7 +104,8 @@ class StorableReference implements Externalizable {
 
 	if (obj == null) {
 	    try {
-		obj = instance.get(false);
+		// Open bound, stated: this store holds no type for the object.
+		obj = instance.get(false, Object.class);
 	    } catch (IllegalStateException e) {
 		// MarshalledInstance.get()'s payloadFormat could not be
 		// resolved (e.g. jgdms-der missing from the classpath).

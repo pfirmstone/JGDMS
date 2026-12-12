@@ -737,9 +737,9 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
         public static SerialForm[] serialForm() {
             return new SerialForm[]{
                 new SerialForm("registrationID", Uuid.class),
-                new SerialForm("discoveredRegsMap", Map.class),
-                new SerialForm("groups", Set.class),
-                new SerialForm("locators", Set.class),
+                new SerialForm("discoveredRegsMap", Map.class, ServiceRegistrar.class, MarshalledInstance.class),
+                new SerialForm("groups", Set.class, String.class),
+                new SerialForm("locators", Set.class, LookupLocator.class),
                 new SerialForm("leaseID", Uuid.class),
                 new SerialForm("leaseExpiration", Long.TYPE),
                 new SerialForm("eventID", Long.TYPE),
@@ -816,7 +816,7 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
 	    RemoteEventListener l = null;
 	    if (mi != null) {
 		try {
-		    l = (RemoteEventListener) mi.get(false);
+		    l = mi.get(false, RemoteEventListener.class);
 		} catch (Throwable e) {
 		    problemLogger.log(Level.INFO, "problem recovering listener "
 				      +"for recovered registration", e);
@@ -1013,7 +1013,7 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
                     ? (MarshalledInstance) o
                     : new MarshalledInstance((MarshalledObject) o);
             try {
-                listener = (RemoteEventListener) mi.get(false);
+                listener = mi.get(false, RemoteEventListener.class);
             } catch (Throwable e) {
                 problemLogger.log(Level.INFO, "problem recovering listener "
                                   +"for recovered registration", e);
@@ -4942,7 +4942,7 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
                 MarshalledInstance mi = (el instanceof MarshalledInstance)
                     ? (MarshalledInstance) el
                     : new MarshalledInstance((MarshalledObject) el);
-                attrs.add( (Entry)( mi.get(false) ) );
+                attrs.add( mi.get(false, Entry.class) );
             } catch(Throwable e) {
                 if( problemLogger.isLoggable(Level.INFO) ) {
                     problemLogger.log(Level.INFO,

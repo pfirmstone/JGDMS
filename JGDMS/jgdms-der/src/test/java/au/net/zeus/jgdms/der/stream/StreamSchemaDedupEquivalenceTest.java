@@ -110,7 +110,7 @@ class StreamSchemaDedupEquivalenceTest {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
                 new AtomicSerial.SerialForm("baseFoo", Foo.class),
-                new AtomicSerial.SerialForm("baseList", List.class),
+                new AtomicSerial.SerialForm("baseList", List.class, Foo.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, SiteBase o) throws java.io.IOException {
@@ -134,7 +134,7 @@ class StreamSchemaDedupEquivalenceTest {
         public static AtomicSerial.SerialForm[] serialForm() {
             return new AtomicSerial.SerialForm[] {
                 new AtomicSerial.SerialForm("derivedFoo", Foo.class),
-                new AtomicSerial.SerialForm("derivedMap", Map.class),
+                new AtomicSerial.SerialForm("derivedMap", Map.class, String.class, Foo.class),
             };
         }
         public static void serialize(AtomicSerial.PutArg arg, SiteDerived o) throws java.io.IOException {

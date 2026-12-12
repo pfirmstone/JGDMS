@@ -277,8 +277,8 @@ class Activation implements Serializable {
     
     public static SerialForm[] serialForm() {
         return new SerialForm[] {
-            new SerialForm("idTable", Map.class),
-            new SerialForm("groupTable", Map.class)
+            new SerialForm("idTable", Map.class, UID.class, ActivationGroupID.class),
+            new SerialForm("groupTable", Map.class, ActivationGroupID.class, GroupEntry.class)
         };
     }
 
@@ -1129,8 +1129,8 @@ class Activation implements Serializable {
 		new SerialForm("desc", ActivationGroupDesc.class),
 		new SerialForm("groupID", ActivationGroupID.class),
 		new SerialForm("incarnation", Long.TYPE),
-		new SerialForm("objects", Map.class),
-		new SerialForm("restartSet", Set.class),
+		new SerialForm("objects", Map.class, UID.class, ObjectEntry.class),
+		new SerialForm("restartSet", Set.class, UID.class),
 		new SerialForm("activation", Activation.class)
 	    };
 	}

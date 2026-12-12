@@ -86,7 +86,7 @@ public class ConsistentMap<K,V> extends AbstractMap<K,V> implements Serializable
 
     public static SerialForm[] serialForm() {
         return new SerialForm[] {
-            new SerialForm("entrySet", Set.class)
+            new SerialForm("entrySet", Set.class, SerialForm.typeOf(Map.Entry.class, Object.class, Object.class))
         };
     }
 

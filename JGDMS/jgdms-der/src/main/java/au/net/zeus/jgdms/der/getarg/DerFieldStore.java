@@ -149,6 +149,18 @@ public final class DerFieldStore {
     }
 
     /**
+     * Wrapper stored for a field the transmitted schema carries but the receiving class's own
+     * serial form does not declare. Such a field is not a parameter of the receiver: it is
+     * never decoded, no class it names is loaded and nothing is constructed from it. Because
+     * DER is transparent, its complete TLV is kept so the class can inspect the bytes.
+     */
+    record UndeclaredRaw(byte[] rawBytes) {
+        UndeclaredRaw {
+            rawBytes = rawBytes.clone(); // defensive copy
+        }
+    }
+
+    /**
      * Wrapper stored for a {@code Collection}/{@code Map} field (wireType one of
      * {@code set:}/{@code orderedset:}/{@code list:}/{@code map:}/{@code orderedmap:};
      * STD-006 §3.8). Holds the raw TLV bytes of the outer DER NULL or SEQUENCE and the
@@ -292,6 +304,29 @@ public final class DerFieldStore {
         this.trailingDiscarded = r.trailingDiscarded;
     }
 
+    /**
+     * As {@link #DerFieldStore(AtomicSerialSchemaRecord, DerReader, ResolutionContext)}, decoding
+     * only the fields the RECEIVER declares. {@code declared} answers, for a transmitted field
+     * name, whether the receiving class's own serial form has a parameter of that name. A field
+     * it does not declare is kept as raw bytes ({@link #isUndeclared}, {@link #rawUndeclared})
+     * and is never decoded: no enum or class it names is resolved and nothing is constructed.
+     *
+     * @param declared the receiver's parameter-name test (must not be {@code null})
+     */
+    public DerFieldStore(AtomicSerialSchemaRecord schema, DerReader reader, ResolutionContext res,
+                         java.util.function.Predicate<String> declared)
+            throws DerException {
+        Objects.requireNonNull(schema, "schema");
+        Objects.requireNonNull(reader, "reader");
+        Objects.requireNonNull(res, "res");
+        Objects.requireNonNull(declared, "declared");
+        this.schema = schema;
+        DerReader seq = reader.readSequence();
+        DecodeResult r = decodeAllFields(schema, seq, res, false, declared);
+        this.fields = r.fields;
+        this.trailingDiscarded = r.trailingDiscarded;
+    }
+
     /** The store {@link #classFree} returns: its fields are already decoded. */
     private DerFieldStore(AtomicSerialSchemaRecord schema, DecodeResult r) {
         this.schema = schema;
@@ -366,6 +401,19 @@ public final class DerFieldStore {
     private static DecodeResult decodeAllFields(AtomicSerialSchemaRecord schema,
                                                  DerReader seq, ResolutionContext res,
                                                  boolean classFree) throws DerException {
+        return decodeAllFields(schema, seq, res, classFree, null);
+    }
+
+    /**
+     * As {@link #decodeAllFields(AtomicSerialSchemaRecord, DerReader, ResolutionContext, boolean)};
+     * a field for which {@code declared} is non-null and answers {@code false} is captured as
+     * an {@link UndeclaredRaw} TLV and not decoded.
+     */
+    private static DecodeResult decodeAllFields(AtomicSerialSchemaRecord schema,
+                                                 DerReader seq, ResolutionContext res,
+                                                 boolean classFree,
+                                                 java.util.function.Predicate<String> declared)
+            throws DerException {
         List<AtomicSerialFieldDef> fieldDefs = schema.fields();
         // LinkedHashMap preserves schema insertion order
         Map<String, Object> map = new LinkedHashMap<>(fieldDefs.size() * 2);
@@ -388,7 +436,10 @@ public final class DerFieldStore {
             }
             AtomicSerialFieldDef def = fieldDefs.get(schemaIdx);
             final Object value;
-            if ("@AtomicSerial".equals(def.wireType())) {
+            if (declared != null && !declared.test(def.wireName())) {
+                // Not a parameter of the receiving class: keep the TLV, construct nothing.
+                value = new UndeclaredRaw(readUndeclaredRawTlv(seq, def.wireType()));
+            } else if ("@AtomicSerial".equals(def.wireType())) {
                 // Nested @AtomicSerial field (STD-008 sec.16): read the raw TLV bytes
                 // (SEQUENCE{schemaBytes,payloadBytes} or NULL 05 00) without decoding.
                 // Actual decoding is deferred to DerGetArg.get() in der.object, which
@@ -598,7 +649,26 @@ public final class DerFieldStore {
     public boolean defaulted(String name) {
         Objects.requireNonNull(name, "name");
         Object v = fields.get(name);
-        return v == null || v == ABSENT;
+        // A field the receiver does not declare is not one of its parameters: absent.
+        return v == null || v == ABSENT || v instanceof UndeclaredRaw;
+    }
+
+    /**
+     * Whether {@code name} is carried by the transmitted schema but is not a parameter the
+     * receiving class declares, so that it was kept as raw bytes and not decoded.
+     */
+    public boolean isUndeclared(String name) {
+        return fields.get(name) instanceof UndeclaredRaw;
+    }
+
+    /**
+     * The complete DER TLV of an undeclared field, for the receiving class to inspect.
+     *
+     * @return a defensive copy of the TLV bytes, or {@code null} if {@code name} is not an
+     *         undeclared field of this store
+     */
+    public byte[] rawUndeclared(String name) {
+        return fields.get(name) instanceof UndeclaredRaw u ? u.rawBytes().clone() : null;
     }
 
     // =========================================================================
@@ -712,6 +782,30 @@ public final class DerFieldStore {
                     "DerFieldStore: field '" + name + "' is not a nested raw field");
         }
         return nr.rawBytes(); // NestedRaw.rawBytes() already returns a defensive copy
+    }
+
+    /**
+     * Reads the TLV of a field the receiving class does not declare, checked against the
+     * transmitted wire type to the same extent as a declared field's is at this point, and
+     * returns its bytes. No class is resolved and nothing is constructed.
+     */
+    private static byte[] readUndeclaredRawTlv(DerReader seq, String wireType) throws DerException {
+        if ("@AtomicSerial".equals(wireType)) {
+            return readNestedRawTlv(seq).rawBytes();
+        }
+        if (wireType.startsWith("array:@AtomicSerial:")) {
+            return readNestedArrayRawTlv(seq, wireType.substring("array:@AtomicSerial:".length()))
+                    .rawBytes();
+        }
+        if (CollectionWireTypes.isCollection(wireType)) {
+            return readCollectionRawTlv(seq, wireType).rawBytes();
+        }
+        // A value: hold it to the transmitted wire type exactly as a declared field is, but
+        // without resolving a class. The receiver not declaring a name does not make a
+        // malformed value, or a wire type that does not exist, acceptable.
+        int start = seq.position();
+        WireTypes.validateClassFree(seq, wireType);
+        return seq.slice(start, seq.position());
     }
 
     /**
@@ -935,8 +1029,36 @@ public final class DerFieldStore {
      */
     public static Object decodePrimitiveArray(byte[] sequenceTlv, String arrayWireType,
                                               ResolutionContext res) throws DerException {
+        return decodePrimitiveArray(sequenceTlv, arrayWireType, res, null);
+    }
+
+    /**
+     * {@link #decodePrimitiveArray(byte[], String, ResolutionContext)} for a reader that expects
+     * a type. Only an enum array uses it: its token names the component class, and that name is
+     * admitted against {@code expectedArrayType} by {@link EnumName#admitNamedClass} before
+     * anything is loaded or resolved. With no expected type an enum array is refused.
+     *
+     * @param expectedArrayType the array type the receiver expects, or {@code null} for none
+     */
+    public static Object decodePrimitiveArray(byte[] sequenceTlv, String arrayWireType,
+                                              ResolutionContext res, Class<?> expectedArrayType)
+            throws DerException {
+        if (arrayWireType.startsWith(TOP_LEVEL_ENUM_ARRAY)) {
+            // The name is admitted FIRST: the elements are not decoded for a refused class.
+            Class<?> enumClass = EnumName.admitNamedClass(
+                    arrayWireType.substring(TOP_LEVEL_ENUM_ARRAY.length()),
+                    expectedArrayType == null ? null
+                            : expectedArrayType.isArray() ? expectedArrayType.getComponentType()
+                            : Object.class,
+                    res, "a top-level enum array");
+            Object names = WireTypes.decode(new DerReader(sequenceTlv), "array:enum", res);
+            return EnumName.resolveArray((EnumName[]) names, enumClass, "a top-level enum array");
+        }
         return WireTypes.decode(new DerReader(sequenceTlv), arrayWireType, res);
     }
+
+    /** Prefix of the token of a top-level {@code [9]} enum array item: {@code array:enum:<class>}. */
+    public static final String TOP_LEVEL_ENUM_ARRAY = "array:enum:";
 
     /**
      * Decodes a single scalar / {@code String} / {@code enum} element from a {@link DerReader}

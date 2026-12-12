@@ -315,6 +315,25 @@ final class AnyCodec {
                          DeserializationCompletion decodeUnit,
                          ResolutionContext resolution)
             throws DerException, IOException, ClassNotFoundException {
+        return decode(reader, depth, decodeUnit, resolution, Object.class);
+    }
+
+    /**
+     * As {@link #decode(DerReader, int, DeserializationCompletion, ResolutionContext)}, bounded by
+     * the receiving slot's declared type. {@code any} is a wire type, so the peer chooses it; it
+     * must not widen what the receiver's slot admits. An {@code atomicSerialObject} is admitted
+     * against {@code expectedType} by the same pre-construction gate as a typed element, and an
+     * Any collection is refused, before any of its elements is decoded, when
+     * {@code expectedType} cannot hold a collection of that kind. Pass {@code Object.class} when
+     * the local element type is open (the case in which a local schema itself says {@code any}).
+     *
+     * @param expectedType the receiving slot's declared type; never {@code null}
+     */
+    static Object decode(DerReader reader, int depth,
+                         DeserializationCompletion decodeUnit,
+                         ResolutionContext resolution,
+                         Class<?> expectedType)
+            throws DerException, IOException, ClassNotFoundException {
         Tag tag = reader.peekTag();
 
         // Null sentinel: DER NULL (universal 0x05) -> null element.
@@ -361,7 +380,8 @@ final class AnyCodec {
             int next = requireDepth(depth, "atomicSerialObject");
             // Fence (b): reconstruct through the SAME decodeNested path -- the ATOMIC gate, the
             // endpoint ResolutionContext, and each class's check(GetArg) all run identically.
-            return ObjectCodec.decodeNested(innerTlv, next, decodeUnit, resolution);
+            // The declared slot type bounds the pre-construction admission gate.
+            return ObjectCodec.decodeNested(innerTlv, expectedType, next, decodeUnit, resolution);
         }
 
         // --- [30]/[31] EXPLICIT collections ---
@@ -395,6 +415,10 @@ final class AnyCodec {
             // the inner 0x31/0x30 tag; decodeCollection reads that and applies the right order check.
             String token = innerCanonical ? probeCanonicalToken(innerTlv)
                                            : probeOrderedToken(innerTlv);
+            // The elements inside are decoded as Any at Object.class, so the declared slot type
+            // must be able to hold this kind of collection before any of them is decoded.
+            ObjectCodec.requireSlotAdmitsShape(expectedType, ObjectCodec.WireShape.of(token),
+                                               "an Any element");
             return ObjectCodec.decodeCollection(innerTlv, token, next, decodeUnit, resolution);
         }
 

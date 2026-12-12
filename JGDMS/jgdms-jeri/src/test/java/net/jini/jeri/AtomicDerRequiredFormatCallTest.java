@@ -142,7 +142,11 @@ public class AtomicDerRequiredFormatCallTest {
      * The carrier's constructor is package-private in another module, hence reflection.
      */
     private static byte[] jossCarrierResponse() throws Exception {
-        byte[] body = jossCarrierBytes();
+        return carrierResponse(new MarshalledInstance("joss-payload", Collections.emptyList()));
+    }
+
+    private static byte[] carrierResponse(MarshalledInstance inner) throws Exception {
+        byte[] body = carrierBytes(inner);
         byte[] withCode = new byte[body.length + 1];
         withCode[0] = 0x01;
         System.arraycopy(body, 0, withCode, 1, body.length);
@@ -150,7 +154,10 @@ public class AtomicDerRequiredFormatCallTest {
     }
 
     private static byte[] jossCarrierBytes() throws Exception {
-        MarshalledInstance joss = new MarshalledInstance("joss-payload", Collections.emptyList());
+        return carrierBytes(new MarshalledInstance("joss-payload", Collections.emptyList()));
+    }
+
+    private static byte[] carrierBytes(MarshalledInstance joss) throws Exception {
         Class<?> c = Class.forName("au.net.zeus.jgdms.der.object.DerProxySerializer");
         Constructor<?> ctor = c.getDeclaredConstructor(InvocationHandler.class,
                 MarshalledInstance.class, Collection.class, ClassLoader.class, ClassLoader.class);
@@ -213,7 +220,7 @@ public class AtomicDerRequiredFormatCallTest {
                         in, false, Collections.emptyList());
         ois.admitStream();
         try {
-            Object got = ((java.io.ObjectInput) ois).readObject();
+            Object got = ((au.net.zeus.jgdms.der.stream.DerMarshalInputStream) ois).readObject(Fetcher.class);
             Assert.fail("JOSS smart proxy was decoded by a DER dispatcher: " + got);
         } catch (IOException expected) {
             Throwable t = expected;
@@ -223,8 +230,28 @@ public class AtomicDerRequiredFormatCallTest {
     }
 
     @Test
-    public void jossSmartProxyIsDecodedWhenNoFormatRequired() throws Exception {
+    public void jossSmartProxyIsRefusedEvenWhenNoFormatRequired() throws Exception {
+        // CL-LATTICE-0038: the handler always requires its own format, so a call whose
+        // constraints name no MarshallingFormat still refuses a JOSS instance (it used to decode).
         Fetcher f = proxyOver(InvocationConstraints.EMPTY, jossCarrierResponse());
-        Assert.assertEquals("joss-payload", f.fetch());
+        try {
+            Object got = f.fetch();
+            Assert.fail("JOSS smart proxy was decoded by the DER handler: " + got);
+        } catch (RemoteException expected) {
+            Throwable t = expected;
+            while (t != null && !(t instanceof UnsupportedConstraintException)) t = t.getCause();
+            Assert.assertNotNull("expected an UnsupportedConstraintException in the cause chain of "
+                    + expected, t);
+            Assert.assertTrue(t.getMessage(), t.getMessage().contains("payloadFormat"));
+        }
+    }
+
+    @Test
+    public void derSmartProxyIsDecodedWhenNoFormatRequired() throws Exception {
+        // positive control: the same call and constraints, a DER inner instance
+        Fetcher f = proxyOver(InvocationConstraints.EMPTY, carrierResponse(
+                new au.net.zeus.jgdms.der.marshal.DerMarshalledInstance(
+                        "der-payload", Collections.emptyList(), false)));
+        Assert.assertEquals("der-payload", f.fetch());
     }
 }

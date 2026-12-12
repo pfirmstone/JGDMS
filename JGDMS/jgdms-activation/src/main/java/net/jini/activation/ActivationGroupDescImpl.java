@@ -38,7 +38,7 @@ public final class ActivationGroupDescImpl implements Serializable, ActivationGr
             new SerialForm("location", String.class),
             new SerialForm("data", String[].class),
             new SerialForm("env", CommandEnvironmentImpl.class),
-            new SerialForm("props", Properties.class)
+            new SerialForm("props", Properties.class, Object.class, Object.class)
         };
     }
     

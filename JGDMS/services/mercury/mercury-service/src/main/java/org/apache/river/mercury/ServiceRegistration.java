@@ -125,7 +125,7 @@ class ServiceRegistration extends AbstractLeasedResource
             new SerialForm("cookie", Uuid.class),
             new SerialForm("expiration", long.class),
             new SerialForm("marshalledEventTarget", MarshalledInstance.class),
-            new SerialForm("unknownEvents", Map.class),
+            new SerialForm("unknownEvents", Map.class, EventID.class, UnknownEventException.class),
             new SerialForm("remoteEventIteratorID", Uuid.class)
         };
     }
@@ -275,7 +275,7 @@ class ServiceRegistration extends AbstractLeasedResource
                 RemoteEventListener unprepared;
                 try {
                     unprepared =
-                        (RemoteEventListener) marshalledEventTarget.get(false);
+                        marshalledEventTarget.get(false, RemoteEventListener.class);
                 } catch (IllegalStateException e) {
                     // MarshalledInstance.get()'s payloadFormat could not be
                     // resolved (e.g. jgdms-der missing from the classpath).
