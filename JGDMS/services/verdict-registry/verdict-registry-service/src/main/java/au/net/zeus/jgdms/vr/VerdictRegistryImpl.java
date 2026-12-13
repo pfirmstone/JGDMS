@@ -832,6 +832,15 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                                 contentHash);
                         publishedRv = rv;
                     }
+                } else {
+                    // The vote just recorded may have replaced this engine's
+                    // COMPLIANT vote (a revised report).  Without a quorum no
+                    // COMPLIANT verdict is served, as on the revoke path
+                    // (reevaluateHashStatesAfterRevoke).  Before 2026-12-13 the
+                    // verdict published earlier stayed (Fable review F3,
+                    // testVoteRevisedToInconclusiveRetractsCompliantHashVerdict).
+                    // The HashVoteRecord replay in applyUpdate does the same.
+                    hashPublishedVerdicts.remove(contentHash);
                 }
             }
         }
@@ -1553,6 +1562,10 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                             if (rv != null) {
                                 hashPublishedVerdicts.put(rec.contentHash, rv);
                             }
+                        } else {
+                            // Mirrors submitReport: a vote that leaves no
+                            // quorum retracts the COMPLIANT verdict.
+                            hashPublishedVerdicts.remove(rec.contentHash);
                         }
                     }
                 }

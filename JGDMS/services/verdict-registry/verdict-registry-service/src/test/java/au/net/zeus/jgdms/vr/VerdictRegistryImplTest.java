@@ -1049,4 +1049,98 @@ public class VerdictRegistryImplTest {
         assertEquals(VerdictType.COMPLIANT, registry.getVerdictByHash(good).getVerdict());
     }
 
+    /**
+     * When the only COMPLIANT vote is revised to INCONCLUSIVE the quorum is no
+     * longer met, so the COMPLIANT verdict published earlier is retracted, as
+     * it is when the voting engine is revoked.
+     */
+    @Test
+    public void testVoteRevisedToInconclusiveRetractsCompliantHashVerdict()
+            throws Exception {
+        registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
+        String hash = hash64("0718");
+        registry.submitReport("e1", buildSignedReport(
+                hash, VerdictType.COMPLIANT, new String[0],
+                new String[]{"http://example.com/a.jar"}, engineKeyPair));
+        assertEquals("control: COMPLIANT is published at quorum 1",
+                VerdictType.COMPLIANT, registry.getVerdictByHash(hash).getVerdict());
+
+        Map<String, ClassAnalysisResult> results =
+                new LinkedHashMap<String, ClassAnalysisResult>();
+        results.put("com/example/Foo", new ClassAnalysisResult(
+                "com/example/Foo", ClinitVerdict.NATIVE_OPACITY,
+                AtomicSerialVerdict.COMPLIANT, ConstrainableProxyVerdict.NA,
+                Collections.<String>emptyList(),
+                Collections.<String>emptyList()));
+        JarAnalysisReport revised = signReport(hash, results, new String[0],
+                new String[]{"http://example.com/a.jar"}, engineKeyPair);
+        assertEquals("control: the revised report derives INCONCLUSIVE",
+                VerdictType.INCONCLUSIVE, revised.deriveVerdictType());
+        registry.submitReport("e1", revised);
+
+        assertNull("no engine votes COMPLIANT any more, so no COMPLIANT verdict is served",
+                registry.getVerdictByHash(hash));
+    }
+
+    /**
+     * The retraction survives a restart: replaying the vote records gives the
+     * state the running registry had.
+     */
+    @Test
+    public void testVoteRevisedToInconclusiveStaysRetractedAfterRestart()
+            throws Exception {
+        java.nio.file.Path logDir =
+                java.nio.file.Files.createTempDirectory("vr-test-revised-vote-");
+        java.nio.file.Path restartDir = null;
+        try {
+            String hash = hash64("2939");
+            VerdictRegistryImpl boot1 = new VerdictRegistryImpl(
+                    registryKeyPair.getPrivate(), SIG_ALGORITHM,
+                    phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 1,
+                    logDir.toString());
+            boot1.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
+            boot1.submitReport("e1", buildSignedReport(
+                    hash, VerdictType.COMPLIANT, new String[0],
+                    new String[]{"http://example.com/a.jar"}, engineKeyPair));
+            assertEquals("control: COMPLIANT is published at quorum 1",
+                    VerdictType.COMPLIANT, boot1.getVerdictByHash(hash).getVerdict());
+
+            Map<String, ClassAnalysisResult> results =
+                    new LinkedHashMap<String, ClassAnalysisResult>();
+            results.put("com/example/Foo", new ClassAnalysisResult(
+                    "com/example/Foo", ClinitVerdict.NATIVE_OPACITY,
+                    AtomicSerialVerdict.COMPLIANT, ConstrainableProxyVerdict.NA,
+                    Collections.<String>emptyList(),
+                    Collections.<String>emptyList()));
+            boot1.submitReport("e1", signReport(hash, results, new String[0],
+                    new String[]{"http://example.com/a.jar"}, engineKeyPair));
+            assertNull(boot1.getVerdictByHash(hash));
+
+            // Restart from a copy: boot 1 still holds the files on Windows.
+            restartDir = copyDirectory(logDir, "vr-test-revised-vote-restart-");
+            VerdictRegistryImpl boot2 = new VerdictRegistryImpl(
+                    registryKeyPair.getPrivate(), SIG_ALGORITHM,
+                    phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 1,
+                    restartDir.toString());
+            assertNull("the retracted COMPLIANT verdict must not come back at recovery",
+                    boot2.getVerdictByHash(hash));
+        } finally {
+            deleteDirectory(logDir);
+            deleteDirectory(restartDir);
+        }
+    }
+
+    private static java.nio.file.Path copyDirectory(java.nio.file.Path from, String prefix)
+            throws IOException {
+        java.nio.file.Path to = java.nio.file.Files.createTempDirectory(prefix);
+        try (java.nio.file.DirectoryStream<java.nio.file.Path> ds =
+                java.nio.file.Files.newDirectoryStream(from)) {
+            for (java.nio.file.Path src : ds) {
+                java.nio.file.Files.copy(src, to.resolve(src.getFileName()),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        return to;
+    }
+
 }
