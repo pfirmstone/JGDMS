@@ -301,9 +301,8 @@ public class LookupAttributes {
             }
 	    Class c = e.getClass();
 	    if (!Modifier.isPublic(c.getModifiers()))
-		throw new IllegalArgumentException("entry class " +
-						   c.getName() +
-						   " is not public");
+		throw new IllegalArgumentException(
+				entryMessage(c, " is not public"));
 	    if (c.isAnnotationPresent(SerialEntry.class)) {
 		// @SerialEntry classes use a (GetEntryArg) constructor instead
 		// of a no-arg constructor.  Primitive fields are not permitted
@@ -311,13 +310,11 @@ public class LookupAttributes {
 		try {
 		    Constructor ctor = c.getConstructor(GetEntryArg.class);
 		    if (!Modifier.isPublic(ctor.getModifiers()))
-			throw new IllegalArgumentException("entry class " +
-				c.getName() +
-				" @SerialEntry (GetEntryArg) constructor is not public");
+			throw new IllegalArgumentException(entryMessage(c,
+				" @SerialEntry (GetEntryArg) constructor is not public"));
 		} catch (NoSuchMethodException ex) {
-		    throw new IllegalArgumentException("entry class " +
-			    c.getName() +
-			    " is @SerialEntry but does not have a public (GetEntryArg) constructor");
+		    throw new IllegalArgumentException(entryMessage(c,
+			    " is @SerialEntry but does not have a public (GetEntryArg) constructor"));
 		}
 		// For @SerialEntry, final fields are legitimate wire fields —
 		// check only for primitives among ALL public non-static fields
@@ -327,17 +324,15 @@ public class LookupAttributes {
 		    int mods = fields[j].getModifiers();
 		    if ((mods & (Modifier.STATIC | Modifier.TRANSIENT)) == 0
 			    && fields[j].getType().isPrimitive())
-			throw new IllegalArgumentException("entry class " +
-					c.getName() +
-					" has a primitive field");
+			throw new IllegalArgumentException(
+					entryMessage(c, " has a primitive field"));
 		}
 	    } else {
 		try {
 		    c.getConstructor(noArg);
 		} catch (NoSuchMethodException ex) {
-		    throw new IllegalArgumentException("entry class " +
-			    c.getName() +
-			    " does not have a public no-arg constructor");
+		    throw new IllegalArgumentException(entryMessage(c,
+			    " does not have a public no-arg constructor"));
 		}
 		Field[] fields = c.getFields();
 		for (int j = fields.length; --j >= 0; ) {
@@ -345,12 +340,17 @@ public class LookupAttributes {
 			 (Modifier.STATIC|Modifier.FINAL|Modifier.TRANSIENT)) == 0
 			&&
 			fields[j].getType().isPrimitive())
-			throw new IllegalArgumentException("entry class " +
-						       c.getName() +
-						   " has a primitive field");
+			throw new IllegalArgumentException(
+					entryMessage(c, " has a primitive field"));
 		}
 	    }
 	}
+    }
+
+    /** The text of an {@code IllegalArgumentException} from {@link #check}. */
+    private static String entryMessage(Class<?> c, String problem) {
+	return new StringBuilder("entry class ").append(c.getName())
+		.append(problem).toString();
     }
 
     /** 
@@ -762,11 +762,14 @@ public class LookupAttributes {
 	    Object val = values.get(name);
 	    if (val == null) return null;
 	    if (!type.isInstance(val)) {
-		InvalidObjectException ex = new InvalidObjectException(
-		    "Field \"" + name + "\": expected " + type.getName()
-		    + " but was " + val.getClass().getName());
-		ex.initCause(new ClassCastException(
-		    "Cannot cast " + val.getClass().getName() + " to " + type.getName()));
+		StringBuilder msg = new StringBuilder("Field \"");
+		msg.append(name).append("\": expected ").append(type.getName())
+		   .append(" but was ").append(val.getClass().getName());
+		InvalidObjectException ex = new InvalidObjectException(msg.toString());
+		msg.setLength(0);
+		msg.append("Cannot cast ").append(val.getClass().getName())
+		   .append(" to ").append(type.getName());
+		ex.initCause(new ClassCastException(msg.toString()));
 		throw ex;
 	    }
 	    return type.cast(val);
