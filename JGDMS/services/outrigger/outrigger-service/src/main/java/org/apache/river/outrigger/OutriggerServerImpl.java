@@ -1498,27 +1498,33 @@ public class OutriggerServerImpl
      * (Recording the leaf first let a refused write be accepted on
      * retry, and a space then failed to restart with "Class mismatch";
      * CL-TURNSTILE-0002.)
+     *
+     * <p>Every class in the chain is checked, including the classes above
+     * one whose hash matches. An honest client's class hash covers its
+     * superclasses, but the superclass names and hashes are the client's
+     * own and nothing ties them to the leaf hash. While a match ended the
+     * walk, a rep with a known leaf (or a known first superclass) was
+     * stored with whatever it carried above the match; the replay of the
+     * log at restart met those classes in another order and failed with
+     * "Class mismatch" (MEASURED 2026-12-13 at 9447068b3, the f2b tests
+     * of PoisonSuperclassesRestartTest). With every pair checked, each
+     * rep this server stores agrees with the one registry, so the stored
+     * reps agree with each other and replay in any order.
      */
     private void typeCheck(EntryRep rep) throws UnmarshalException {
 	if (rep == null)
 	    return;
 
+	// Both accessors copy their array: do it before taking the lock.
+	final String[] superclasses = rep.superclasses();
+	final long[] hashes = rep.getHashes();
+
 	synchronized (typeHashes) {
-	    // Walk the leaf class, then its superclasses. A class whose hash
-	    // matches ends the walk, since each class hash covers its
-	    // superclasses. New classes are collected, not yet recorded.
-	    //
+	    // New classes are collected, not yet recorded.
 	    final Map<String,Long> unseen = new LinkedHashMap<String,Long>();
-	    final boolean matched =
-		checkClass(rep.classFor(), rep.getHash(), unseen);
-	    if (!matched) {
-		final String[] superclasses = rep.superclasses();
-		final long[] hashes = rep.getHashes();
-		for (int i = 0; i < superclasses.length; i++) {
-		    if (checkClass(superclasses[i], hashes[i], unseen))
-			break;
-		}
-	    }
+	    checkClass(rep.classFor(), rep.getHash(), unseen);
+	    for (int i = 0; i < superclasses.length; i++)
+		checkClass(superclasses[i], hashes[i], unseen);
 
 	    // Every check passed: remember the new classes.
 	    typeHashes.putAll(unseen);
@@ -1529,11 +1535,10 @@ public class OutriggerServerImpl
      * Compare the given hash with the hash stored for the given
      * class name, if any, or collected in <code>unseen</code> by this
      * walk. If there is a hash for the class name and it does not match,
-     * throw an exception. If it does match return true. Otherwise add the
-     * new class name and hash to <code>unseen</code> (not to
-     * <code>typeHashes</code>) and return false.
+     * throw an exception. If there is none, add the new class name and
+     * hash to <code>unseen</code> (not to <code>typeHashes</code>).
      */
-    private boolean checkClass(String className, long value,
+    private void checkClass(String className, long value,
 	    Map<String,Long> unseen) throws UnmarshalException
     {
 	Long hash = typeHashes.get(className);
@@ -1542,18 +1547,14 @@ public class OutriggerServerImpl
 
 	if (hash == null) {
 	    unseen.put(className, Long.valueOf(value));
-	    return false;	// new class
-	} else {
-	    if (hash.longValue() != value) {
-		final StringBuilder msg = new StringBuilder("Class mismatch: ");
-		msg.append(className);
-		final UnmarshalException ue =
-		    new UnmarshalException(msg.toString());
-		opsLogger.log(Levels.FAILED, msg.toString(), ue);
-		throw ue;
-	    }
+	} else if (hash.longValue() != value) {
+	    final StringBuilder msg = new StringBuilder("Class mismatch: ");
+	    msg.append(className);
+	    final UnmarshalException ue =
+		new UnmarshalException(msg.toString());
+	    opsLogger.log(Levels.FAILED, msg.toString(), ue);
+	    throw ue;
 	}
-	return true;		// match
     }
 
     /**

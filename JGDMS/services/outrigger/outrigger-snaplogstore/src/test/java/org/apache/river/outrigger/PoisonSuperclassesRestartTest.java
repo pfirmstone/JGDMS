@@ -488,4 +488,146 @@ public class PoisonSuperclassesRestartTest {
             for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
         }
     }
+
+    // ---- F2b: a class the space already knows must not excuse the classes above it ----
+
+    /** A rep of {@code entry} carrying the given superclass names and hashes instead of its own, off the wire. */
+    private static EntryRep withChain(Entry entry, String[] superclasses, long[] hashes) throws Exception {
+        EntryRep rep = new EntryRep(entry);
+        set(rep, "superclasses", superclasses);
+        set(rep, "hashes", hashes);
+        return wire(rep);
+    }
+
+    /**
+     * Closes the first server's store, boots a second server on the same directory and reads
+     * {@code template} from it. Returns what happened as text: the restart failure, or whether the entry
+     * was found.
+     */
+    private String restartAndRead(String config, List<PersistentOutriggerImpl> started, Entry template)
+            throws Exception {
+        lastStore.close();
+        try {
+            PersistentOutriggerImpl second = boot(config);
+            started.add(second);
+            Object found = second.read(wire(new EntryRep(template)), null, 0, null);
+            return found != null ? "RESTARTED, entry found" : "RESTARTED, entry missing";
+        } catch (Throwable t) {
+            return text("RESTART FAILED ", t);
+        }
+    }
+
+    /**
+     * F2b part 1: the leaf class is known to the space, the superclass hash is not the recorded one. The
+     * write must be refused. The registry is in memory and a refused or expired write leaves its classes
+     * there, so a client gets "leaf known" without storing anything (here: one read with a Name template).
+     * The names and hashes of the superclasses are the client's, and nothing ties them to the leaf hash.
+     *
+     * <p>MEASURED at 9447068b3 (this test, 2026-12-13): the write was ACCEPTED, because a matching leaf
+     * ended the check; the log then held a Name with one AbstractEntry hash and a Comment with another, and
+     * the restart failed with InternalSpaceException "Error recovering entries" (cause: Class mismatch).
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f2b_knownLeafDoesNotExcuseItsSuperclasses() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            Object none = first.read(wire(new EntryRep(new Name("nobody"))), null, 0, null);
+
+            EntryRep name = new EntryRep(new Name("n"));
+            long[] other = name.getHashes();
+            other[0] ^= 1L;
+            String hostile = attempt(first, withChain(new Name("n"), name.superclasses(), other));
+            String honest = attempt(first, wire(new EntryRep(new Comment("c"))));
+            String restart = restartAndRead(config, started, new Comment("c"));
+            String observed = text("F2b OBSERVED: template read=", none, "; known leaf, other superclass hash=",
+                    hostile, "; honest comment=", honest, "; ", restart);
+            System.out.println(observed);
+
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", hostile);
+            assertEquals(observed, "ACCEPTED", honest);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * F2b part 2: the leaf is new, its first superclass is known and matches, and a second name above it
+     * carries a hash that is not the recorded one. The write must be refused.
+     *
+     * <p>MEASURED at 9447068b3 (this test, 2026-12-13): the write was ACCEPTED, because a matching
+     * superclass ended the check; the restart then failed with "Error recovering entries" (cause: Class
+     * mismatch). One replay order was run; by reading typeCheck the other order meets the same mismatch.
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f2b_knownSuperclassDoesNotExcuseTheClassesAboveIt() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            EntryRep wide = new EntryRep(new Wide("h", "x"));
+            first.write(wire(wide), null, Lease.FOREVER);
+            Object none = first.read(wire(new EntryRep(new Name("nobody"))), null, 0, null);
+
+            EntryRep comment = new EntryRep(new Comment("c"));
+            String[] names = { comment.superclasses()[0], Wide.class.getName() };
+            long[] hashes = { comment.getHashes()[0], wide.getHash() ^ 1L };
+            Map<String, Long> before = registryOf(first);
+            String hostile = attempt(first, withChain(new Comment("c"), names, hashes));
+            Map<String, Long> after = registryOf(first);
+            String restart = restartAndRead(config, started, new Wide("h", "x"));
+            String observed = text("F2b OBSERVED: template read=", none,
+                    "; new leaf, known superclass, other hash above it=", hostile, "; ", restart,
+                    "; registry before=", before, "; after=", after);
+            System.out.println(observed);
+
+            assertEquals(observed, text("REFUSED Class mismatch: ", Wide.class.getName()), hostile);
+            assertEquals(observed, before, after);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * One rep that names a class twice with two hashes is refused and records nothing, whether the two are
+     * both superclasses or the leaf and a superclass. Neither name is known to the space beforehand, so
+     * only the comparison inside the one rep can refuse it.
+     *
+     * <p>Runtime tier: moderate (one server; about a second).
+     */
+    @Test
+    public void f2b_oneRepNamingAClassTwiceWithTwoHashesIsRefused() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            Map<String, Long> before = registryOf(server);
+            String twoSuperclasses = attempt(server, withChain(new Comment("c"),
+                    new String[] { "x.Twice", "x.Twice" }, new long[] { 1L, 2L }));
+            long leafHash = new EntryRep(new Comment("c")).getHash();
+            String leafAgain = attempt(server, withChain(new Comment("c"),
+                    new String[] { Comment.class.getName() }, new long[] { leafHash ^ 1L }));
+            Map<String, Long> after = registryOf(server);
+            String observed = text("F2b OBSERVED: superclass twice=", twoSuperclasses, "; leaf again=", leafAgain,
+                    "; registry before=", before, "; after=", after);
+            System.out.println(observed);
+
+            assertEquals(observed, "REFUSED Class mismatch: x.Twice", twoSuperclasses);
+            assertEquals(observed, text("REFUSED Class mismatch: ", Comment.class.getName()), leafAgain);
+            assertEquals(observed, before, after);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
 }
