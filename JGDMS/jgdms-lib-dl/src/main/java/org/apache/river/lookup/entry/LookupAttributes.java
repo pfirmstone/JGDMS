@@ -218,8 +218,9 @@ public class LookupAttributes {
      * field values. Attribute equality is defined in terms of
      * <code>MarshalledObject.equals</code> on field values.
      * The fields compared are those of {@link #fieldValues(Entry)}: the public
-     * fields of each legacy class in the entry's chain, and the wire fields of
-     * each {@link SerialEntry @SerialEntry} class in it.
+     * non-static, non-final, non-transient fields of each legacy class in the
+     * entry's chain, and the wire fields of each
+     * {@link SerialEntry @SerialEntry} class in it.
      * @param e1 an Entry
      * @param e2 A second Entry
      * @return true if Entries are the same type.
@@ -255,9 +256,9 @@ public class LookupAttributes {
      * same as the corresponding field of <code>e</code>. Attribute equality
      * is defined in terms of <code>MarshalledObject.equals</code> on
      * field values. The fields compared are those of
-     * {@link #fieldValues(Entry)}: the public fields of each legacy class in
-     * the entry's chain, and the wire fields of each
-     * {@link SerialEntry @SerialEntry} class in it.
+     * {@link #fieldValues(Entry)}: the public non-static, non-final,
+     * non-transient fields of each legacy class in the entry's chain, and the
+     * wire fields of each {@link SerialEntry @SerialEntry} class in it.
      * @param tmpl Entry template.
      * @param e Entry to be checked for template matching.
      * @return true if Entry matches template.
