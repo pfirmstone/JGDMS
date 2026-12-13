@@ -380,28 +380,34 @@ because:
 
 > **Warning: two limits on records as entries.**
 >
-> 1. **Records were not distinguished by `LookupAttributes` before this
->    branch.** `org.apache.river.lookup.entry.LookupAttributes` (used by
->    `JoinManager`, `LookupCache`, `ServiceDiscoveryManager` and the services'
->    join-state code) compared only *public* fields. A record has none, so two
->    different records of one class compared equal: `add` dropped the second
->    one, and `modify` and `delete` hit every record of that class. This
->    branch (`fix/lookup-attributes-records-2026-12-13`) makes `LookupAttributes`
->    compare the wire fields that this standard defines, read through
->    `entryForm()` and `serialize()`. Without it, do not use a record as a
->    lookup attribute. The static helpers `AbstractEntry.equals(Entry, Entry)`,
->    `hashCode(Entry)` and `toString(Entry)` still read public fields and are
->    not changed by this branch.
+> 1. **A record is a valid lookup attribute only through `LookupAttributes`;
+>    do not call the static `AbstractEntry` helpers on one.**
+>    `org.apache.river.lookup.entry.LookupAttributes` (used by `JoinManager`,
+>    `LookupCache`, `ServiceDiscoveryManager` and the services' join-state
+>    code) compares the fields of an entry. For a `@SerialEntry` class these
+>    are the wire fields this standard defines, read through `entryForm()` and
+>    `serialize()`, so a record is compared on its values. Each class in an
+>    entry's chain contributes its own fields, superclass first (a
+>    `@SerialEntry` class its wire fields, any other class its public fields),
+>    so a template of a standard entry such as `Location` still matches a
+>    subclass of it that is not annotated. A `LookupAttributes` that reads
+>    public fields only (JGDMS up to and including commit `085efbe2d`) sees
+>    no fields in a record: two different records of one class compare equal,
+>    `add` drops the second one, and `modify` and `delete` hit every record of
+>    that class. The static helpers `AbstractEntry.equals(Entry, Entry)` and
+>    `hashCode(Entry)` still read public fields only, so they treat any two
+>    records of one class as equal and give them one hash code
+>    (`toString(Entry)` lists no fields): do not call them on a record.
 > 2. **Do not convert an existing `AbstractEntry` class to a record.** Classes
 >    such as `Name`, `Comment`, `Address`, `Location` and `ServiceInfo` are
 >    registered with Reggie today. Reggie's type hash includes the hash of the
 >    Java superclass, so a record (superclass `java.lang.Record`) hashes
 >    differently from the class it replaces (superclass `AbstractEntry`).
 >    Templates of one form then match nothing registered as the other form,
->    and `get()` returns null attributes. Measured 2026-12-13 (scratch result
->    `J:\turnstile-2026-12-13\record-test\RESULT.md`, not in the repository).
->    This does not affect a **new** entry type, which has no existing
->    registrations to match.
+>    and `get()` returns null attributes. Measured 2026-12-13 on test fixtures
+>    shaped like `Name` (the real classes were not converted); no test in the
+>    repository covers it. This does not affect a **new** entry type, which
+>    has no existing registrations to match.
 
 ### Constraints and workarounds
 
