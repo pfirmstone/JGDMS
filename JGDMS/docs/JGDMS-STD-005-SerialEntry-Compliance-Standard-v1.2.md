@@ -388,16 +388,29 @@ because:
 >    are the wire fields this standard defines, read through `entryForm()` and
 >    `serialize()`, so a record is compared on its values. Each class in an
 >    entry's chain contributes its own fields, superclass first (a
->    `@SerialEntry` class its wire fields, any other class its public fields),
->    so a template of a standard entry such as `Location` still matches a
->    subclass of it that is not annotated. A `LookupAttributes` that reads
+>    `@SerialEntry` class its wire fields, any other class its public
+>    non-static, non-final, non-transient fields), so in `LookupAttributes` a
+>    template of a standard entry such as `Location` still matches a subclass
+>    of it that is not annotated. This holds for `LookupAttributes` only: the
+>    lookup service (Reggie) behaves differently. Its
+>    `EntryRep.matchEntry` lays a non-annotated subclass out alphabetically, so
+>    a `Location` template with only `floor` set does not match such a
+>    subclass, and a `Location` template whose `building` equals the
+>    subclass's `room` does match it (measured 2026-12-13 by reviewer probe
+>    on JGDMS commit `8479ec6b0`; Reggie is unchanged by this branch).
+>    A `LookupAttributes` that reads
 >    public fields only (JGDMS up to and including commit `085efbe2d`) sees
 >    no fields in a record: two different records of one class compare equal,
 >    `add` drops the second one, and `modify` and `delete` hit every record of
 >    that class. The static helpers `AbstractEntry.equals(Entry, Entry)` and
 >    `hashCode(Entry)` still read public fields only, so they treat any two
 >    records of one class as equal and give them one hash code
->    (`toString(Entry)` lists no fields): do not call them on a record.
+>    (`toString(Entry)` lists no fields): do not call them on a record, or on
+>    any `@SerialEntry` class whose wire state is not held in public fields.
+>    The same holds for the instance `equals` and `hashCode` of an
+>    `AbstractEntry` subclass of that kind. `LookupAttributes.modify` is not
+>    yet chain-aware for mixed chains and can drop inherited state; this is
+>    tracked as claim CL-TURNSTILE-0006.
 > 2. **Do not convert an existing `AbstractEntry` class to a record.** Classes
 >    such as `Name`, `Comment`, `Address`, `Location` and `ServiceInfo` are
 >    registered with Reggie today. Reggie's type hash includes the hash of the
@@ -408,6 +421,16 @@ because:
 >    shaped like `Name` (the real classes were not converted); no test in the
 >    repository covers it. This does not affect a **new** entry type, which
 >    has no existing registrations to match.
+
+> **Note: converting a deployed class to `@SerialEntry`.** `LookupAttributes`
+> reads a legacy class through its public fields in alphabetical order and an
+> annotated class through `entryForm()` order. When the old and the new
+> version of one class name meet in one comparison (for example in
+> `LookupCache` or `ServiceDiscoveryManager`), either keep `entryForm()` in
+> alphabetical Java-field order with wire names equal to the field names, or
+> accept that the two versions do not compare equal in `LookupAttributes`
+> (measured by reviewer probe on JGDMS commit `8479ec6b0`). Reggie does not
+> match across the two versions anyway, because the type hash changes.
 
 ### Constraints and workarounds
 
@@ -531,8 +554,8 @@ classes natively.
 | Reggie registrar | `EntryClass` | ✅ SHA-256 hash computation | `computeSerialEntryHash()` |
 | Reggie registrar | `ClassMapper` | ✅ Hash routing | Delegates to `EntryClass` |
 | Outrigger JavaSpace | `EntryRep` | ✅ Full marshal/unmarshal | Wraps fields in `MarshalledInstance` |
-| Attribute utilities | `LookupAttributes` | ✅ `check/equal/matches/add/modify` | Final fields included for @SerialEntry |
-| `AbstractEntry` | `fieldInfo()` | ✅ `equals/hashCode/toString` | Final fields included for @SerialEntry |
+| Attribute utilities | `LookupAttributes` | ✅ `check/equal/matches/add`; ⚠ `modify` not yet chain-aware (CL-TURNSTILE-0006) | Wire fields read through `entryForm()` and `serialize()`, one class level at a time |
+| `AbstractEntry` | `fieldInfo()` | ⚠ `equals/hashCode/toString` read public fields only | Not valid for a record or any `@SerialEntry` class with non-public wire state; use `LookupAttributes` |
 | Browser display | `Browser.valid()` | ✅ Displays final fields | @SerialEntry final fields shown |
 | Browser editing | `ServiceEditor.cloneEntry()` | ✅ Serialize/ctor round-trip | No `Field.set()` on final fields |
 | Browser editing | `ServiceEditor.generateTemplate()` | ✅ All-null template | Constructed via (GetEntryArg) |
