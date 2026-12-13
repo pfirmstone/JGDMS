@@ -305,9 +305,8 @@ public final class EntryProjection implements CandidateProjection {
      *
      * <p><b>What this removes.</b> {@link #projectFields} re-runs a full
      * {@code EntryRepV2Codec.decode(body)} — an {@code O(body)} <em>structural</em> decode —
-     * for every candidate, inside {@code EntryHolder.confirmAvailability}'s
-     * {@code synchronized(handle)} window and on the single {@code OperationJournal} fan-out
-     * thread. That term is charged against <b>nothing</b>: the per-candidate
+     * for every candidate evaluation, on query threads and on the single
+     * {@code OperationJournal} fan-out thread. That term is charged against <b>nothing</b>: the per-candidate
      * {@link #MAX_PROJECTION_DECODE_BYTES} budget charges only per-field <em>value</em>
      * decode, so the structural term was bounded solely by the EntryRep-v2 8&nbsp;MiB body
      * ceiling — a storage ceiling an attacker fixes at write time. Every server-side candidate
@@ -335,7 +334,7 @@ public final class EntryProjection implements CandidateProjection {
      *       recomputing the chain's leaf digest and comparing it to {@code entryDigest}. On
      *       every real path (both decode constructors) that binding was already proved once by
      *       the validating decode; re-proving it per candidate here would cost a SHA-256 under
-     *       the confirm window's {@code synchronized(handle)} lock — exactly the per-candidate
+     *       every evaluation — exactly the per-candidate
      *       cost the ratified &sect;4.4 ceiling exists to avoid. A caller that hands in a
      *       {@code Decoded} which is well-shaped but was never actually produced by a validating
      *       decode (not reachable from any in-tree call site) would not be caught by this method.</li>
@@ -380,8 +379,7 @@ public final class EntryProjection implements CandidateProjection {
      * the STD-006 &sect;4.5 chain ceilings ({@code MAX_CHAIN_BYTES} 64&nbsp;KiB /
      * {@code MAX_CHAIN_RECORDS} 64), so the ratified &sect;4.4 ceiling holds with or
      * without this method — but it re-ran <em>per candidate, per evaluation, over
-     * byte-identical input</em>, under {@code EntryHolder.confirmAvailability}'s
-     * {@code synchronized(handle)} window and on the single {@code OperationJournal}
+     * byte-identical input</em>, on query threads and on the single {@code OperationJournal}
      * fan-out thread. Memoising it on the rep makes it once-per-rep.
      *
      * <p><b>The memo changes no verdict.</b> The chain is a pure function of the

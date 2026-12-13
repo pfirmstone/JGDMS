@@ -152,7 +152,7 @@ public final class FilterAdmission {
     /**
      * Candidates excluded because they blew the per-candidate
      * {@code MAX_PROJECTION_DECODE_BYTES} budget (a broken-out sub-category of
-     * {@link #FAIL_CLOSED_EXCLUSIONS}, so lock-hold-DoS attempts are visible;
+     * {@link #FAIL_CLOSED_EXCLUSIONS}, so evaluation-cost DoS attempts are visible;
      * B3 &sect;4.3/&sect;7). Populated by unit&nbsp;B3.
      */
     static final AtomicLong REJECTED_PROJECTION_BUDGET = new AtomicLong();

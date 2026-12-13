@@ -15,6 +15,18 @@
   `JGDMS-Board-Reviewer-Guidance.md` (§2.2 adversarial: confused-deputy hunt, ungated-reconstruction door,
   decode-surface DoS; G2 outcome-vs-mechanism, G6 fail-closed-side-effect, G10/G13).
 
+> **Amendment 2026-12-13 (operator design, RL-JGDMS-0325): evaluation no longer holds the `handle` lock.**
+> Where this memo says capture-path evaluation runs inside the `synchronized(handle)` confirm window (§0 INV-2,
+> §1.1, §1.4, §4), it describes the original B3 design. The filter now runs without the entry's lock, after a first
+> look that the operation can see the entry (INV-1); capture then takes the lock, re-checks availability, and takes
+> or reads only an entry that passed (INV-2). An entry that is visible to every client is recognised from a
+> volatile flag on `EntryHandle`, without its lock. Under a transaction, the transaction is still held active
+> across the evaluation: releasing it opens a deadlock between a completing transaction and a query watcher's
+> capture. So a slow filter no longer delays other operations on the entry, but it still delays that
+> transaction's completion, and a watcher's capture still holds the watcher's monitor. The §4 ceilings bound each
+> evaluation. The text below is left as written. Code: `EntryHolder.confirmAvailabilityWithTxn`; tests:
+> `FilterOutsideEntryLockTest`.
+
 This memo records the decisions that outlive the implementation. Where B1 §6.1/§6.2 left a first-class
 question open, the decision taken is stated here with its rationale; every place the B1 memo is ambiguous or a
 design call had to be made is flagged **[DESIGN CALL]** or **[OPEN — BOARD]**.

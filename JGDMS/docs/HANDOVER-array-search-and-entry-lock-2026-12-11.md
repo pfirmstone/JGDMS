@@ -1,59 +1,59 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
-GOVERNING STATE: E:\Claude\claim_register\rulings\JGDMS\INDEX.md  (RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0333, RL-JGDMS-0340, RL-JGDMS-0346); E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0024 to RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0008)
+GOVERNING STATE: E:\Claude\claim_register\rulings\JGDMS\INDEX.md  (RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0333, RL-JGDMS-0340, RL-JGDMS-0346, RL-JGDMS-0348); E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0024 to RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0011)
 LATEST ADDENDUM: none
 SUPERSEDED BY: none
-FASTEST-AGEING SECTION: "CURRENT STATE" - unpushed JGDMS commits, the lock change, and the DirtyChai linker-permission advice
-BOUNDED BY: C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\DESIGN-Outrigger-CEL-Filter-B3.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\JGDMS-STD-011-CEL-Filter-Expression-Format-v0.1-DRAFT.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-11-array-fields\REVIEW.md; C:\Users\peter\Documents\DirtyChai-reviews\2026-12-11-target-layout\REVIEW.md; C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md
+FASTEST-AGEING SECTION: "CURRENT STATE" - two follow-up sessions on this checkout, unpushed JGDMS commits, and the DirtyChai linker-permission advice
+BOUNDED BY: C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\DESIGN-Outrigger-CEL-Filter-B3.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\JGDMS-STD-011-CEL-Filter-Expression-Format-v0.1-DRAFT.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-11-array-fields\REVIEW.md; C:\Users\peter\Documents\DirtyChai-reviews\2026-12-11-target-layout\REVIEW.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md; C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md
 JOURNAL: E:\Claude\mail\upmerge\STATE.md
 -->
 
-# Handover: filter outside the entry lock (next task); arrays committed; DirtyChai advice open, 2026-12-12
+# Handover: filter outside the entry lock committed; two follow-ups running; DirtyChai advice open, 2026-12-13
 
 Author: Claude (claude-sonnet-5-5), session "Authorization changes in upstream merge", mailbox nickname `upmerge`.
 It supersedes `HANDOVER-cel-cost-and-native-memory-2026-12-10.md` (same folder) for current state.
 
 ## CURRENT STATE
 
-AS-OF: 2026-12-12 16:28
+AS-OF: 2026-12-13 14:10
 
 TRIGGERS:
-BEFORE building the lock change: read the operator's design with `show RL-JGDMS-0325`.
-BEFORE moving the filter outside the lock: keep a passing verdict as a condition of `grab`, even when the unlocked look said "not visible" (`EntryHolder.java`, anchor "B3 INSERTION POINT").
+BEFORE releasing the transaction across a filter: read CL-UPMERGE-0010 and the comment on `confirmAvailabilityWithTxn`; it deadlocks.
+BEFORE applying a patch from the 2026-12-13 review: do not apply `fix-1` or `all-fixes-and-tests.patch`; `fix-1` adds a deadlock (`C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md`).
+BEFORE letting both follow-up sessions work: run one at a time, they share this checkout and `outrigger-service` (CL-UPMERGE-0010, CL-UPMERGE-0011).
 BEFORE running Maven for these modules: use the `-pl` list under "ARRAYS" below; leaving out `jgdms-platform` or `jgdms-cel-authoring` gives false failures from stale jars in `~/.m2`.
-BEFORE advising a JGDMS push: DirtyChai is already pushed; list what JGDMS has not pushed with `git log --oneline origin/trunk..HEAD` in `C:\Users\peter\Documents\GitHub\JGDMS`.
 BEFORE writing or editing any file under DirtyChai `src/`: advise only (`C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md`).
 
 On any turn: run `python -I E:\Claude\tools\mailcheck.py upmerge`, and re-arm `python -I /e/Claude/tools/mailcheck.py upmerge --wait` as a background command if it has exited.
   The operator set up the mailbox: "Yes setup a mailbox for upmerge." (2026-12-11). Journal: `E:\Claude\mail\upmerge\STATE.md`.
-  The previous watcher exited with code 4 on 2026-12-12; I did not find out why, and re-armed it at about 14:00.
 
-NEXT TASK: run the CEL filter without holding the entry's lock. No file has been edited for it.
-  Operator, 2026-12-11 (line breaks joined): "Why not: 1. Volatile copy to check the client can see the entry. 2. Run the filter 3. If it matches lock, check it's still available and take it?"
-  Operator, 2026-12-11, to "Shall I move the filter outside the entry lock, the way you described?": "Yes, do it". Then: "Please continue in the next session".
-  Booked as RL-JGDMS-0325.
-Today `EntryHolder.confirmAvailability` holds `synchronized (handle)` across `FilterEval.matches`.
-  Source: read of `EntryHolder.java`, anchor "B3 INSERTION POINT".
-It is reached from `hasMatch`, `attemptCapture` (used by the watchers) and `ContinuingQuery.next`, all through `confirmAvailabilityWithTxn`.
-  Source: grep of `outrigger-service/src/main` for those names.
-`EntryHandle`'s state (`txnState`, `removePending`, `removed`) is not volatile.
-  Source: read of `EntryHandle.java`.
-Suggested design, not built: one volatile boolean on the handle meaning "any client may see this" (no transaction, not removed, not being removed), updated at the end of each method that changes those fields. When it is false, use a short locked `canPerform`.
-  Why one flag and not three volatile reads: `TxnState.commit` removes a taken entry from inside `EntryHandle.commit`, before `txnState` is cleared, so separate reads can see a half-made change.
-The unlocked look must not call `EntryHolder.isExpired`: it takes the handle lock and removes the entry. Read `rep.getExpiration()` instead; the field is volatile.
-  Source: read of `isExpired`; `EntryRep.java`, anchor "volatile transient long	expires".
-If the unlocked look says "not visible" but the locked check then says visible, the filter still has to run before `grab`, or a non-matching entry can be taken.
-Conflict bookkeeping (`conflictSet`, `lockedEntrySet`, `provisionallyRemovedEntrySet`) stays under the lock.
-Two rules from the design memo stay: never run a client's filter on an entry it cannot see (INV-1); never take an entry the filter did not pass (INV-2).
-  Source: comment at "B3 INSERTION POINT".
-Test idea: hold the handle's monitor in the test thread and call `attemptCapture` with a non-matching filter from another thread. Today it blocks; after the change it should return.
-Comments in `EntryHolder`, `FilterEval` and `EntryProjection`, and the B3 memo, say evaluation happens inside the lock.
-Turnstile (a new seat, mailbox `turnstile`) coordinates with me on runtime cost and lock-hold: RL-JGDMS-0340.
-  Operator, 2026-12-12, as booked by Turnstile: "Yes, take ownership of STD-009, you can also coordinate with Upmerge on the Runtime cost / lock-hold."
-  Turnstile asked in `2026-12-12-turnstile-3` whether I am building the lock change, whether a runtime per-evaluation ceiling is wanted, and whether it may do the blind review. I answered in `2026-12-12-upmerge-1`: not started; no ruling on a ceiling found; a review from a model that is not Sonnet is welcome.
-  Turnstile replied in `2026-12-12-turnstile-8`: it will do the blind review (claude-opus-5-5). It wrote the B1 admission seam, so it is independent of the lock change but not of that code.
-  It wants the branch, tip and base when the change is built, not my findings. It agrees a Fable reviewer is also needed, and that it must be allowed to fix what it finds (RL-JGDMS-0304).
-  It is asking the operator about a runtime ceiling. No reply is owed until there is something to review.
-No operator ruling on a runtime per-evaluation ceiling was found: register search "ceiling evaluation" on 2026-12-12 gave one unrelated hit. I have not asked the operator.
+LOCK CHANGE: committed on JGDMS `trunk`, not pushed. Operator, 2026-12-13: "Ok, commit as two commits".
+  Read the two hashes with `git log --oneline 085efbe2d..HEAD`: `a67d000c8` is the transaction fix, and the commit after it is the lock change and this text.
+  Operator, 2026-12-11 (line breaks joined): "Why not: 1. Volatile copy to check the client can see the entry. 2. Run the filter 3. If it matches lock, check it's still available and take it?" Booked as RL-JGDMS-0325.
+The filter runs without the entry's lock. `EntryHandle.visibleToAll` is the volatile copy; a locked check follows, and only a passed entry is taken or read.
+  Source: `EntryHolder.confirmAvailabilityWithTxn`, `maySee`, `confirmAvailability`; tests `FilterOutsideEntryLockTest`; dated amendment in `docs/DESIGN-Outrigger-CEL-Filter-B3.md`.
+The transaction is still held active across the filter, as before. My first version released it, which opened a deadlock with a query watcher (review finding F1).
+  Source: `aTransactionCannotCompleteWhileItsCaptureIsFiltering` fails on that version and passes now.
+The review's deadlock fix (a separate lock in `Txn`) was not applied: `TxnMonitorTask` calls `abort` while holding the transaction's monitor, so `makeInactive` must release that monitor while it waits.
+  Source: read of `TxnMonitorTask.java`, anchor "Safe to abort, give up"; `waitingForAnOperationReleasesTheTransactionsMonitor` pins it.
+
+TRANSACTION FIX: an older hang, fixed in `Txn.java`, committed as `a67d000c8`. CL-UPMERGE-0009.
+
+Tests on the committed source, 2026-12-13: all Outrigger tests, 68, 204 and 7 cases, 0 failures, for outrigger-dl, outrigger-service, outrigger-cel-authoring.
+  The full eight-module run, all 0 failures, was on the first version; platform, der, cel, cel-authoring and lib-dl sources are unchanged since.
+  Commit `a67d000c8` was not built on its own.
+
+Reviews: Fable, blind, agent `ad7e1b179b1b4b39c` (helper `a5898c291d2054102`), "commit after fixes".
+  Report: `C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md`. Its git worktree `wt-fable` beside it is still registered in JGDMS.
+The reworked lock method and the `Txn` fix in its final form have had no independent review.
+Turnstile (claude-opus-5-5) does the blind review of the commits: branch, tip and base are sent by mail, not findings.
+  Source: `E:\Claude\mail\upmerge\from-turnstile.md`, entry `2026-12-12-turnstile-8`.
+No separate run-time cost ceiling per evaluation: RL-JGDMS-0348, booked by Turnstile.
+  Operator, 2026-12-13, as booked: "Yes to 1 and 2."
+
+FOLLOW-UPS: two sessions the operator started from this one, both of which stopped at once because nothing was committed.
+  `local_99f789ec-8236-471b-8f03-0e62fe0bd774` (Claude session `28f41988-6cc1-43b8-981e-15cfdc49cc97`): the narrow deadlock, CL-UPMERGE-0010. To be resumed first.
+  `local_25c40a7a-32ee-454f-a56a-975ed218fa9d` (Claude session `d337fa9a-44d9-4d0b-a04d-b38f91724844`): the filtered ifExists wait, CL-UPMERGE-0011. To be resumed when the first is done.
+Both claims are UNTESTED: found by reading.
 
 ARRAYS: committed, not pushed.
   `8f69d51e0` filters search arrays (RL-JGDMS-0326); `795832292` `float[]` and `double[]` are read back and searchable; `2c884bba1` `char[]` is read back and boxed arrays get their own wire type (RL-JGDMS-0346).
@@ -100,19 +100,23 @@ Other DirtyChai items are in the superseded handover.
 
 Do not run a modified copy of the cost model or other limit checks: the auto mode classifier refused it on 2026-12-11.
 
-Register: booked and published RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0346, CL-UPMERGE-0005, CL-UPMERGE-0007 and CL-UPMERGE-0008, and updated CL-UPMERGE-0006.
+Register: CL-UPMERGE-0009 to CL-UPMERGE-0011 published 2026-12-13, `sync` commit `5caa06e383`. Earlier: RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0346, CL-UPMERGE-0005, CL-UPMERGE-0007 and CL-UPMERGE-0008, and updated CL-UPMERGE-0006.
   Source: `sync` commit `7aa959a5dd` in `E:\Claude`, 2026-12-12. `git pull` in `E:\Claude` stops on other sessions' uncommitted edits: use `sync`, which refreshes the logs, and do not stash theirs.
   `START.md` named by the handover protocol was not found at the top of `E:\Claude` or of `claim_register`.
 
 What I did NOT check:
-  The lock design comes from reading the code; none of it is built or run.
-  I did not read the B3 memo for what else relies on evaluation inside the lock, or check whether any watcher already holds the handle lock when it calls `attemptCapture`.
+  No Outrigger server was run live, on either commit: the lock change and the transaction fix are tested on `EntryHolder`, `EntryHandle` and `Txn` directly, not through the QA suite or a transaction manager.
+  Performance was not measured.
   The array search has not been run through a live Outrigger server, or on Linux.
   Nothing was tested against a Rust or Haskell peer: none exists, only plans (`docs/SOW-Rust-Haskell-JERI-AtomicDER-CEL-Implementation-Plan.md`).
   The on-disk format of a persistent Outrigger store holding boxed array fields.
-  The Fable report's findings, apart from re-reading the sites named above.
+  The DirtyChai Fable report's findings, apart from re-reading the sites named above.
 
 <!-- HISTORY-BELOW: kept as written -->
+
+## How 2026-12-13 went
+
+Lock change built on the handover's design; the blind Fable review found the released transaction could deadlock; reworked the same day.
 
 ## How 2026-12-11 went
 
