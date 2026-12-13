@@ -27,15 +27,16 @@ import net.jini.lookup.entry.ServiceControlled;
 import java.io.InvalidObjectException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.io.IOException;
 import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -214,8 +215,11 @@ public class LookupAttributes {
 
     /**
      * Test that two entries are the same type, with the same
-     * public fields. Attribute equality is defined in terms of
+     * field values. Attribute equality is defined in terms of
      * <code>MarshalledObject.equals</code> on field values.
+     * The fields of a legacy entry are its public fields; the fields of a
+     * {@link SerialEntry @SerialEntry} entry are its wire fields
+     * (see {@link #fieldValues(Entry)}).
      * @param e1 an Entry
      * @param e2 A second Entry
      * @return true if Entries are the same type.
@@ -223,16 +227,13 @@ public class LookupAttributes {
     public static boolean equal(Entry e1, Entry e2) {
 	if (!equal(e1.getClass(), e2.getClass()))
 	    return false;
-	Field[] fields1 = getFields(e1);
-	Field[] fields2 = getFields(e2, e1, fields1);
-	try {
-	    for (int i = fields1.length; --i >= 0; ) {
-		if (!equal(fields1[i].get(e1), fields2[i].get(e2)))
-		    return false;
-	    }
-	} catch (IllegalAccessException ex) {
-	    throw new IllegalArgumentException(
-				       "unexpected IllegalAccessException");
+	Object[] vals1 = fieldValues(e1);
+	Object[] vals2 = fieldValues(e2);
+	if (vals2.length < vals1.length)
+	    throw new IllegalArgumentException("type mismatch");
+	for (int i = vals1.length; --i >= 0; ) {
+	    if (!equal(vals1[i], vals2[i]))
+		return false;
 	}
 	return true;
     }
@@ -250,10 +251,12 @@ public class LookupAttributes {
     /**
      * Test if the parameter <code>tmpl</code> is the same class as, or a
      * superclass of, the parameter <code>e</code>, and that every 
-     * non-<code>null</code> public field of <code>tmpl</code> is the
+     * non-<code>null</code> field of <code>tmpl</code> is the
      * same as the corresponding field of <code>e</code>. Attribute equality
      * is defined in terms of <code>MarshalledObject.equals</code> on
-     * field values.
+     * field values. The fields of a legacy entry are its public fields; the
+     * fields of a {@link SerialEntry @SerialEntry} entry are its wire fields
+     * (see {@link #fieldValues(Entry)}).
      * @param tmpl Entry template.
      * @param e Entry to be checked for template matching.
      * @return true if Entry matches template.
@@ -261,17 +264,14 @@ public class LookupAttributes {
     public static boolean matches(Entry tmpl, Entry e) {
 	if (!isAssignableFrom(tmpl.getClass(), e.getClass()))
 	    return false;
-	Field[] tfields = getFields(tmpl);
-	Field[] efields = getFields(e, tmpl, tfields);
-	try {
-	    for (int i = tfields.length; --i >= 0; ) {
-		Object val = tfields[i].get(tmpl);
-		if (val != null && !equal(val, efields[i].get(e)))
-		    return false;
-	    }
-	} catch (IllegalAccessException ex) {
-	    throw new IllegalArgumentException
-                                      ("unexpected IllegalAccessException");
+	Object[] tvals = fieldValues(tmpl);
+	Object[] evals = fieldValues(e);
+	if (evals.length < tvals.length)
+	    throw new IllegalArgumentException("type mismatch");
+	for (int i = tvals.length; --i >= 0; ) {
+	    Object val = tvals[i];
+	    if (val != null && !equal(val, evals[i]))
+		return false;
 	}
 	return true;
     }
@@ -426,19 +426,9 @@ public class LookupAttributes {
      */
     private static Entry updateSerialEntry(Class<?> cls, Entry base, Entry mods) {
 	try {
-	    Method entryFormMethod = cls.getMethod("entryForm");
-	    EntryWireField[] wireFields = (EntryWireField[]) entryFormMethod.invoke(null);
-
-	    // Serialize the base entry
-	    SimpleSerialPutArg basePut = new SimpleSerialPutArg(wireFields);
-	    Method serializeMethod = cls.getMethod("serialize", PutEntryArg.class, cls);
-	    serializeMethod.invoke(null, basePut, base);
-	    Map<String, Object> baseVals = basePut.map;
-
-	    // Serialize the mods entry
-	    SimpleSerialPutArg modsPut = new SimpleSerialPutArg(wireFields);
-	    serializeMethod.invoke(null, modsPut, mods);
-	    Map<String, Object> modsVals = modsPut.map;
+	    EntryWireField[] wireFields = wireForm(cls);
+	    Map<String, Object> baseVals = wireValues(cls, wireFields, base);
+	    Map<String, Object> modsVals = wireValues(cls, wireFields, mods);
 
 	    // Merge: non-null values in mods override base values
 	    for (Map.Entry<String, Object> entry : modsVals.entrySet()) {
@@ -451,12 +441,91 @@ public class LookupAttributes {
 	    return (Entry) ctor.newInstance(new SimpleSerialGetArg(baseVals));
 	} catch (InvocationTargetException ex) {
 	    Throwable cause = ex.getCause();
-	    throw new IllegalArgumentException(
-		"Exception updating @SerialEntry " + cls.getName() + ": " + cause, cause);
+	    StringBuilder msg = new StringBuilder("Exception updating @SerialEntry ");
+	    msg.append(cls.getName()).append(": ").append(cause);
+	    throw new IllegalArgumentException(msg.toString(), cause);
 	} catch (Exception ex) {
-	    throw new IllegalArgumentException(
-		"Cannot update @SerialEntry " + cls.getName(), ex);
+	    StringBuilder msg = new StringBuilder("Cannot update @SerialEntry ");
+	    msg.append(cls.getName());
+	    throw new IllegalArgumentException(msg.toString(), ex);
 	}
+    }
+
+    /**
+     * Returns the field values of an entry, in the order in which
+     * {@link #equal(Entry, Entry)} and {@link #matches(Entry, Entry)} compare
+     * them.
+     * <p>
+     * For a legacy entry these are its public non-static non-transient
+     * non-final fields (see {@link #getFields(Entry)}).
+     * <p>
+     * For a {@link SerialEntry @SerialEntry} entry, JGDMS-STD-005 defines the
+     * fields as the wire fields: each {@code @SerialEntry} class in the
+     * entry's superclass chain declares its own in {@code entryForm()}, and
+     * {@code serialize()} reads their values. They are returned superclass
+     * first, each class in {@code entryForm()} order. This does not depend on
+     * Java field visibility, so a record or any class with private fields is
+     * compared on its values and not as "no fields, always equal".
+     */
+    private static Object[] fieldValues(Entry e) {
+	Class<?> cls = e.getClass();
+	if (!cls.isAnnotationPresent(SerialEntry.class))
+	    return publicFieldValues(e);
+	List<Class<?>> levels = new ArrayList<Class<?>>();
+	for (Class<?> c = cls; c != null; c = c.getSuperclass()) {
+	    if (c.isAnnotationPresent(SerialEntry.class))
+		levels.add(0, c);
+	}
+	List<Object> vals = new ArrayList<Object>();
+	try {
+	    for (Class<?> level : levels) {
+		EntryWireField[] wireFields = wireForm(level);
+		Map<String, Object> byName = wireValues(level, wireFields, e);
+		for (EntryWireField f : wireFields)
+		    vals.add(byName.get(f.getName()));
+	    }
+	} catch (InvocationTargetException ex) {
+	    StringBuilder msg = new StringBuilder("Exception reading @SerialEntry ");
+	    msg.append(cls.getName()).append(": ").append(ex.getCause());
+	    throw new IllegalArgumentException(msg.toString(), ex.getCause());
+	} catch (Exception ex) {
+	    StringBuilder msg = new StringBuilder("Cannot read @SerialEntry ");
+	    msg.append(cls.getName());
+	    throw new IllegalArgumentException(msg.toString(), ex);
+	}
+	return vals.toArray();
+    }
+
+    /** The values of the fields listed by {@link #getFields(Entry)}. */
+    private static Object[] publicFieldValues(Entry e) {
+	Field[] fields = getFields(e);
+	Object[] vals = new Object[fields.length];
+	try {
+	    for (int i = 0; i < fields.length; i++)
+		vals[i] = fields[i].get(e);
+	} catch (IllegalAccessException ex) {
+	    throw new IllegalArgumentException(
+				       "unexpected IllegalAccessException");
+	}
+	return vals;
+    }
+
+    /** The static {@code entryForm()} of a {@code @SerialEntry} class. */
+    private static EntryWireField[] wireForm(Class<?> cls) throws Exception {
+	return (EntryWireField[]) cls.getMethod("entryForm").invoke(null);
+    }
+
+    /**
+     * Calls the static {@code serialize(PutEntryArg, T)} of the
+     * {@code @SerialEntry} class {@code cls} on {@code e}, which may be an
+     * instance of a subclass, and returns the values it put, by wire name.
+     */
+    private static Map<String, Object> wireValues(Class<?> cls,
+	    EntryWireField[] wireFields, Entry e) throws Exception
+    {
+	SimpleSerialPutArg put = new SimpleSerialPutArg(wireFields);
+	cls.getMethod("serialize", PutEntryArg.class, cls).invoke(null, put, e);
+	return put.map;
     }
 
     /** 
@@ -511,21 +580,15 @@ public class LookupAttributes {
     }
 
     /**
-     * Returns public fields, in super to subclass order, sorted
-     * alphabetically within a given class.
-     * <p>
-     * For {@link SerialEntry @SerialEntry} classes, {@code final} fields
-     * are included (they are the wire-schema fields, assigned in the
-     * deserialization constructor, so mutation via {@code Field.set()} is
-     * not expected).  For legacy entries, {@code final} fields are excluded
-     * as before.
+     * Returns the public non-static non-transient non-final fields of a
+     * legacy entry, in super to subclass order, sorted alphabetically within
+     * a given class. {@link SerialEntry @SerialEntry} entries do not use
+     * this: their fields are their wire fields, see
+     * {@link #fieldValues(Entry)}.
      */
     private static Field[] getFields(Entry e) {
-	final boolean isSerialEntry =
-		e.getClass().isAnnotationPresent(SerialEntry.class);
-	final int SKIP_MODIFIERS = isSerialEntry
-		? (Modifier.STATIC | Modifier.TRANSIENT)
-		: (Modifier.STATIC | Modifier.FINAL | Modifier.TRANSIENT);
+	final int SKIP_MODIFIERS =
+		Modifier.STATIC | Modifier.FINAL | Modifier.TRANSIENT;
 	Field[] fields = e.getClass().getFields();
 	Arrays.sort(fields, comparator);
 	int len = 0;
