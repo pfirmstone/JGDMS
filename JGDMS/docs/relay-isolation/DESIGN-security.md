@@ -145,7 +145,7 @@ rulings are proposals; nothing in them is built or tested.
 | Party | Trusted | Holds |
 |---|---|---|
 | Host (client application) | yes | caller Subjects, client constraints, the thin stub |
-| Relay (on the proxy module; since 2026-11-22 its own board in the case, K1) | yes | TLS connections, destination table, tokens, minimum constraints |
+| Relay (until 2026-11-22 on the proxy board; since then its own board in the case, K1, never on a proxy module) | yes | TLS connections, destination table, tokens, minimum constraints |
 | Signer (optional) | yes | node key |
 | Proxy JVM (on the proxy module) | no | downloaded proxy code, marshalling, the arguments the host passes in; since 2026-11-22 a plain TCP connection to the relay on its slot's own controller port; no key (K3) |
 | Service | authenticated, not trusted | wrote the proxy bytes, the codebase and every endpoint in them |
