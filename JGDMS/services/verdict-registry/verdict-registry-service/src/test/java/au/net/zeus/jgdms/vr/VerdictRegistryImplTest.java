@@ -51,6 +51,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * Unit tests for {@link VerdictRegistryImpl}.
@@ -241,7 +242,7 @@ public class VerdictRegistryImplTest {
     @Test
     public void testSubmitReportFromUnregisteredEngineIsDiscarded()
             throws Exception {
-        String hash = "ff00";
+        String hash = hash64("ff00");
         JarAnalysisReport report = buildSignedReport(
                 hash, VerdictType.COMPLIANT, new String[0],
                 new String[]{"http://example.com/a.jar"}, engineKeyPair);
@@ -260,7 +261,7 @@ public class VerdictRegistryImplTest {
         registry.registerAnalysisEngine(
                 "e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
 
-        String hash = "ff11";
+        String hash = hash64("ff11");
         JarAnalysisReport report = buildSignedReport(
                 hash, VerdictType.NON_COMPLIANT, new String[0],
                 new String[]{"http://example.com/a.jar"}, engineKeyPair);
@@ -285,7 +286,7 @@ public class VerdictRegistryImplTest {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(1024);
         KeyPair wrongKey = kpg.generateKeyPair();
-        String hash = "ff22";
+        String hash = hash64("ff22");
         JarAnalysisReport report = buildSignedReport(
                 hash, VerdictType.COMPLIANT, new String[0],
                 new String[]{"http://example.com/a.jar"}, wrongKey);
@@ -312,7 +313,7 @@ public class VerdictRegistryImplTest {
         twoRegistry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
         twoRegistry.registerAnalysisEngine("e2", engine2Key.getPublic(), SIG_ALGORITHM);
 
-        String hash = "ff33";
+        String hash = hash64("ff33");
         String[] urls = { "http://example.com/a.jar" };
 
         // First report — quorum not yet met
@@ -347,7 +348,7 @@ public class VerdictRegistryImplTest {
         twoRegistry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
         twoRegistry.registerAnalysisEngine("e2", engine2Key.getPublic(), SIG_ALGORITHM);
 
-        String hash = "ff44";
+        String hash = hash64("ff44");
         String[] urls = { "http://example.com/a.jar" };
 
         // Two COMPLIANT reports → hash quorum met
@@ -497,7 +498,7 @@ public class VerdictRegistryImplTest {
         registry.registerAnalysisEngine(
                 "e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
 
-        String hash = "aa11";
+        String hash = hash64("aa11");
         // Two declared permissions + URLs, exercising signature verification over
         // canonicalBytes().  Deliberately NOT a network permission: a
         // SocketPermission would derive INCONCLUSIVE (JGDMS proxies leave the
@@ -526,7 +527,7 @@ public class VerdictRegistryImplTest {
         registry.registerAnalysisEngine(
                 "e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
 
-        String hash = "bb22";
+        String hash = hash64("bb22");
         String url  = "http://example.com/pinning.jar";
         JarAnalysisReport report = buildSignedReport(
                 hash, VerdictType.COMPLIANT, new String[0], new String[]{url}, engineKeyPair);
@@ -549,7 +550,7 @@ public class VerdictRegistryImplTest {
         registry.registerAnalysisEngine(
                 "e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
 
-        String hash = "cc33";
+        String hash = hash64("cc33");
         String url  = "http://example.com/crash.jar";
         JarAnalysisReport report = buildSignedReport(
                 hash, VerdictType.COMPLIANT, new String[0], new String[]{url}, engineKeyPair);
@@ -575,7 +576,7 @@ public class VerdictRegistryImplTest {
         registry.registerAnalysisEngine(
                 "e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
 
-        String hash = "dd44";
+        String hash = hash64("dd44");
         String url  = "http://example.com/pending.jar";
 
         // Crash arrives first — no hash known yet for this URL → pending.
@@ -612,7 +613,7 @@ public class VerdictRegistryImplTest {
                     logDir.toString());
             boot1.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
 
-            String hash = "ee55";
+            String hash = hash64("ee55");
             String[] urls = { "http://example.com/persist.jar" };
             JarAnalysisReport report = buildSignedReport(
                     hash, VerdictType.COMPLIANT, new String[0], urls, engineKeyPair);
@@ -663,7 +664,7 @@ public class VerdictRegistryImplTest {
     public void testSubmitReportForgedProxyVerdictNonCompliantToCompliantIsDiscarded()
             throws Exception {
         registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
-        String hash = "f1f1";
+        String hash = hash64("f1f1");
         JarAnalysisReport genuine = signReport(hash, oneClass(
                 ConstrainableProxyVerdict.JAVA_SERIALIZATION,
                 Collections.<String>emptyList(), Collections.<String>emptyList()),
@@ -683,7 +684,7 @@ public class VerdictRegistryImplTest {
     public void testSubmitReportForgedProxyVerdictCompliantToNonCompliantIsDiscarded()
             throws Exception {
         registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
-        String hash = "f2f2";
+        String hash = hash64("f2f2");
         JarAnalysisReport genuine = signReport(hash, oneClass(
                 ConstrainableProxyVerdict.NA,
                 Collections.<String>emptyList(), Collections.<String>emptyList()),
@@ -701,7 +702,7 @@ public class VerdictRegistryImplTest {
     @Test
     public void testSubmitReportForgedBlockingCallPathIsDiscarded() throws Exception {
         registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
-        String hash = "f3f3";
+        String hash = hash64("f3f3");
         JarAnalysisReport genuine = signReport(hash, oneClass(
                 ConstrainableProxyVerdict.NA,
                 Collections.singletonList("a/B/c()V"), Collections.<String>emptyList()),
@@ -720,7 +721,7 @@ public class VerdictRegistryImplTest {
     @Test
     public void testSubmitReportForgedCycleParticipantsIsDiscarded() throws Exception {
         registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
-        String hash = "f4f4";
+        String hash = hash64("f4f4");
         JarAnalysisReport genuine = signReport(hash, oneClass(
                 ConstrainableProxyVerdict.NA,
                 Collections.<String>emptyList(), Collections.singletonList("a/B")),
@@ -892,7 +893,7 @@ public class VerdictRegistryImplTest {
                     logDir.toString());
             boot1.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
             boot1.submitReport("e1", buildSignedReport(
-                    "abcd", VerdictType.COMPLIANT, new String[0],
+                    hash64("abcd"), VerdictType.COMPLIANT, new String[0],
                     new String[]{"http://example.com/a.jar"}, engineKeyPair));
 
             // Corrupt the snapshot file to simulate a partially-written disk.
@@ -942,4 +943,110 @@ public class VerdictRegistryImplTest {
                 .map(java.nio.file.Path::toFile)
                 .forEach(java.io.File::delete); // best-effort; ignore failures
     }
+
+    // =========================================================================
+    // Fable review 2026-12-13 — one spelling per content hash; vote revision;
+    // a log that names a pre-rename constant
+    // =========================================================================
+
+    /** A canonical content hash: 64 lowercase hex characters, {@code seed} repeated. */
+    private static String hash64(String seed) {
+        StringBuilder sb = new StringBuilder(64);
+        while (sb.length() < 64) {
+            sb.append(seed);
+        }
+        return sb.substring(0, 64);
+    }
+
+    private static KeyPair newRsaKeyPair() throws NoSuchAlgorithmException {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(1024);
+        return kpg.generateKeyPair();
+    }
+
+    /**
+     * {@code %61} is the percent-encoding of {@code a}, and {@code Uri} decodes
+     * it.  A report that spells a condemned digest that way has its own vote
+     * state, but the URN the registry would sign for it is the URN of the
+     * condemned digest.  The registry must not sign it.
+     */
+    @Test
+    public void testPercentEncodedContentHashGetsNoVerdictForACondemnedDigest()
+            throws Exception {
+        KeyPair engine2Key = newRsaKeyPair();
+        registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
+        registry.registerAnalysisEngine("e2", engine2Key.getPublic(), SIG_ALGORITHM);
+
+        String hash = hash64("a1b2");
+        registry.submitReport("e1", buildSignedReport(
+                hash, VerdictType.NON_COMPLIANT, new String[0],
+                new String[]{"http://example.com/a.jar"}, engineKeyPair));
+        assertEquals("control: the digest is condemned",
+                VerdictType.NON_COMPLIANT, registry.getVerdictByHash(hash).getVerdict());
+
+        String alias = new StringBuilder("%61").append(hash.substring(1)).toString();
+        registry.submitReport("e2", buildSignedReport(
+                alias, VerdictType.COMPLIANT, new String[0],
+                new String[]{"http://example.com/other.jar"}, engine2Key));
+
+        RegistryVerdict aliased = registry.getVerdictByHash(alias);
+        if (aliased != null) {
+            fail(new StringBuilder("the registry signed ").append(aliased.getVerdict())
+                    .append(" for ").append(aliased.getCodebaseUrls())
+                    .append(", the URN of a digest it holds NON_COMPLIANT; signature valid: ")
+                    .append(aliased.verifySignature(registryKeyPair.getPublic(), SIG_ALGORITHM))
+                    .toString());
+        }
+        assertEquals(VerdictType.NON_COMPLIANT, registry.getVerdictByHash(hash).getVerdict());
+    }
+
+    /** Upper-case hex is a second spelling of the same digest; it gets no verdict. */
+    @Test
+    public void testUpperCaseContentHashGetsNoVerdict() throws Exception {
+        KeyPair engine2Key = newRsaKeyPair();
+        registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
+        registry.registerAnalysisEngine("e2", engine2Key.getPublic(), SIG_ALGORITHM);
+
+        String hash = hash64("c3d4");
+        registry.submitReport("e1", buildSignedReport(
+                hash, VerdictType.NON_COMPLIANT, new String[0],
+                new String[]{"http://example.com/a.jar"}, engineKeyPair));
+
+        String alias = hash.toUpperCase(java.util.Locale.ROOT);
+        registry.submitReport("e2", buildSignedReport(
+                alias, VerdictType.COMPLIANT, new String[0],
+                new String[]{"http://example.com/other.jar"}, engine2Key));
+
+        assertNull("an upper-case spelling of a condemned digest must get no verdict",
+                registry.getVerdictByHash(alias));
+        assertEquals(VerdictType.NON_COMPLIANT, registry.getVerdictByHash(hash).getVerdict());
+    }
+
+    /** A content hash that is not 64 lowercase hex characters gets no verdict. */
+    @Test
+    public void testContentHashThatIsNotASha256HexDigestGetsNoVerdict()
+            throws Exception {
+        registry.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
+        String good = hash64("e5f6");
+        String[] bad = {
+            "ff00",                                             // too short
+            new StringBuilder(good).append("00").toString(),    // too long
+            new StringBuilder(good.substring(1)).append('g').toString(), // not hex
+            new StringBuilder(good.substring(1)).append(' ').toString()  // not hex
+        };
+        for (String contentHash : bad) {
+            registry.submitReport("e1", buildSignedReport(
+                    contentHash, VerdictType.COMPLIANT, new String[0],
+                    new String[]{"http://example.com/a.jar"}, engineKeyPair));
+            assertNull(new StringBuilder("no verdict for content hash '")
+                    .append(contentHash).append('\'').toString(),
+                    registry.getVerdictByHash(contentHash));
+        }
+        // Control: the same engine and report shape with a canonical hash.
+        registry.submitReport("e1", buildSignedReport(
+                good, VerdictType.COMPLIANT, new String[0],
+                new String[]{"http://example.com/a.jar"}, engineKeyPair));
+        assertEquals(VerdictType.COMPLIANT, registry.getVerdictByHash(good).getVerdict());
+    }
+
 }

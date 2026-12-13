@@ -767,6 +767,12 @@ public class VerdictRegistryImpl implements VerdictRegistry {
         }
 
         String   contentHash  = report.getContentHash();
+        if (!isCanonicalContentHash(contentHash)) {
+            logger.log(Level.WARNING,
+                    "Discarding report from engine {0}: content hash is not 64 lowercase hex characters: {1}",
+                    new Object[]{engineId, contentHash});
+            return;
+        }
         String[] reportUrls   = report.getCodebaseUrls();
         VerdictType derived   = report.deriveVerdictType();
 
@@ -1089,11 +1095,71 @@ public class VerdictRegistryImpl implements VerdictRegistry {
     }
 
     /**
+     * Whether {@code contentHash} is spelled the one way this registry keys
+     * and signs a SHA-256 digest: exactly 64 characters, each {@code 0-9} or
+     * {@code a-f}.  This is the form the client computes
+     * ({@code PreferredProxyCodebaseProvider.computeJarHash}).
+     *
+     * <p>Why (Fable review, 2026-12-13, of branch verdict-rename-2026-11-29 at
+     * fed5f084a).  The vote state, the permanent NON_COMPLIANT flag and the
+     * published verdict are keyed by the report's content-hash string, and the
+     * signed name is {@code new Uri("urn:sha256:" + contentHash)}.  A second
+     * spelling of a digest is therefore a second key that no condemnation of
+     * the first reaches, and the verdict signed for it can still name the
+     * first:
+     * <ul>
+     *   <li>{@code Uri(String)} decodes a percent-encoded unreserved character
+     *       ({@code URIEncoderDecoder.decodeUnreserved}), so a report for
+     *       {@code %61...} was signed as {@code urn:sha256:a...}.  Measured
+     *       before this check
+     *       ({@code testPercentEncodedContentHashGetsNoVerdictForACondemnedDigest}):
+     *       the registry signed COMPLIANT, signature valid, for the URN of a
+     *       digest it held NON_COMPLIANT.  A read replica files a verdict
+     *       under the hash in its URN
+     *       ({@code ReadReplicaVerdictRegistry.storeVerdict}; read, not run),
+     *       so there it would replace the condemnation.</li>
+     *   <li>upper-case hex is a different key here, and the client's
+     *       {@code bindsContentHash} compares hex case-insensitively, so a
+     *       verdict for {@code urn:sha256:ABC...} binds the jar whose digest
+     *       is {@code abc...}.</li>
+     * </ul>
+     * Rejected alternative: lower-casing or decoding the reported hash and
+     * accepting it.  A canonical form is kept by refusing the other
+     * spellings, not by repairing them (JGDMS board guidance G1).
+     *
+     * @param contentHash the content hash named by an engine report; may be
+     *                    {@code null}
+     * @return {@code true} only for 64 lowercase hex characters
+     */
+    static boolean isCanonicalContentHash(String contentHash) {
+        if (contentHash == null || contentHash.length() != 64) {
+            return false;
+        }
+        for (int i = 0; i < 64; i++) {
+            char c = contentHash.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Issues a hash-keyed {@link RegistryVerdict} for the given content hash.
      * The verdict uses a synthetic {@code urn:sha256:<hash>} URI as the single
-     * codebase URL, which is a valid RFC 3986 URN.
+     * codebase URL, which is a valid RFC 3986 URN.  Returns {@code null}, and
+     * signs nothing, for a content hash that is not
+     * {@linkplain #isCanonicalContentHash canonical}.
      */
     private RegistryVerdict issueHashVerdict(String contentHash, VerdictType type) {
+        if (!isCanonicalContentHash(contentHash)) {
+            // Reached only from state that predates the check in submitReport
+            // (a recovered log): such a key is never signed.
+            logger.log(Level.SEVERE,
+                    "Refusing to sign a verdict for a content hash that is not 64 lowercase hex characters: {0}",
+                    contentHash);
+            return null;
+        }
         try {
             Uri urn = new Uri(new StringBuilder()
                     .append("urn:sha256:").append(contentHash).toString());
