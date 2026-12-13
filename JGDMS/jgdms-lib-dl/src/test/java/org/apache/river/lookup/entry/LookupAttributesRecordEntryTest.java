@@ -411,6 +411,49 @@ public class LookupAttributesRecordEntryTest {
         assertTrue(LookupAttributes.matches(new WithFinal("v", "f1"), new WithFinal("v", "f2")));
     }
 
+    // ── check(): the exception texts (built with StringBuilder, unchanged) ──
+
+    static class NotPublicEntry extends AbstractEntry {
+        public NotPublicEntry() {}
+    }
+
+    /** Legacy entry with a primitive public non-final field. */
+    public static class PrimitiveEntry extends AbstractEntry {
+        public int count;
+
+        public PrimitiveEntry() {}
+    }
+
+    /** Legacy entry with no public no-arg constructor. */
+    public static class NoDefaultCtorEntry extends AbstractEntry {
+        public String s;
+
+        public NoDefaultCtorEntry(String s) {
+            this.s = s;
+        }
+    }
+
+    private static String checkMessage(Entry e) {
+        try {
+            LookupAttributes.check(arr(e), false);
+        } catch (IllegalArgumentException ex) {
+            return ex.getMessage();
+        }
+        fail("check accepted " + e.getClass().getName());
+        return null;
+    }
+
+    @Test
+    public void checkMessagesNameTheClassAndTheProblem() {
+        assertEquals("entry class " + NotPublicEntry.class.getName() + " is not public",
+                checkMessage(new NotPublicEntry()));
+        assertEquals("entry class " + PrimitiveEntry.class.getName() + " has a primitive field",
+                checkMessage(new PrimitiveEntry()));
+        assertEquals("entry class " + NoDefaultCtorEntry.class.getName()
+                + " does not have a public no-arg constructor",
+                checkMessage(new NoDefaultCtorEntry("x")));
+    }
+
     // ── a real record (needs a JDK that compiles records) ──────────────────
 
     private static final String REC_SOURCE = new StringBuilder()
