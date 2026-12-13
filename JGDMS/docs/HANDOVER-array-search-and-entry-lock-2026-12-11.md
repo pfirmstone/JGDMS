@@ -1,61 +1,54 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
-GOVERNING STATE: E:\Claude\claim_register\rulings\JGDMS\INDEX.md  (RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0333, RL-JGDMS-0340, RL-JGDMS-0346, RL-JGDMS-0348); E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0024 to RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0011)
+GOVERNING STATE: E:\Claude\claim_register\rulings\JGDMS\INDEX.md  (RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0333, RL-JGDMS-0340, RL-JGDMS-0346, RL-JGDMS-0348); E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0024 to RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0012); E:\Claude\claim_register\hypotheses\TURNSTILE\INDEX.md  (CL-TURNSTILE-0004)
 LATEST ADDENDUM: none
 SUPERSEDED BY: none
-FASTEST-AGEING SECTION: "CURRENT STATE" - two follow-up sessions on this checkout, unpushed JGDMS commits, and the DirtyChai linker-permission advice
-BOUNDED BY: C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\DESIGN-Outrigger-CEL-Filter-B3.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\JGDMS-STD-011-CEL-Filter-Expression-Format-v0.1-DRAFT.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-11-array-fields\REVIEW.md; C:\Users\peter\Documents\DirtyChai-reviews\2026-12-11-target-layout\REVIEW.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md; C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md
+FASTEST-AGEING SECTION: "CURRENT STATE" - Turnstile's review findings, one follow-up session on this checkout, unpushed commits, and the DirtyChai linker-permission advice
+BOUNDED BY: C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\DESIGN-Outrigger-CEL-Filter-B3.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\JGDMS-STD-011-CEL-Filter-Expression-Format-v0.1-DRAFT.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-11-array-fields\REVIEW.md; C:\Users\peter\Documents\DirtyChai-reviews\2026-12-11-target-layout\REVIEW.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md; J:\turnstile-2026-12-13\lockrev\opus\REVIEW.md; J:\turnstile-2026-12-13\lockrev\fable\REVIEW.md; C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md
 JOURNAL: E:\Claude\mail\upmerge\STATE.md
 -->
 
-# Handover: filter outside the entry lock committed; two follow-ups running; DirtyChai advice open, 2026-12-13
+# Handover: lock change and deadlock fix committed; Turnstile review findings open; DirtyChai linker fix open, 2026-12-13
 
 Author: Claude (claude-sonnet-5-5), session "Authorization changes in upstream merge", mailbox nickname `upmerge`.
 It supersedes `HANDOVER-cel-cost-and-native-memory-2026-12-10.md` (same folder) for current state.
 
 ## CURRENT STATE
 
-AS-OF: 2026-12-13 14:10
+AS-OF: 2026-12-13 16:40
 
 TRIGGERS:
-BEFORE releasing the transaction across a filter: read CL-UPMERGE-0010 and the comment on `confirmAvailabilityWithTxn`; it deadlocks.
-BEFORE applying a patch from the 2026-12-13 review: do not apply `fix-1` or `all-fixes-and-tests.patch`; `fix-1` adds a deadlock (`C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md`).
-BEFORE letting both follow-up sessions work: run one at a time, they share this checkout and `outrigger-service` (CL-UPMERGE-0010, CL-UPMERGE-0011).
+BEFORE changing the take path or `completeTake`: read CL-TURNSTILE-0004 (`show CL-TURNSTILE-0004`).
+BEFORE applying a review patch: not `fix-1` or `all-fixes-and-tests.patch` of the 2026-12-13 review (`fix-1` adds a deadlock, `C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md`); Turnstile's `J:\turnstile-2026-12-13\lockrev\fable\fix-02.patch` is unreviewed.
+BEFORE editing `outrigger-service`: check the ifExists session is idle; it writes in this checkout (CL-UPMERGE-0011).
 BEFORE running Maven for these modules: use the `-pl` list under "ARRAYS" below; leaving out `jgdms-platform` or `jgdms-cel-authoring` gives false failures from stale jars in `~/.m2`.
 BEFORE writing or editing any file under DirtyChai `src/`: advise only (`C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md`).
 
 On any turn: run `python -I E:\Claude\tools\mailcheck.py upmerge`, and re-arm `python -I /e/Claude/tools/mailcheck.py upmerge --wait` as a background command if it has exited.
   The operator set up the mailbox: "Yes setup a mailbox for upmerge." (2026-12-11). Journal: `E:\Claude\mail\upmerge\STATE.md`.
 
-LOCK CHANGE: committed on JGDMS `trunk`, not pushed. Operator, 2026-12-13: "Ok, commit as two commits".
-  Read the two hashes with `git log --oneline 085efbe2d..HEAD`: `a67d000c8` is the transaction fix, and the commit after it is the lock change and this text.
-  Operator, 2026-12-11 (line breaks joined): "Why not: 1. Volatile copy to check the client can see the entry. 2. Run the filter 3. If it matches lock, check it's still available and take it?" Booked as RL-JGDMS-0325.
-The filter runs without the entry's lock. `EntryHandle.visibleToAll` is the volatile copy; a locked check follows, and only a passed entry is taken or read.
-  Source: `EntryHolder.confirmAvailabilityWithTxn`, `maySee`, `confirmAvailability`; tests `FilterOutsideEntryLockTest`; dated amendment in `docs/DESIGN-Outrigger-CEL-Filter-B3.md`.
-The transaction is still held active across the filter, as before. My first version released it, which opened a deadlock with a query watcher (review finding F1).
-  Source: `aTransactionCannotCompleteWhileItsCaptureIsFiltering` fails on that version and passes now.
-The review's deadlock fix (a separate lock in `Txn`) was not applied: `TxnMonitorTask` calls `abort` while holding the transaction's monitor, so `makeInactive` must release that monitor while it waits.
-  Source: read of `TxnMonitorTask.java`, anchor "Safe to abort, give up"; `waitingForAnOperationReleasesTheTransactionsMonitor` pins it.
+COMMITTED on JGDMS `trunk`: the lock change and two transaction fixes. See `git log --oneline 085efbe2d..HEAD`; other sessions commit relay-isolation documents there too.
+  `a67d000c8` transaction hang (CL-UPMERGE-0009); `4e2565309` filter outside the entry lock (RL-JGDMS-0325); the commit that adds this text, the completion deadlock (CL-UPMERGE-0010).
+  Operator, 2026-12-13: "Ok, commit as two commits", then "Commit the deadlock fix."
+  `a67d000c8` and `4e2565309` were on `origin/trunk` on 2026-12-13; check with `git log --oneline origin/trunk..HEAD`.
 
-TRANSACTION FIX: an older hang, fixed in `Txn.java`, committed as `a67d000c8`. CL-UPMERGE-0009.
+Deadlock fix: the holds on a transaction have their own lock, and `makeInactive` still releases the transaction's monitor while it waits.
+  Made by session `local_99f789ec-8236-471b-8f03-0e62fe0bd774` (Claude session `28f41988-6cc1-43b8-981e-15cfdc49cc97`); its Opus review found no defect, and one later test edit was not re-reviewed.
+  I ran `TxnCompletionDeadlockTest`, `TxnStateChangeTest` and `FilterOutsideEntryLockTest`: 30 pass, 9 fail with the old `Txn.java`. That session reports all Outrigger tests passing: 215, 68 and 7.
 
-Tests on the committed source, 2026-12-13: all Outrigger tests, 68, 204 and 7 cases, 0 failures, for outrigger-dl, outrigger-service, outrigger-cel-authoring.
-  The full eight-module run, all 0 failures, was on the first version; platform, der, cel, cel-authoring and lib-dl sources are unchanged since.
-  Commit `a67d000c8` was not built on its own.
+NEXT TASK: Turnstile's review of `a67d000c8` and `4e2565309`, both reviewers "MERGE-WITH-FIXES". Nothing of it is fixed, and the operator has not yet asked for it.
+  Source: `E:\Claude\mail\upmerge\from-turnstile.md`, entry `2026-12-13-turnstile-13`.
+1. MEDIUM, fix first: a take can be consumed by the commit while the client is told it failed, and returns after a restart. CL-TURNSTILE-0004.
+  Turnstile suggests one hold from capture until `takeOp` is logged, keeping the `Txn` fix.
+2. Their Fable reviewer wrote its own deadlock fix, `fix-02.patch`; compare it with ours. It asks whether to run the cross-model reviews of its patches.
+3. Test gaps: no test for an entry removed outright while the filter runs (Opus M10); Fable M07 (test in `lockrev\fable\fix-01.patch`); `theFilterNeverRunsOnAnEntryTheClientCannotSee` failed 1 of 2 full runs, perhaps from the shared `FilterAdmission.EVALUATED` counter.
 
-Reviews: Fable, blind, agent `ad7e1b179b1b4b39c` (helper `a5898c291d2054102`), "commit after fixes".
-  Report: `C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md`. Its git worktree `wt-fable` beside it is still registered in JGDMS.
-The reworked lock method and the `Txn` fix in its final form have had no independent review.
-Turnstile (claude-opus-5-5) does the blind review of the commits: branch, tip and base are sent by mail, not findings.
-  Source: `E:\Claude\mail\upmerge\from-turnstile.md`, entry `2026-12-12-turnstile-8`.
-No separate run-time cost ceiling per evaluation: RL-JGDMS-0348, booked by Turnstile.
-  Operator, 2026-12-13, as booked: "Yes to 1 and 2."
+FOLLOW-UPS:
+`local_25c40a7a-32ee-454f-a56a-975ed218fa9d` (Claude session `d337fa9a-44d9-4d0b-a04d-b38f91724844`): the filtered ifExists wait, CL-UPMERGE-0011. Resumed after this commit; do not commit its work unless the operator asks.
+A transaction monitor may abort a transaction that just voted prepared: CL-UPMERGE-0012, not run. The deadlock session proposed it as a task; not started.
 
-FOLLOW-UPS: two sessions the operator started from this one, both of which stopped at once because nothing was committed.
-  `local_99f789ec-8236-471b-8f03-0e62fe0bd774` (Claude session `28f41988-6cc1-43b8-981e-15cfdc49cc97`): the narrow deadlock, CL-UPMERGE-0010. To be resumed first.
-  `local_25c40a7a-32ee-454f-a56a-975ed218fa9d` (Claude session `d337fa9a-44d9-4d0b-a04d-b38f91724844`): the filtered ifExists wait, CL-UPMERGE-0011. To be resumed when the first is done.
-Both claims are UNTESTED: found by reading.
+No separate run-time cost ceiling per evaluation: RL-JGDMS-0348, booked by Turnstile. Operator, 2026-12-13, as booked: "Yes to 1 and 2."
 
-ARRAYS: committed, not pushed.
+ARRAYS: committed.
   `8f69d51e0` filters search arrays (RL-JGDMS-0326); `795832292` `float[]` and `double[]` are read back and searchable; `2c884bba1` `char[]` is read back and boxed arrays get their own wire type (RL-JGDMS-0346).
   Operator, 2026-12-11, to "Shall I give boxed arrays like Integer[] their own wire type so they work?": "Yes, fix them". To "Shall I rename the boxed array types to a neutral form like array:nullable:int?": "Yes, rename them".
 Filters search `boolean[]`, `short[]`, `int[]`, `long[]`, `float[]`, `double[]`, `String[]` and the boxed forms (`array:nullable:boolean`, `short`, `int`, `long`, `float`, `double`), of up to 4,096 elements. A float element is widened to double, so `0.1 in readings` does not match a stored `0.1f`.
@@ -87,25 +80,22 @@ The cost model draft is undecided: a linear-time `contains`, and a cheaper charg
 The three silent-fallback fixes are not started: CL-UPMERGE-0001, CL-UPMERGE-0002, CL-UPMERGE-0003.
   `docs/FIX-LIST-silent-fallbacks-2026-12-10.md`.
 
-DirtyChai: `trunk` matches `origin/trunk` (the operator pushed; no "ahead" in `git status -sb` at 2026-12-12 13:55). Four editor `.TMP` files are untracked: do not commit them.
-The scheduled blind Fable review ran: session `local_2908b940-bf99-42c8-9ffd-f3bf42b9cd29`, "Fable security review: DirtyChai native memory fix", finished 2026-12-11 15:46.
-  Report: `C:\Users\peter\Documents\DirtyChai-reviews\2026-12-11-target-layout\REVIEW.md`. Its verdict was safe to push, from reading the source only; nothing was run.
-  Its findings are not repeated here: this file is pushed to a public repository.
-Open, asked by the operator on 2026-12-12: "Lets fix them now." It refers to finding 1 of that report.
-  DirtyChai production source is human-written, so I advise and may write a Zone T test; I gave the exact change per site in chat. I re-read the sites it names on 2026-12-12 and they matched.
-  The Zone T test is written and untracked: `test/jdk/ai/java/lang/foreign/DowncallBufferPermissionNotViralTest.java` in DirtyChai. The operator commits it with the change; AI writes no DirtyChai commit message.
-  Windows x64, installed image, 2026-12-12: 6 of 11 checks on the unmodified image, 11 of 11 with a scratch variant of the change, 8 of 11 with the permission checks deleted (the controls fail). Linux not run.
-  Nothing under DirtyChai `src/` was edited. The scratch variants are in the session scratchpad and are not offered as a patch.
+DirtyChai: the Zone T test is committed, `d59d0bdceef` (operator), one commit ahead of `origin/trunk` on 2026-12-13. Four editor `.TMP` files are untracked: do not commit them.
+The test fails until the linker change is made; nothing under `src/` changed in that commit.
+  Test: `test/jdk/ai/java/lang/foreign/DowncallBufferPermissionNotViralTest.java`. Windows x64, installed image, 2026-12-12: 6 of 11 unmodified, 11 of 11 with a scratch variant, 8 of 11 with the permission checks deleted. Linux not run.
+  Operator, 2026-12-12: "Lets fix them now." It refers to finding 1 of the report below; DirtyChai production source is human-written, so I gave the exact change per site in chat.
+  Report: `C:\Users\peter\Documents\DirtyChai-reviews\2026-12-11-target-layout\REVIEW.md` (Fable, "safe to push" from reading only). Its findings are not repeated here: this file is pushed to a public repository.
 Other DirtyChai items are in the superseded handover.
 
 Do not run a modified copy of the cost model or other limit checks: the auto mode classifier refused it on 2026-12-11.
 
-Register: CL-UPMERGE-0009 to CL-UPMERGE-0011 published 2026-12-13, `sync` commit `5caa06e383`. Earlier: RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0346, CL-UPMERGE-0005, CL-UPMERGE-0007 and CL-UPMERGE-0008, and updated CL-UPMERGE-0006.
+Register: CL-UPMERGE-0009 to CL-UPMERGE-0012 published 2026-12-13, `sync` commit `9164789a32` last. Earlier: RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0346, CL-UPMERGE-0005, CL-UPMERGE-0007 and CL-UPMERGE-0008, and updated CL-UPMERGE-0006.
   Source: `sync` commit `7aa959a5dd` in `E:\Claude`, 2026-12-12. `git pull` in `E:\Claude` stops on other sessions' uncommitted edits: use `sync`, which refreshes the logs, and do not stash theirs.
   `START.md` named by the handover protocol was not found at the top of `E:\Claude` or of `claim_register`.
 
 What I did NOT check:
-  No Outrigger server was run live, on either commit: the lock change and the transaction fix are tested on `EntryHolder`, `EntryHandle` and `Txn` directly, not through the QA suite or a transaction manager.
+  Turnstile's two review files and patches: not read; only its mail and CL-TURNSTILE-0004.
+  No Outrigger server was run live: the lock change and the transaction fix are tested on `EntryHolder`, `EntryHandle` and `Txn` directly, not through the QA suite or a transaction manager.
   Performance was not measured.
   The array search has not been run through a live Outrigger server, or on Linux.
   Nothing was tested against a Rust or Haskell peer: none exists, only plans (`docs/SOW-Rust-Haskell-JERI-AtomicDER-CEL-Implementation-Plan.md`).
