@@ -49,20 +49,21 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
  *
  * <p><strong>Deriving a {@link VerdictType} from a report.</strong>
  * The {@link VerdictRegistry} derives the aggregate {@link VerdictType} from
- * the submitted report via {@link #deriveVerdictType()}.  The mapping is:
+ * the submitted report via {@link #deriveVerdictType()}.  The rules, their
+ * precedence and the signals that are recorded but not yet aggregated are
+ * stated in that method's javadoc, which is the single statement of the
+ * mapping.  In outline, as built:
  * <ul>
- *   <li>Any {@link ClinitVerdict#BLOCKING}, {@link ClinitVerdict#CYCLE},
- *       or {@link ClinitVerdict#BLOCKING_DECLARED}
- *       result → {@link VerdictType#NON_COMPLIANT}</li>
- *   <li>Any {@link AtomicSerialVerdict} violation
- *       ({@code MISSING_CONSTRUCTOR}, {@code VALIDATION_ORDER},
- *       {@code MISSING_SERIAL_FORM}, {@code MISSING_SERIALIZE},
- *       {@code UNTYPED_GET}) → {@link VerdictType#NON_COMPLIANT}</li>
- *   <li>Any {@link ClinitVerdict#NATIVE_OPACITY} or
- *       {@link AtomicSerialVerdict#NOT_ANNOTATED} → {@link VerdictType#INCONCLUSIVE}</li>
- *   <li>All results {@link ClinitVerdict#CLEAN} and
- *       ({@link AtomicSerialVerdict#COMPLIANT} or
- *       {@link AtomicSerialVerdict#NA}) → {@link VerdictType#COMPLIANT}</li>
+ *   <li>a blocking, cyclic or declared-blocking class initialiser, an
+ *       {@link AtomicSerialVerdict} violation, or a
+ *       {@link ConstrainableProxyVerdict#JAVA_SERIALIZATION} proxy
+ *       → {@link VerdictType#NON_COMPLIANT};</li>
+ *   <li>otherwise a {@link ClinitVerdict#NATIVE_OPACITY},
+ *       {@link ClinitVerdict#BLOCKING_GUARDED} or
+ *       {@link AtomicSerialVerdict#NOT_ANNOTATED} class, or a
+ *       {@link java.net.SocketPermission} in {@code META-INF/PERMISSIONS.LIST}
+ *       → {@link VerdictType#INCONCLUSIVE};</li>
+ *   <li>otherwise → {@link VerdictType#COMPLIANT}.</li>
  * </ul>
  *
  * <p>Note: this report is submitted to the {@link VerdictRegistry} via

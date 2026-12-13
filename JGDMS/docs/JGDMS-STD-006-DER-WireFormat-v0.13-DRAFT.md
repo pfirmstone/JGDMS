@@ -1456,9 +1456,13 @@ After the migration window, JOSS is removed from the wire entirely:
 
 - New and migrated deployments are DER-only; there is no `WireFormat.JAVA` negotiation to
   attack.
-- The SCAP `AtomicSerialComplianceVisitor` already flags non-`@AtomicSerial` classes as
-  `NON_COMPLIANT` — precisely the classes that cannot ride the DER path — so the deprecation
-  pressure and the safety pipeline point the same way.
+- The SCAP `AtomicSerialComplianceVisitor` is intended to flag non-`@AtomicSerial`
+  classes as `NON_COMPLIANT` — precisely the classes that cannot ride the DER path — so the
+  deprecation pressure and the safety pipeline point the same way. **Note (2026-12-13, as
+  built; gap):** it does not yet. A `Serializable` class without `@AtomicSerial` and without a
+  `GetArg` constructor receives `AtomicSerialVerdict.NA`, and the jar can derive `COMPLIANT`.
+  RL-JGDMS-0358 requires the analysis to flag such classes, on the fail-closed branch; until
+  that lands, do not rely on the SCAP verdict to exclude them.
 - The Atomic-JOSS engine is retained **read-only** solely to migrate 3.X-persisted state
   (JOSS-atomic streams, recognised by their `0xAC 0xED` magic vs DER's `0x30`). It belongs in
   a **one-shot offline migrator**, not the network-facing runtime, so the JOSS grammar parser
@@ -1931,8 +1935,8 @@ item 22.
 **`VerdictType` constants (RL-JGDMS-0271, 2026-11-29).** The constants are `COMPLIANT`,
 `NON_COMPLIANT` and `INCONCLUSIVE`. They replace `SAFE`, `DANGEROUS` and `INCONCLUSIVE`.
 The rename was made before the 1.0 freeze and carries no alias, because the constant name
-is what `RegistryVerdict.verdict` carries and signs (§7.4.1). Source at trunk `672ad0b5d` or
-earlier, including `66ab63b67` (the pin of the "As built" paragraph below), uses the old
+is what `RegistryVerdict.verdict` carries and signs (§7.4.1). Source before the verdict-rename
+merge into trunk, including `66ab63b67` (the pin of the "As built" paragraph below), uses the old
 names. RL-JGDMS-0271 rules that a condemnation of a digest is a separate state and not a
 `VerdictType` value. As built, a condemnation (crash report, pinning report or URL
 condemnation) is still published as `NON_COMPLIANT`; naming and modelling the separate state
