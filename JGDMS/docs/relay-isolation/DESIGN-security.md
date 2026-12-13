@@ -1,5 +1,7 @@
 # Relay isolation: security design
 
+This document describes **system isolation** (RL-JGDMS-0338), formerly called the proxy board design.
+
 Written by the design session (Claude Fable 5.2) on 2026-11-16 for the implementing agent
 and the operator. It records what a hostile smart proxy can still attempt once it runs in
 its own JVM behind the relay, and the requirements that follow. Nothing here has been built
@@ -143,9 +145,9 @@ rulings are proposals; nothing in them is built or tested.
 | Party | Trusted | Holds |
 |---|---|---|
 | Host (client application) | yes | caller Subjects, client constraints, the thin stub |
-| Relay (on the proxy board; since 2026-11-22 its own board in the case, K1) | yes | TLS connections, destination table, tokens, minimum constraints |
+| Relay (on the proxy module; since 2026-11-22 its own board in the case, K1) | yes | TLS connections, destination table, tokens, minimum constraints |
 | Signer (optional) | yes | node key |
-| Proxy JVM (on the proxy board) | no | downloaded proxy code, marshalling, the arguments the host passes in; since 2026-11-22 a plain TCP connection to the relay on its slot's own controller port; no key (K3) |
+| Proxy JVM (on the proxy module) | no | downloaded proxy code, marshalling, the arguments the host passes in; since 2026-11-22 a plain TCP connection to the relay on its slot's own controller port; no key (K3) |
 | Service | authenticated, not trusted | wrote the proxy bytes, the codebase and every endpoint in them |
 
 The proxy JVM's only channel out is its connection to the relay: a Unix socket while the
@@ -278,7 +280,7 @@ deserializes them, so the proxy never holds a host or port (RL-JGDMS-0083, RL-JG
   CPU-heavy, so scale-out under load should be capped or pre-warmed. To be measured on
   the board.
 - **R16d. Scaling rule** (RL-JGDMS-0103). A saturated single core calls for a second
-  process on the same board; saturated network connections call for another proxy board.
+  process on the same board; saturated network connections call for another proxy module.
   Design-session additions (proposals): a full per-instance queue with an idle core is
   treated like a saturated core (second process); exhausted board memory or all cores
   busy is treated like saturated network (another board). The host therefore needs, per
@@ -695,7 +697,7 @@ Still open after these rulings: who fetches the codebase (C2); the pooling key (
 Proposed: the relay replaces the trusted host inside the rack case drawn in "Proxy host
 board layouts" (sheets of 2026-11-15, variant V2), and the hosts move to racks of their
 own. The case then holds everything that runs other people's code and the one component
-that speaks for it; nothing from a proxy board leaves the case. Operator statements are
+that speaks for it; nothing from a proxy module leaves the case. Operator statements are
 quoted below; the firm ones are RL-JGDMS-0208, -0209, -0211, -0214, -0215, -0217, -0219,
 -0220, -0223 to -0230, -0234 and -0236 to -0240 (-0210, -0212, -0213, -0216, -0218, -0221,
 -0222, -0231, -0232, -0233 and -0235 were ruled and later replaced); everything else is a
@@ -724,7 +726,7 @@ Operator statements, 2026-11-22:
   case floor. Each card carries two SMARC i.MX 95 modules mounted directly on it, one on
   each face: the front module on one face near the front of the card, the rear module on
   the other face near the rear, so their connectors are never back to back. A "proxy
-  board" elsewhere in this document is now one such module with its share of its card. The
+  board" (now "proxy module") elsewhere in this document is one such module with its share of its card. The
   caddies, row boards and row switches of the earlier layouts are gone; the 2026-11-15 and
   2026-11-22 drawings in the repository show them.
   - Orientation (RL-JGDMS-0220): each module stands with its 82 mm side vertical, so the
@@ -1589,12 +1591,14 @@ Open points added by this section:
 
 Added by the ATOMICDER coordinator (sole writer, RL-JGDMS-0263).
 
-| | Process isolation (RL-JGDMS-0268) | System isolation (RL-JGDMS-0269) |
+| | Process isolation (RL-JGDMS-0268) | System isolation (RL-JGDMS-0338, replacing RL-JGDMS-0269) |
 |---|---|---|
-| Where the code runs | A separate JVM process on the client's own host | A separate proxy module (another machine or VM), reached through the relay |
+| Where the code runs | A separate JVM process on the client's own host | A separate physical machine (the proxy module) hosting proxies of one SPIFFE trust domain, reached through the relay over an unshared private network with no switch; a VM alone is not sufficient (RL-JGDMS-0338) |
 | Guards against | Faults in trusted code: crash, hang, incompatible class changes; keeps trusted peers apart | Malicious code |
 | Identity | Its own uid per SPIFFE ID (RL-JGDMS-0250); AOT archive per uid (RL-JGDMS-0257) | No SVID or key on the module (RL-JGDMS-0113); fixed launcher instructions only (RL-JGDMS-0262) |
 | Chosen by | The client's ProxyIsolation constraint, isolated by default | Policy: untrusted or third-party code always |
 | Owner | SubProcessLauncher | This relay-isolation design |
 
 Process isolation is not a defence against malicious code. SCAP verdicts target developer error; malicious code is the job of system isolation (RL-JGDMS-0270).
+
+Revised 2026-12-13 (the System isolation column, RL-JGDMS-0338 and -0339): the relay's timers, fixed-size frames and fail-closed slots defeat link timing leaks. JGDMS neither requires nor provides a VM on the proxy module; whether to add one is left to downstream deployers, and a deployer's VM is never a substitute for the separate physical machine.
