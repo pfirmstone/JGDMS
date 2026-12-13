@@ -25,7 +25,9 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.rmi.RemoteException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Iterator;
 import java.util.Collections;
 import java.util.logging.Level;
@@ -131,6 +133,18 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
      */
     private boolean stateChangeWaiting = false;
 
+    /**
+     * The threads that hold this transaction active, each with its number
+     * of holds; guarded by this. <code>allowStateChange</code> is called
+     * in a finally block whether or not the <code>ensureActive</code>
+     * before it succeeded, and this is how it tells which. It used to tell
+     * from <code>stateChangeWaiting</code>: once a state change was
+     * waiting, an operation in progress no longer released its hold, and
+     * <code>makeInactive</code> never returned.
+     */
+    private final Map<Thread, Integer> holders =
+	new HashMap<Thread, Integer>();
+
     /** Logger for logging transaction related information */
     private static final Logger logger = 
 	Logger.getLogger(OutriggerServerImpl.txnLoggerName);
@@ -196,7 +210,14 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
      * is not active or a state change is pending.  
      */
     synchronized void ensureActive() throws CannotJoinException {
-	if (state != ACTIVE || stateChangeWaiting) {
+	final Thread me = Thread.currentThread();
+	final Integer held = holders.get(me);
+	/* A thread that already holds this transaction active may hold it
+	 * again even with a state change waiting. The change is waiting for
+	 * that thread, and were the inner call refused, the allowStateChange
+	 * paired with it would release the outer hold.
+	 */
+	if (held == null && (state != ACTIVE || stateChangeWaiting)) {
 	    final String msg = "transaction mgr:" + tr + ", id:" + trId +
 		" not active, in state " + TxnConstants.getName(state);
 	    final CannotJoinException e = new CannotJoinException(msg);
@@ -204,19 +225,26 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
 	    throw e; 
 	}
 	assert stateReaders >= 0;
+	holders.put(me, Integer.valueOf(held == null ? 1 : held.intValue() + 1));
 	stateReaders++;
     }
 
     /**
      * Release the read lock created by an <code>ensureActive</code>
-     * call. Does nothing if the transaction is not active or there is
-     * a state change pending and thus is safe to call even if the
+     * call made by this thread. Does nothing if this thread holds no
+     * such lock and thus is safe to call even if the
      * corresponding <code>ensureActive</code> call threw
-     * <code>CannotJoinException</code>.  
+     * <code>CannotJoinException</code>.
      */
     synchronized void allowStateChange() {
-	if (state != ACTIVE || stateChangeWaiting)
+	final Thread me = Thread.currentThread();
+	final Integer held = holders.get(me);
+	if (held == null)
 	    return;
+	if (held.intValue() == 1)
+	    holders.remove(me);
+	else
+	    holders.put(me, Integer.valueOf(held.intValue() - 1));
 	stateReaders--;
 	assert stateReaders >= 0;
 	notifyAll();

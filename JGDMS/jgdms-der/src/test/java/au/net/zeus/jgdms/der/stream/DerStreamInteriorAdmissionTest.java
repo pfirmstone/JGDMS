@@ -535,7 +535,16 @@ class DerStreamInteriorAdmissionTest {
         assertAdmitted(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:int"), ints(1, 2))), "[9] int[]");
         assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:int"), ints(1, 1L << 31))), "[9] element out of range");
         assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:java.lang.String"), seqOf(utf8Bytes(0xC3, 0x28)))), "[9] bad UTF-8");
-        assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:float"), seqOf(octets(1, 2, 3, 4)))), "[9] array:float is not built by delivery");
+        assertAdmitted(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:float"), seqOf(octets(1, 2, 3, 4)))), "[9] float[]");
+        assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:float"), seqOf(octets(0x80, 0, 0, 0)))), "[9] -0.0 element");
+        assertAdmitted(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:double"), seqOf(octets(1, 2, 3, 4, 5, 6, 7, 8)))), "[9] double[]");
+        assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:double"), seqOf(octets(1, 2, 3, 4)))), "[9] short double element");
+        assertAdmitted(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:char"), seqOf(i(65)))), "[9] char[]");
+        assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:char"), seqOf(i(0xD800)))), "[9] surrogate element");
+        assertAdmitted(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:nullable:int"), seqOf(i(1), NULL_TLV))), "[9] Integer[] with a null");
+        assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:int"), seqOf(i(1), NULL_TLV))), "[9] int[] with a null");
+        assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:nullable:int"), ints(1L << 31))), "[9] boxed element out of range");
+        assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:java.lang.Integer"), ints(1))), "[9] the Java class name");
         assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:@AtomicSerial"), seqOf())), "[9] array:@AtomicSerial with no class");
         assertRefused(DerWriter.writeTlv(CTX_ARRAY, cat(str("array:array:int"), seqOf())), "[9] multi-dimensional");
     }
@@ -555,7 +564,7 @@ class DerStreamInteriorAdmissionTest {
         assertRefused(field("list:array:@AtomicSerial:fx.Other", seqOf(seqOf())), "an array of records inside a collection");
         assertAdmitted(field("list:array:@AtomicSerial:fx.Other", seqOf(NULL_TLV)), "a NULL one");
         assertRefused(field("frobnicate", i(1)), "an unknown wire type");
-        assertRefused(field("array:float", seqOf(octets(1, 2, 3, 4))), "array:float field");
+        assertRefused(field("array:frobnicate", seqOf(i(65))), "an array of an unknown type");
     }
 
     // ------------------------------------------------------------------ Any

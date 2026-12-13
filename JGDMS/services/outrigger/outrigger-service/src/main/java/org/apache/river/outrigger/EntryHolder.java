@@ -150,9 +150,11 @@ class EntryHolder implements TransactionConstants {
      * As {@link #hasMatch(EntryRep, TransactableMgr, boolean, Set, Set, Set)},
      * but additionally gating each byte-matched candidate on the query's
      * server-side CEL {@code filters} (SOW Part&nbsp;B, unit&nbsp;B3, site&nbsp;A).
-     * The filter runs inside the confirm window (after {@code canPerform}, before
-     * {@code grab}); {@code tmpl}'s own {@code entrySchemaDigest} is the
-     * byte-matched template digest passed to the evaluation core.
+     * The filter runs without the candidate's lock, only on an entry this
+     * operation can see, and a candidate is captured only if it passed and is
+     * still available (see {@code confirmAvailabilityWithTxn}); {@code tmpl}'s
+     * own {@code entrySchemaDigest} is the byte-matched template digest passed
+     * to the evaluation core.
      * {@code FilterSet.EMPTY} is a no-op (unfiltered scan unchanged).
      */
     EntryHandle hasMatch(EntryRep tmpl, TransactableMgr txn, boolean takeIt,
@@ -396,10 +398,25 @@ class EntryHolder implements TransactionConstants {
      * As {@link #confirmAvailabilityWithTxn(EntryRep, EntryHandle,
      * TransactableMgr, boolean, long, Set, Set, Set)}, but additionally gating
      * capture on a server-side CEL {@code filters} predicate (SOW Part&nbsp;B,
-     * unit&nbsp;B3). {@code FilterSet.EMPTY} is a no-op (the unfiltered path is
-     * byte-for-byte unchanged). {@code matchedTemplateDigest} is the applicability
-     * digest of the template the candidate byte-matched, or {@code null} if the
-     * caller does not know it (single-template ops resolve correctly either way).
+     * unit&nbsp;B3). {@code FilterSet.EMPTY} is a no-op.
+     * {@code matchedTemplateDigest} is the applicability digest of the template
+     * the candidate byte-matched, or {@code null} if the caller does not know it
+     * (single-template ops resolve correctly either way).
+     * <p>
+     * A client's filter is evaluated without the handle's lock, so a costly
+     * filter does not delay other operations on the entry. An entry's content
+     * does not change, so a verdict stays good; whether the operation may see or
+     * capture the entry does change, so that is checked again, under the lock,
+     * before capture. Two rules hold: the filter never runs on an entry the
+     * operation cannot see (INV-1), and no entry is captured that has not passed
+     * it (INV-2). A rejected entry is not recorded as a conflict even if a
+     * transaction has locked it meanwhile: it can never satisfy this query.
+     * <p>
+     * The transaction <em>is</em> held active across the evaluation, so it cannot
+     * complete meanwhile. Releasing it would let a completing transaction, which
+     * holds its own monitor while it calls a query watcher, deadlock with that
+     * watcher's capture, which holds the watcher's monitor and calls the
+     * transaction.
      */
     private boolean confirmAvailabilityWithTxn(EntryRep rep,
 	      EntryHandle handle, TransactableMgr txnMgr, boolean takeIt,
@@ -427,13 +444,64 @@ class EntryHolder implements TransactionConstants {
 	    if (txn != null) 
 		txn.ensureActive();
 
-	    return confirmAvailability(rep, handle, txn,
-		takeIt, time, conflictSet, lockedEntrySet,
-		provisionallyRemovedEntrySet, filters, matchedTemplateDigest);
+	    // passed: the operation is unfiltered, or this entry passed.
+	    boolean passed = filters == null || filters.isEmpty();
+	    if (!passed && maySee(rep, handle, txn, takeIt, time)) {
+		if (!FilterEval.matches(filters, rep, matchedTemplateDigest))
+		    return false;
+		passed = true;
+	    }
+
+	    Capture capture = confirmAvailability(rep, handle, txn, takeIt,
+		time, conflictSet, lockedEntrySet,
+		provisionallyRemovedEntrySet, passed);
+	    if (capture == Capture.NEEDS_VERDICT) {
+		/* The entry became available after the first look, and the
+		 * locked check has just found that this operation may see it
+		 * (INV-1). Evaluating on that finding, rather than looking
+		 * again, bounds this at one evaluation and two locked checks.
+		 */
+		if (!FilterEval.matches(filters, rep, matchedTemplateDigest))
+		    return false;
+		capture = confirmAvailability(rep, handle, txn, takeIt, time,
+		    conflictSet, lockedEntrySet,
+		    provisionallyRemovedEntrySet, true);
+	    }
+	    return capture == Capture.CAPTURED;
 	} finally {
 	    if (txn != null)
 		txn.allowStateChange();
 	}
+    }
+
+    /**
+     * The first look at a filtered candidate: may this operation see the entry
+     * now? Takes the handle's lock only if the entry is not visible to everyone.
+     * It changes nothing and records no conflict; the locked check does that.
+     * It does not call {@code isExpired}, which removes the entry.
+     */
+    private static boolean maySee(EntryRep rep, EntryHandle handle,
+	TransactableMgr txn, boolean takeIt, long time)
+    {
+	if (rep.getExpiration() <= time)
+	    return false;
+	if (handle.visibleToAll())
+	    return true;
+	synchronized (handle) {
+	    return !handle.removed() && !handle.isProvisionallyRemoved()
+		&& handle.canPerform(txn,
+		       takeIt ? TransactableMgr.TAKE : TransactableMgr.READ);
+	}
+    }
+
+    /** What the locked check did with a candidate. */
+    enum Capture {
+	/** Read or taken. */
+	CAPTURED,
+	/** Gone, expired, or held by a conflicting transaction. */
+	UNAVAILABLE,
+	/** Available, but the filter has not passed it, so left alone. */
+	NEEDS_VERDICT
     }
 
     /**
@@ -442,26 +510,28 @@ class EntryHolder implements TransactionConstants {
      * Also, verify that the entry is really (legally) visible to this
      * transaction at this time. If this is a <code>take</code>, it it
      * is removed or provisionally removed. If this operation is under
-     * a transaction, the entry is locked appropriately.
+     * a transaction, the entry is locked appropriately. An available entry
+     * is captured only if <code>mayCapture</code> is <code>true</code>: the
+     * operation is unfiltered, or the entry passed its filter.
      */
     // @see grab -- a helper routine
-    private boolean
+    Capture
 	confirmAvailability(EntryRep rep, EntryHandle handle,
 	      TransactableMgr txn, boolean takeIt, long time,
 	      Set conflictSet, Set<Uuid> lockedEntrySet,
 	      Set<EntryHandle> provisionallyRemovedEntrySet,
-	      FilterSet filters, byte[] matchedTemplateDigest)
+	      boolean mayCapture)
     {
 	synchronized (handle) {
-            if (handle.removed()) return false;
+            if (handle.removed()) return Capture.UNAVAILABLE;
 	    // get rid of stale entries
 	    if (isExpired(time, handle))
-		return false;
+		return Capture.UNAVAILABLE;
 		
 	    if (handle.isProvisionallyRemoved()) {
 		if (provisionallyRemovedEntrySet != null)
 		    provisionallyRemovedEntrySet.add(handle);
-		return false;
+		return Capture.UNAVAILABLE;
 	    }
 
 	    int op = (takeIt ? TransactableMgr.TAKE : TransactableMgr.READ);
@@ -471,7 +541,7 @@ class EntryHolder implements TransactionConstants {
 		if (handle.onlyMgr(txn))
 		    // We are just conflicting with ourselves, this entry
 		    // must have been taken by this txn already ... oh well
-		    return false;
+		    return Capture.UNAVAILABLE;
 	       
 		// Must be a real conflict, log if we were told too
 		if (matchingLogger.isLoggable(Level.FINER)) {
@@ -488,28 +558,16 @@ class EntryHolder implements TransactionConstants {
 		    lockedEntrySet.add(rep.id());
 		}
 
-		return false;
+		return Capture.UNAVAILABLE;
 	    }
 
-	    /*
-	     * B3 INSERTION POINT (design memo §1.4, INV-2). The entry is proven
-	     * available-and-entitled (canPerform passed) but NOT yet captured. If a
-	     * server-side CEL filter is in force and the candidate does not satisfy
-	     * it (predicate-false OR any fail-closed reason), return "not this one"
-	     * WITHOUT grabbing — nothing is taken/locked, exactly like a conflict,
-	     * so a consuming op never captures a predicate-false candidate and there
-	     * is no un-take to undo. Placed AFTER canPerform (INV-1: never evaluate a
-	     * client predicate against an entry the client cannot see) and BEFORE
-	     * grab (INV-2: no captured false-positive). FilterSet.EMPTY short-circuits
-	     * so the unfiltered path is unchanged.
-	     */
-	    if (filters != null && !filters.isEmpty()
-		    && !FilterEval.matches(filters, rep, matchedTemplateDigest)) {
-		return false;
-	    }
+	    // INV-2: nothing is captured, so there is nothing to undo, unless
+	    // the filter has passed this entry.
+	    if (!mayCapture)
+		return Capture.NEEDS_VERDICT;
 
 	    if (grab(handle, txn, op, takeIt, false))
-		return true;
+		return Capture.CAPTURED;
 	    else
 		throw
 		    new AssertionError("entry became non-available while locked");

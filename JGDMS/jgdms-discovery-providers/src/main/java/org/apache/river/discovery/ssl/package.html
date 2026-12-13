@@ -38,7 +38,13 @@ documentation for
 
 This provider supports the same constraints as the Jini extensible remote
 invocation (Jini ERI) SSL transport provider; these constraints are listed in
-the documentation for the {@link net.jini.jeri.ssl} package.
+the documentation for the {@link net.jini.jeri.ssl} package. There are two
+exceptions, as a requirement or as a preference:
+{@link net.jini.jeri.ssl.ConfidentialityStrength#STRONG} and
+{@link net.jini.core.constraint.QuantumSafeConfidentiality} are refused,
+because this format hashes its handshake with SHA-1. The formats of the
+<code>sha224</code>, <code>sha256</code>, <code>sha384</code> and
+<code>sha512</code> subpackages hash with SHA-2 and do not refuse them.
 
 <h2>System Properties</h2>
 

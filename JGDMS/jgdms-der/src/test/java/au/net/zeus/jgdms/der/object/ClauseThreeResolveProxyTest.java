@@ -113,6 +113,10 @@ class ClauseThreeResolveProxyTest {
      *       carriers; {@code readResolve()} returns a canonical singleton, no external effect.
      *       (The last three implement {@code Resolve} since 2026-10-20 so that DER canonicalises them
      *       as it already did the first two; their ctor reads one boolean.)</li>
+     *   <li>{@code net.jini.core.constraint.QuantumSafeConfidentiality} — the same shape as
+     *       {@code Confidentiality}, added 2026-12-07 with one value, {@code YES}: its ctor reads
+     *       one boolean and throws {@code InvalidObjectException} when it is false;
+     *       {@code readResolve()} returns the canonical singleton, no external effect.</li>
      *   <li>{@code net.jini.id.UuidFactory$Impl} — a trivial {@code @AtomicSerial} concrete
      *       {@code Uuid} subclass (the base {@code Uuid} is {@code @Serializer}, so it is clause 2;
      *       {@code Impl} is not, so it is clause 3). Inert: an immutable 128-bit value whose
@@ -131,6 +135,7 @@ class ClauseThreeResolveProxyTest {
             "net.jini.core.constraint.Confidentiality",
             "net.jini.core.constraint.ClientAuthentication",
             "net.jini.core.constraint.Delegation",
+            "net.jini.core.constraint.QuantumSafeConfidentiality",
             "net.jini.id.UuidFactory$Impl",
             "au.net.zeus.jgdms.der.object.DerProxySerializer"
     ));

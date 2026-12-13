@@ -375,27 +375,41 @@ final class WireTypes {
         }
         boolean nullable = componentWT.equals("java.lang.String") || componentWT.equals("java.lang.Class")
                 || componentWT.startsWith("enum:");
-        if (!nullable && !isPrimitiveArrayComponent(componentWT)) {
+        String boxed = nullableElementType(componentWT);
+        if (!nullable && boxed == null && !isPrimitiveArrayComponent(componentWT)) {
             throw new DerException("WireTypes.buildArray: unsupported component wireType '" + componentWT + "'");
         }
         DerReader seq = reader.readSequence();
         while (seq.hasMore()) {
             if (nullable) {
                 skipNameOrNull(seq);
+            } else if (boxed != null && peekIsNull(seq)) {
+                readNull(seq);
             } else {
                 // No NULL here: a primitive element's decoder refuses the NULL tag, as decode's would
-                decodeScalar(seq, componentWT);
+                decodeScalar(seq, boxed != null ? boxed : componentWT);
             }
         }
     }
 
-    /** The component types {@link #buildArray} builds from a scalar (the others it builds are String, Class and enum). */
+    /** The components of a primitive array; no element of one can be null. */
     private static boolean isPrimitiveArrayComponent(String componentWT) {
         return switch (componentWT) {
-            case "boolean", "java.lang.Boolean", "byte", "java.lang.Byte", "short", "java.lang.Short",
-                 "int", "java.lang.Integer", "long", "java.lang.Long" -> true;
+            case "boolean", "byte", "short", "int", "long", "float", "double", "char" -> true;
             default -> false;
         };
+    }
+
+    /**
+     * For the component of a boxed array ({@code nullable:int} for {@code Integer[]}), the wire type of an element that is
+     * not null; {@code null} for every other component.
+     */
+    private static String nullableElementType(String componentWT) {
+        if (!componentWT.startsWith("nullable:")) {
+            return null;
+        }
+        String element = componentWT.substring("nullable:".length());
+        return isPrimitiveArrayComponent(element) ? element : null;
     }
 
     /** Canonical IEEE-754 NaN bit patterns (STD-008 sec.17.3.1); MUST match
@@ -578,7 +592,8 @@ final class WireTypes {
         // Class-free: refuse, before reading any element, every component type the class-free
         // validator refuses, so nothing reaches decode()'s class-resolving branches.
         if (classFree && !componentWT.equals("java.lang.String") && !componentWT.equals("java.lang.Class")
-                && !componentWT.startsWith("enum:") && !isPrimitiveArrayComponent(componentWT)) {
+                && !componentWT.startsWith("enum:") && !isPrimitiveArrayComponent(componentWT)
+                && nullableElementType(componentWT) == null) {
             throw new DerException("WireTypes.buildArray: unsupported component wireType '" + componentWT + "'");
         }
 
@@ -595,8 +610,8 @@ final class WireTypes {
     /**
      * Decodes one element TLV from an array SEQUENCE.
      *
-     * <p>For nullable element types (String, Class, enum), the element may be DER NULL.
-     * For primitive element types (boolean/byte/short/int/long), DER NULL is
+     * <p>For nullable element types (String, Class, enum and the boxed types), the element
+     * may be DER NULL. For primitive element types (boolean/byte/short/int/long/float/double/char), DER NULL is
      * not a valid element (primitives cannot be null in Java) and is refused with a
      * {@link DerException}.
      *
@@ -608,7 +623,15 @@ final class WireTypes {
      */
     private static Object decodeArrayElement(DerReader seq, String componentWT, ResolutionContext res,
                                              boolean classFree) throws DerException {
-        // Nullable element types: String and enum support per-element DER NULL.
+        // Nullable element types: String, enum, Class and the boxed types.
+        String boxed = nullableElementType(componentWT);
+        if (boxed != null) {
+            if (peekIsNull(seq)) {
+                readNull(seq);
+                return null;
+            }
+            return decodeScalar(seq, boxed);
+        }
         if (componentWT.equals("java.lang.String")) {
             if (peekIsNull(seq)) {
                 readNull(seq);
@@ -634,7 +657,7 @@ final class WireTypes {
         if (peekIsNull(seq)) {
             throw new DerException(
                     "WireTypes.decodeArray: NULL element in an array of '" + componentWT
-                    + "'; only String, Class and enum elements may be null");
+                    + "'; a primitive array cannot hold null");
         }
         if (classFree) {
             // A primitive component (the caller has refused every other kind).
@@ -665,30 +688,69 @@ final class WireTypes {
             }
         }
         switch (componentWT) {
-            case "boolean", "java.lang.Boolean" -> {
+            case "boolean" -> {
                 boolean[] arr = new boolean[n];
                 for (int i = 0; i < n; i++) arr[i] = (Boolean) elements.get(i);
                 return arr;
             }
-            case "byte", "java.lang.Byte" -> {
+            case "byte" -> {
                 byte[] arr = new byte[n];
                 for (int i = 0; i < n; i++) arr[i] = (Byte) elements.get(i);
                 return arr;
             }
-            case "short", "java.lang.Short" -> {
+            case "short" -> {
                 short[] arr = new short[n];
                 for (int i = 0; i < n; i++) arr[i] = (Short) elements.get(i);
                 return arr;
             }
-            case "int", "java.lang.Integer" -> {
+            case "int" -> {
                 int[] arr = new int[n];
                 for (int i = 0; i < n; i++) arr[i] = (Integer) elements.get(i);
                 return arr;
             }
-            case "long", "java.lang.Long" -> {
+            case "long" -> {
                 long[] arr = new long[n];
                 for (int i = 0; i < n; i++) arr[i] = (Long) elements.get(i);
                 return arr;
+            }
+            case "float" -> {
+                float[] arr = new float[n];
+                for (int i = 0; i < n; i++) arr[i] = (Float) elements.get(i);
+                return arr;
+            }
+            case "double" -> {
+                double[] arr = new double[n];
+                for (int i = 0; i < n; i++) arr[i] = (Double) elements.get(i);
+                return arr;
+            }
+            case "char" -> {
+                char[] arr = new char[n];
+                for (int i = 0; i < n; i++) arr[i] = (Character) elements.get(i);
+                return arr;
+            }
+            case "nullable:boolean" -> {
+                return elements.toArray(new Boolean[0]);
+            }
+            case "nullable:byte" -> {
+                return elements.toArray(new Byte[0]);
+            }
+            case "nullable:short" -> {
+                return elements.toArray(new Short[0]);
+            }
+            case "nullable:int" -> {
+                return elements.toArray(new Integer[0]);
+            }
+            case "nullable:long" -> {
+                return elements.toArray(new Long[0]);
+            }
+            case "nullable:float" -> {
+                return elements.toArray(new Float[0]);
+            }
+            case "nullable:double" -> {
+                return elements.toArray(new Double[0]);
+            }
+            case "nullable:char" -> {
+                return elements.toArray(new Character[0]);
             }
             case "java.lang.String" -> {
                 return elements.toArray(new String[0]);

@@ -111,6 +111,11 @@ public final class EntrySchemaView implements SchemaView {
     }
 
     @Override
+    public Optional<CelType> listElementType(String className, String fieldName) {
+        return delegate.listElementType(className, fieldName);
+    }
+
+    @Override
     public Optional<SchemaView> nestedSchema(String className, String fieldName) {
         return delegate.nestedSchema(className, fieldName);
     }

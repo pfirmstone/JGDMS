@@ -171,6 +171,14 @@ class SslConnection extends Utilities implements Connection {
     /** The currently active cipher suite */
     volatile private String activeCipherSuite;
 
+    /**
+     * True only after a handshake made with the named groups restricted to
+     * quantum safe ones.  The negotiated group cannot be read from the public
+     * JSSE API, so the restriction is the evidence, and a connection made
+     * without it is never taken for one made with it.
+     */
+    volatile boolean quantumSafeKeyExchange;
+
     /** The current session */
     volatile private SSLSession session;
 
@@ -300,6 +308,51 @@ class SslConnection extends Utilities implements Connection {
 	if (ec != null || sslSocket != null) {
 	    session = null;
 	    activeCipherSuite = null;
+	}
+	/*
+	 * Not inside the condition above, which is false once sslSocket has
+	 * been set to null, so a closed socket connection would keep the claim.
+	 */
+	quantumSafeKeyExchange = false;
+    }
+
+    /**
+     * Returns the named groups to restrict the handshake of a call that
+     * requires QuantumSafeConfidentiality to.  Throws if the JSSE provider is
+     * not SunJSSE or has none, so that the handshake is never made without a
+     * restriction that binds.
+     */
+    private String[] quantumSafeGroupsToOffer() throws SSLException {
+	if (!quantumSafeJsseProvider(sslContext)) {
+	    throw new SSLException(
+		"QuantumSafeConfidentiality is required but the JSSE provider "
+		+ sslContext.getProvider() + " is not one on which a "
+		+ "restriction of the named groups is known to bind the "
+		+ "handshake");
+	}
+	String[] groups = quantumSafeNamedGroups(jsseNamedGroups(sslContext));
+	if (groups.length == 0) {
+	    throw new SSLException(
+		"QuantumSafeConfidentiality is required but the JSSE provider "
+		+ "supports none of the quantum safe named groups "
+		+ Arrays.toString(QUANTUM_SAFE_NAMED_GROUPS));
+	}
+	return groups;
+    }
+
+    /**
+     * Throws unless the suite negotiated by a handshake that was restricted to
+     * quantum safe groups has a 256-bit cipher.  The suites enabled were
+     * already only those, so this is not expected to fail; it keeps the
+     * claim of quantumSafeKeyExchange from resting on that alone.
+     */
+    private static void requireQuantumSafeSuite(String suite)
+	throws SSLException
+    {
+	if (!hasQuantumSafeCipher(suite)) {
+	    throw new SSLException(
+		"Refusing client connection: QuantumSafeConfidentiality is "
+		+ "required but the negotiated suite is " + suite);
 	}
     }
 
@@ -450,6 +503,15 @@ class SslConnection extends Utilities implements Connection {
 	     * not TLSv1.3 (SslEngineChannel.getSession()/decacheSession).
 	     */
 	    params.setProtocols(new String[]{ "TLSv1.3" });
+	    /*
+	     * Restrict the groups BEFORE the handshake.  What the handshake
+	     * negotiated cannot be read back from JSSE, so a connection is only
+	     * known to be quantum safe because it could negotiate nothing else.
+	     */
+	    final boolean restricted = callContext.quantumSafeRequired;
+	    if (restricted) {
+		params.setNamedGroups(quantumSafeGroupsToOffer());
+	    }
 	    engine.setSSLParameters(params);
 
 	    final SslEngineChannel ec = new SslEngineChannel(
@@ -489,8 +551,12 @@ class SslConnection extends Utilities implements Connection {
 	     * hazard by construction.
 	     */
 	    engine.setEnableSessionCreation(false);
+	    if (restricted) {
+		requireQuantumSafeSuite(session.getCipherSuite());
+	    }
 	    engineChannel = ec;
 	    activeCipherSuite = session.getCipherSuite();
+	    quantumSafeKeyExchange = restricted;
 	    releaseClientSSLContextInfo(callContext, sslContext, authManager);
 	    ok = true;
 	} finally {
@@ -533,9 +599,49 @@ class SslConnection extends Utilities implements Connection {
 	String [] supportedCiphers = sslSocket.getSupportedCipherSuites();
 	String [] ciphers = removeUnsupportedCiphers(supportedCiphers, callContext.cipherSuites);
 	sslSocket.setEnabledCipherSuites(ciphers);
+	/*
+	 * TLS 1.3 only, as on the engine path and as every server of this
+	 * provider requires.  Left to the SSLContext default, this path, which
+	 * serves a custom SocketFactory, the discovery provider and HTTPS,
+	 * would also offer TLS 1.2.  The enabled suites are TLS 1.3 suites
+	 * already, so this states the protocol rather than leaving it to
+	 * follow from the suite list.
+	 */
+	try {
+	    sslSocket.setEnabledProtocols(new String[]{ "TLSv1.3" });
+	} catch (IllegalArgumentException e) {
+	    /*
+	     * The JSSE provider has no TLS 1.3.  As an SSLException the
+	     * caller closes the socket; unchecked, it would leak it.
+	     */
+	    throw new SSLException(
+		"The JSSE provider does not support TLS 1.3", e);
+	}
+	/*
+	 * As on the engine path, restrict the groups before the handshake: the
+	 * negotiated group cannot be read back, so the restriction is what makes
+	 * the connection quantum safe.  This path serves HTTPS, a custom socket
+	 * factory and the discovery provider.
+	 */
+	final boolean restricted = callContext.quantumSafeRequired;
+	if (restricted) {
+	    SSLParameters params = sslSocket.getSSLParameters();
+	    params.setNamedGroups(quantumSafeGroupsToOffer());
+	    sslSocket.setSSLParameters(params);
+	}
 	sslSocket.startHandshake();
 	session = sslSocket.getSession();
+	if (!"TLSv1.3".equals(session.getProtocol())) {
+	    throw new SSLException(
+		"Refusing non-TLS-1.3 client connection: negotiated "
+		+ session.getProtocol()
+		+ " (the SSLSocket transport requires TLS 1.3)");
+	}
+	if (restricted) {
+	    requireQuantumSafeSuite(session.getCipherSuite());
+	}
 	activeCipherSuite = session.getCipherSuite();
+	quantumSafeKeyExchange = restricted;
 	sslSocket.setEnableSessionCreation(false);
 	releaseClientSSLContextInfo(callContext, sslContext, authManager);
     }
@@ -945,6 +1051,23 @@ class SslConnection extends Utilities implements Connection {
 	    } else {
 		logger.log(Level.FINEST, "connection has wrong suite");
 	    }
+	    return false;
+	}
+
+	/*
+	 * A connection made without the restriction of its named groups is
+	 * never used for a call that requires QuantumSafeConfidentiality, even
+	 * if it happened to negotiate the hybrid group: nothing shows which
+	 * group it negotiated.  The suite is checked too, as for the first
+	 * request, so the claim holds without relying on the suites listed in
+	 * the other call context.  A restricted connection may serve calls that
+	 * do not require it.
+	 */
+	if (otherCallContext.quantumSafeRequired
+	    && !(quantumSafeKeyExchange && hasQuantumSafeCipher(activeCipherSuite)))
+	{
+	    logger.log(Level.FINEST,
+		       "connection is not known to be quantum safe");
 	    return false;
 	}
 

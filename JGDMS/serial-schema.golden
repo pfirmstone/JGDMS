@@ -53,6 +53,7 @@ ATOMIC net.jini.core.constraint.DelegationRelativeTime  -  | minStart:long, maxS
 ATOMIC net.jini.core.constraint.Integrity  -  | val:boolean
 ATOMIC net.jini.core.constraint.InvocationConstraints  -  | reqs:[Lnet.jini.core.constraint.InvocationConstraint;, prefs:[Lnet.jini.core.constraint.InvocationConstraint;
 ATOMIC net.jini.core.constraint.MarshallingFormat  -  | format:java.lang.String
+ATOMIC net.jini.core.constraint.QuantumSafeConfidentiality  -  | val:boolean
 ATOMIC net.jini.core.constraint.ServerAuthentication  -  | val:boolean
 ATOMIC net.jini.core.constraint.ServerMaxPrincipal  -  | principals:[Ljava.security.Principal;
 ATOMIC net.jini.core.constraint.ServerMinPrincipal  -  | principals:[Ljava.security.Principal;

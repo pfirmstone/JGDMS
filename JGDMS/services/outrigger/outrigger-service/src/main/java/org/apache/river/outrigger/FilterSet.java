@@ -182,8 +182,9 @@ final class FilterSet {
     /**
      * Accumulates a {@link FilterSet} from an admission loop. Each template's
      * admitted {@link CompiledFilter} is added via {@link #add}; a concrete
-     * (non-null-key) filter is keyed by its digest (de-duped), a schema-less
-     * (null-key) filter is appended to the schema-less overlay.
+     * (non-null-key) filter is keyed by its digest, a schema-less (null-key)
+     * filter goes to the schema-less overlay. Both are de-duped, so the work
+     * done per candidate does not grow with the number of templates.
      */
     static final class Builder {
         private final Map<String, CompiledFilter> byDigest = new LinkedHashMap<>();
@@ -193,7 +194,8 @@ final class FilterSet {
          * Add one admitted filter. A duplicate digest key (a second template of
          * the same schema in one op) maps the same predicate to the same key and
          * is a harmless overwrite (memo &sect;5: one envelope per op ⇒ one
-         * predicate per distinct schema), never a rejection.
+         * predicate per distinct schema), never a rejection. A second
+         * schema-less filter with the same predicate is dropped.
          *
          * @param filter the admitted filter (must not be {@code null})
          * @return {@code this}
@@ -201,7 +203,12 @@ final class FilterSet {
         Builder add(CompiledFilter filter) {
             if (filter == null) throw new NullPointerException("filter");
             if (filter.isSchemaLess()) {
-                schemaLess.add(filter);
+                // Every copy is evaluated against every candidate, and a client chooses
+                // how many null templates to send. A differing predicate is still kept,
+                // so that build() refuses it.
+                if (schemaLess.stream().noneMatch(s -> s.expr().equals(filter.expr()))) {
+                    schemaLess.add(filter);
+                }
             } else {
                 byDigest.put(hex(filter.applicabilitySchemaDigest()), filter);
             }

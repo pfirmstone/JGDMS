@@ -74,10 +74,12 @@ import javax.security.auth.Subject;
 import javax.security.auth.x500.X500Principal;
 import javax.security.auth.x500.X500PrivateCredential;
 import net.jini.core.constraint.AtomicInputValidation;
+import net.jini.core.constraint.ConstraintAlternatives;
 import net.jini.core.constraint.Integrity;
 import net.jini.core.constraint.InvocationConstraint;
 import net.jini.core.constraint.InvocationConstraints;
 import net.jini.core.constraint.MarshallingFormat;
+import net.jini.core.constraint.QuantumSafeConfidentiality;
 import net.jini.io.UnsupportedConstraintException;
 import net.jini.jeri.Endpoint;
 import net.jini.jeri.InboundRequest;
@@ -334,6 +336,20 @@ class SslServerEndpointImpl extends Utilities {
 		} else {
 			throw new UnsupportedConstraintException("Server credentials unsuitable for TLS");
 		}
+		/*
+		 * The claim a listen handle made now would make, from the same code,
+		 * so that a server that cannot meet QuantumSafeConfidentiality is
+		 * normally refused at export.  It is advice, not the check: the
+		 * property is read again when a handle is made, and each request is
+		 * checked against the handle it arrived on, so if the two differ the
+		 * refusal comes at the first call.  Computed only for constraints
+		 * that name it, so that the export of any other server initialises
+		 * nothing it did not before.
+		 */
+		boolean quantumSafeKeyExchange =
+			(mentionsQuantumSafe(constraints.requirements())
+				|| mentionsQuantumSafe(constraints.preferences()))
+			&& exportQuantumSafeKeyExchange();
 		String[] suites = getSupportedCipherSuites();
 		for (int suiteIndex = suites.length; --suiteIndex >= 0; ) {
 			String suite = suites[suiteIndex];
@@ -348,8 +364,28 @@ class SslServerEndpointImpl extends Utilities {
 					assert server != null;
 					Collection keyTypes =
 					(Collection) serverKeyTypes.get(server);
-					if (keyTypes == null || !keyTypes.contains(suiteKeyType)) {
-					continue;
+					/*
+					 * A TLS 1.3 suite names no key type (""): the
+					 * signature algorithm is negotiated apart from it,
+					 * so the suite goes with any key the server has
+					 * that TLS 1.3 can sign with.
+					 */
+					if (keyTypes == null) {
+						continue;
+					}
+					if (suiteKeyType.isEmpty()) {
+						boolean usable = false;
+						for (Object keyType : keyTypes) {
+							if (tls13SignatureKeyAlgorithm((String) keyType)) {
+								usable = true;
+								break;
+							}
+						}
+						if (!usable) {
+							continue;
+						}
+					} else if (!keyTypes.contains(suiteKeyType)) {
+						continue;
 					}
 				} else {
 					server = null;
@@ -365,7 +401,8 @@ class SslServerEndpointImpl extends Utilities {
 					}
 					InvocationConstraints unfulfilledConstraints =
 					getUnfulfilledIntegrityOrAtomicityConstraints(
-						suite, client, server, constraints);
+						suite, client, server, quantumSafeKeyExchange,
+						constraints);
 					if (unfulfilledConstraints != null) {
 						if (logger.isLoggable(Level.FINE)) {
 							logger.log(Level.FINE,
@@ -396,41 +433,57 @@ class SslServerEndpointImpl extends Utilities {
     }
 
     /**
-     * Returns null if the constraints are not supported, else any integrity
-     * constraints required or preferred by the arguments.
+     * Returns true if a constraint of the set is QuantumSafeConfidentiality or
+     * alternatives that include it.
      */
-    static InvocationConstraints getUnfulfilledConstraints(
-	String cipherSuite,
-	Principal client,
-	Principal server,
-	InvocationConstraints constraints)
-    {
-		boolean supported = false;
-		for (int i = 2; --i >= 0; ) {
-			boolean integrity = i == 0;
-			ConnectionContext context = ConnectionContext.getInstance(cipherSuite, client, server, integrity,
-			false /* clientSide */, constraints);
-			if (context != null) {
-				if (context.getIntegrityRequired()) {
-					return INTEGRITY_REQUIRED;
-				} else if (context.getIntegrityPreferred()) {
-					return INTEGRITY_PREFERRED;
-				} else {
-					supported = true;
-				}
+    private static boolean mentionsQuantumSafe(Set constraints) {
+		for (Object c : constraints) {
+			if (c instanceof QuantumSafeConfidentiality
+				|| (c instanceof ConstraintAlternatives
+					&& mentionsQuantumSafe(((ConstraintAlternatives) c).elements())))
+			{
+				return true;
 			}
 		}
-		return supported ? InvocationConstraints.EMPTY : null;
+		return false;
     }
-    
+
+    /**
+     * Returns whether a listen handle made now for this endpoint would
+     * negotiate only quantum safe named groups, on the SunJSSE provider.
+     * False when it would refuse to listen, so that a server that cannot
+     * offer the key exchange is never reported to meet the constraint.
+     * <p>
+     * This reads the property and the endpoint, not a handle.  A handle that
+     * already exists for an equal endpoint is shared, and was made from the
+     * property as it stood then, so this answer can be yes where that
+     * handle's connections say no.  The connection's answer is the one that
+     * decides a call (SslServerConnection.checkConstraints), and it refuses.
+     */
+    private boolean exportQuantumSafeKeyExchange() {
+		try {
+			return quantumSafeServer(
+				SslListenHandle.configuredNamedGroups(listenEndpoint, null),
+				listenEndpoint.getSSLContext());
+		} catch (IOException e) {
+			return false;
+		} catch (RuntimeException e) {
+			return false;
+		}
+    }
+
     /**
      * Returns null if the constraints are not supported, else any integrity
-     * constraints required or preferred by the arguments.
+     * constraints required or preferred by the arguments.  The
+     * quantumSafeKeyExchange argument says whether the named groups of the
+     * server are all quantum safe.  It is not carried up: the server meets
+     * QuantumSafeConfidentiality in full or not at all.
      */
     static InvocationConstraints getUnfulfilledIntegrityOrAtomicityConstraints(
 	String cipherSuite,
 	Principal client,
 	Principal server,
+	boolean quantumSafeKeyExchange,
 	InvocationConstraints constraints)
     {
 		List<InvocationConstraint> requiredConstraints = new ArrayList<InvocationConstraint>(2);
@@ -455,6 +508,7 @@ class SslServerEndpointImpl extends Utilities {
 					server,
 					upperLayerConstraints,
 					false /* clientSide */,
+					quantumSafeKeyExchange,
 					constraints);
 			if (context != null) {
 				marshallingRequired.addAll(context.getMarshallingRequired());
@@ -950,8 +1004,28 @@ class SslServerEndpointImpl extends Utilities {
 			// producing an anonymous SSL context.
 			initIfNeeded();
 			ServerSocket serverSocket = createServerSocket();
-			SslListenHandle listenHandle =
-				createListenHandle(requestDispatcher, serverSocket);
+			SslListenHandle listenHandle;
+			boolean made = false;
+			try {
+				listenHandle = createListenHandle(requestDispatcher, serverSocket);
+				made = true;
+			} finally {
+				/*
+				 * The handle refuses to be made when the server is configured
+				 * for quantum safe named groups only and the JVM enables none,
+				 * and by then the port is bound.  Nothing else holds the socket
+				 * yet, so closing it here is the only way not to leak the port.
+				 * An Error counts too: the JDK throws one from its first TLS
+				 * configuration when jdk.tls.namedGroups names no usable group.
+				 */
+				if (!made) {
+					try {
+						serverSocket.close();
+					} catch (IOException | RuntimeException ignore) {
+						// the failure that brought us here is the one to report
+					}
+				}
+			}
 			// Start accepting here, not in createListenHandle, so that an
 			// override of createListenHandle cannot omit it.
 			listenHandle.startAccepting();
@@ -1209,9 +1283,12 @@ class SslServerEndpointImpl extends Utilities {
 			HandshakeLimits.CPU_PERMITS_PROPERTY;
 
 		/**
-		 * The system property that sets the named groups, in order of
-		 * preference, that a server negotiates, separated by commas.  An empty
-		 * value negotiates whatever the JVM enables.
+		 * The system property that sets the named groups that a server
+		 * negotiates, separated by commas.  The order does not rank them:
+		 * SunJSSE takes the first group of the client's list that is in this
+		 * one, which is why a server that must negotiate a quantum safe group
+		 * lists nothing else.  An empty value negotiates whatever the JVM
+		 * enables.
 		 */
 		static final String SERVER_NAMED_GROUPS_PROPERTY =
 			"org.apache.river.jeri.ssl.serverNamedGroups";
@@ -1300,6 +1377,17 @@ class SslServerEndpointImpl extends Utilities {
 		private final String[] namedGroups;
 
 		/**
+		 * Whether every handshake of this handle runs under quantum safe named
+		 * groups only, which is what a server needs to meet
+		 * QuantumSafeConfidentiality.  False when the groups are not pinned,
+		 * since the JVM then enables classical groups too, and false on a
+		 * JSSE provider other than SunJSSE, on which the restriction is not
+		 * known to bind.  Each connection asks the provider again of the
+		 * SSLContext it was made with.
+		 */
+		final boolean quantumSafeKeyExchange;
+
+		/**
 		 * The threads that do the cryptography of the handshakes, or null to
 		 * do it inline on each handshake's virtual thread.
 		 */
@@ -1382,18 +1470,78 @@ class SslServerEndpointImpl extends Utilities {
 			this.cpu = limits.cpu;
 			this.socketCpu = limits.socketCpu;
 			this.compute = HandshakeCompute.get();
+			this.namedGroups = configuredNamedGroups(listenEndpoint, description);
+			this.quantumSafeKeyExchange = quantumSafeServer(
+				namedGroups, listenEndpoint.getSSLContext());
+		}
+
+		/**
+		 * Returns the named groups that a server negotiates, from the system
+		 * property and what the SSLContext of the endpoint supports, or null
+		 * for those the JVM enables.  The one implementation, for the listen
+		 * handle and for the check at export, which must agree on whether the
+		 * server is quantum safe.
+		 *
+		 * @param description what a warning calls the server, or null to warn
+		 *        of nothing, as the check at export repeats a computation that
+		 *        the listen warns of
+		 * @throws IOException if the property names only quantum safe groups
+		 *         and the server could not offer one of them
+		 */
+		static String[] configuredNamedGroups(SslListenEndpoint listenEndpoint,
+											  String description)
+			throws IOException
+		{
 			String[] supported = null;
 			try {
-				supported = listenEndpoint.getSSLContext()
-					.getSupportedSSLParameters().getNamedGroups();
+				supported = jsseNamedGroups(listenEndpoint.getSSLContext());
 			} catch (RuntimeException e) {
 				/* Cannot tell: use the names as they are given. */
 			}
-			this.namedGroups = supportedNamedGroups(parseNamedGroups(
+			return resolveNamedGroups(parseNamedGroups(
 				(String) AccessController.doPrivileged(
 					new GetPropertyAction(SERVER_NAMED_GROUPS_PROPERTY,
 										  DEFAULT_SERVER_NAMED_GROUPS))),
 				supported, description);
+		}
+
+		/**
+		 * Returns what {@code supportedNamedGroups} returns, except that a list
+		 * of only quantum safe groups, none of which is among the groups the
+		 * JVM enables by default (which is what the supported list holds, and
+		 * what jdk.tls.namedGroups sets), or whose supported list is unknown,
+		 * fails instead of leaving the groups unpinned.  An
+		 * operator who named only the quantum safe group asked for a server that
+		 * offers nothing else, and to listen unrestricted would serve every
+		 * client with the classical key exchange that the operator excluded,
+		 * without saying so to a caller that relies on the constraint.  Any
+		 * other list keeps the behaviour of {@code supportedNamedGroups}.
+		 *
+		 * @throws IOException if the list is not empty, every name in it is
+		 *         quantum safe, and none is supported
+		 */
+		static String[] resolveNamedGroups(String[] requested,
+										   String[] supported,
+										   String description)
+			throws IOException
+		{
+			boolean quantumSafeRequested = quantumSafeOnly(requested);
+			String[] resolved = supportedNamedGroups(
+				requested, supported, quantumSafeRequested ? null : description);
+			if (quantumSafeRequested && (supported == null || resolved == null)) {
+				throw new IOException(
+					(description == null ? "" : description + ": ")
+					+ "the named groups " + Arrays.asList(requested)
+					+ " (property " + SERVER_NAMED_GROUPS_PROPERTY
+					+ ") are all quantum safe, but "
+					+ (supported == null
+						? "the groups that the JVM enables cannot be told"
+						: "the JVM enables none of them (see the system "
+						  + "property jdk.tls.namedGroups)")
+					+ ", so the server would not offer the key exchange it is "
+					+ "configured for, and does not listen unrestricted");
+			}
+			return resolved;
 		}
 
 		/**
@@ -1818,6 +1966,8 @@ class SslServerEndpointImpl extends Utilities {
 		 * @param requested the groups asked for, or null for none
 		 * @param supported the groups that the engine supports, or null if
 		 *        that is not known, in which case the names are used as given
+		 * @param description what the warnings call the server, or null to
+		 *        log nothing
 		 */
 		static String[] supportedNamedGroups(String[] requested,
 											 String[] supported,
@@ -1845,14 +1995,16 @@ class SslServerEndpointImpl extends Utilities {
 				}
 			}
 			if (usable.isEmpty()) {
-				logger.log(Level.WARNING,
-					"{0}: none of the named groups {1} (property "
-					+ SERVER_NAMED_GROUPS_PROPERTY + ") is supported, so the "
-					+ "server does not restrict its named groups",
-					new Object[] { description, Arrays.asList(requested) });
+				if (description != null) {
+					logger.log(Level.WARNING,
+						"{0}: none of the named groups {1} (property "
+						+ SERVER_NAMED_GROUPS_PROPERTY + ") is supported, so the "
+						+ "server does not restrict its named groups",
+						new Object[] { description, Arrays.asList(requested) });
+				}
 				return null;
 			}
-			if (!dropped.isEmpty()) {
+			if (!dropped.isEmpty() && description != null) {
 				logger.log(Level.WARNING,
 					"{0}: the named groups {1} (property "
 					+ SERVER_NAMED_GROUPS_PROPERTY + ") are not supported and "
@@ -2708,6 +2860,17 @@ class SslServerEndpointImpl extends Utilities {
 
 		/** The cipher suite -- depends on session being set. */
 		private final String cipherSuite;
+
+		/**
+		 * Whether this connection's handshake ran under quantum safe named
+		 * groups only, on a JSSE provider on which that restriction binds.
+		 * The listen handle says the first; the provider is asked of the
+		 * SSLContext that made THIS connection's engine or socket, because
+		 * the endpoint replaces its SSLContext when its credentials rotate,
+		 * and the new one can come from another provider than the one the
+		 * handle saw when it was made.
+		 */
+		private final boolean quantumSafeKeyExchange;
         
 		/** True if the connection has been closed. */
 		volatile boolean closed;
@@ -2724,6 +2887,8 @@ class SslServerEndpointImpl extends Utilities {
 			java.nio.channels.SocketChannel ch = socket.getChannel();
 			try {
 				final SSLSession sess;
+				/* Whether the SSLContext of this handshake binds its groups. */
+				final boolean groupsBind;
 				if (ch != null) {
 					/*
 					 * SSLEngine keystone path: drive the server-side TLS 1.3
@@ -2735,6 +2900,7 @@ class SslServerEndpointImpl extends Utilities {
 					sslSocket = null;
 					javax.net.ssl.SSLContext sslContext =
 						listenHandle.listenEndpoint.getSSLContext();
+					groupsBind = quantumSafeJsseProvider(sslContext);
 					SSLEngine engine = sslContext.createSSLEngine();
 					engine.setUseClientMode(false);
 					engine.setNeedClientAuth(true);
@@ -2811,7 +2977,20 @@ class SslServerEndpointImpl extends Utilities {
 					HandshakeSocket layered = new HandshakeSocket(socket,
 						handshake.socketInput(), socket.getOutputStream(),
 						handshake);
-					sslSocket = (SSLSocket) listenHandle.listenEndpoint.getSSLSocketFactory().createSocket(
+					/*
+					 * The endpoint holds its socket factory apart from the
+					 * SSLContext it came from and a rotation writes the two
+					 * one after the other, so the pair cannot be read
+					 * together.  The context is read once and the factory
+					 * is taken from that context, so that the provider
+					 * asked is the provider that makes this socket.
+					 */
+					javax.net.ssl.SSLContext socketContext =
+						listenHandle.listenEndpoint.getSSLContext();
+					javax.net.ssl.SSLSocketFactory socketFactory =
+						socketContext.getSocketFactory();
+					groupsBind = quantumSafeJsseProvider(socketContext);
+					sslSocket = (SSLSocket) socketFactory.createSocket(
 						layered, new java.io.ByteArrayInputStream(
 							first != null ? first : new byte[0]),
 						true /* autoClose */);
@@ -2872,6 +3051,8 @@ class SslServerEndpointImpl extends Utilities {
 					sslSocket.setEnableSessionCreation(false);
 				}
 				session = sess;
+				quantumSafeKeyExchange =
+					listenHandle.quantumSafeKeyExchange && groupsBind;
 				cipherSuite = session.getCipherSuite();
 				if ("NULL".equals(getKeyExchangeAlgorithm(cipherSuite))) {
 					throw new SecurityException("Handshake failed: " + cipherSuite);
@@ -3142,7 +3323,8 @@ class SslServerEndpointImpl extends Utilities {
 				throw new NullPointerException("Constraints cannot be null");
 			}
 			InvocationConstraints result = getUnfulfilledIntegrityOrAtomicityConstraints(
-			cipherSuite, clientPrincipal, serverPrincipal, constraints);
+			cipherSuite, clientPrincipal, serverPrincipal,
+			quantumSafeKeyExchange, constraints);
 			if (result == null) {
 				UnsupportedConstraintException uce = 
 	 				new UnsupportedConstraintException(

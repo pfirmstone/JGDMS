@@ -127,6 +127,20 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
     private boolean removed = false;
 
     /**
+     * <code>true</code> while any client may see this entry: no
+     * transaction holds it, it is not removed and no removal is
+     * pending. It lets a query decide, without this handle's lock,
+     * that it may run a client's filter on the entry. Written only
+     * under the lock, at the end of each method that changes
+     * <code>txnState</code>, <code>removePending</code> or
+     * <code>removed</code>. One flag rather than three volatile
+     * fields, because a commit removes a taken entry before it clears
+     * <code>txnState</code>. It may be stale by the time it is read:
+     * an entry is only ever taken or read after a check under the lock.
+     */
+    private volatile boolean visibleToAll;
+
+    /**
      * Create a new handle, calculating the hash for the object.
      * If <code>mgr</code> is non-<code>null</code> start the entry
      * as write locked under the given transaction.
@@ -149,6 +163,17 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
  	            "non-null holder must be non-null");
 	    txnState = new TxnState(mgr, TransactableMgr.WRITE, holder);
 	}
+	publishVisibility();
+    }
+
+    /** Return {@link #visibleToAll}. The caller need not hold the lock. */
+    boolean visibleToAll() {
+	return visibleToAll;
+    }
+
+    /** Recompute {@link #visibleToAll}; the caller owns this object. */
+    private void publishVisibility() {
+	visibleToAll = txnState == null && !removePending && !removed;
     }
 
     // inherit doc comment
@@ -339,6 +364,7 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
             } else {
                 txnState.add(mgr, op);
             }
+            publishVisibility();
         }
     }
 
@@ -374,6 +400,7 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
 	assert Thread.holdsLock(this);
 	assert !removePending;
 	removePending = true;
+	publishVisibility();
     }
 
     /**
@@ -387,6 +414,7 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
 
 	if (removePending) {
 	    removePending = false;
+	    publishVisibility();
 	    notifyAll();
 	}
     }
@@ -417,6 +445,7 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
 	final int rslt = txnState.prepare(mgr, space, this);
 	if (txnState.empty())
 	    txnState = null;
+	publishVisibility();
 
 	return rslt;
     }
@@ -430,6 +459,7 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
 	final boolean last = txnState.abort(mgr, space, this);
 	if (last)
 	    txnState = null;
+	publishVisibility();
     }
 
     public synchronized void commit(TransactableMgr mgr, 
@@ -442,6 +472,7 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
 	final boolean last = txnState.commit(mgr, space, this);
 	if (last)
 	    txnState = null;
+	publishVisibility();
     }
 
     @Override
@@ -451,6 +482,7 @@ class EntryHandle extends BaseHandle implements LeaseDesc, Transactable {
     
     public synchronized boolean remove() {
         if (!removed) removed = super.remove();
+        publishVisibility();
         return removed;
     }
 }

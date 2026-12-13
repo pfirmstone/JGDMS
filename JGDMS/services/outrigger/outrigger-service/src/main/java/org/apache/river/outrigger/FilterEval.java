@@ -37,8 +37,10 @@ import au.net.zeus.jgdms.cel.eval.Evaluator;
  * "does the predicate hold?" — <b>class-free, fail-closed, total</b>.
  *
  * <p>This class NEVER decides entitlement — that is the caller's job, done before
- * {@link #matches} is ever called (the confirm window's {@code canPerform} gate on
- * the capture path; the {@code transition.getTxn()} gate on the fan-out path). By
+ * {@link #matches} is ever called (the visibility check on the capture path, see
+ * {@code EntryHolder.confirmAvailabilityWithTxn}; the {@code transition.getTxn()}
+ * gate on the fan-out path). No entry lock is held while it runs on the capture
+ * path, so two threads may evaluate one rep at the same time. By
  * the time control reaches here the candidate is one the requesting client is
  * already entitled to observe; {@code matches} only answers the predicate.
  *
@@ -58,8 +60,8 @@ import au.net.zeus.jgdms.cel.eval.Evaluator;
  *       Option&nbsp;B), <b>reusing the candidate rep's already-decoded body</b>
  *       ({@link EntryRep#decoded()} &rarr;
  *       {@link EntryProjection#projectReusing}, the ratified &sect;4.2/&sect;4.4
- *       slice reuse) so no {@code O(body)} structural re-decode runs under the
- *       {@code handle} lock or on the journal thread. An undecodable /
+ *       slice reuse) so no {@code O(body)} structural re-decode runs per
+ *       evaluation, on a query thread or the journal thread. An undecodable /
  *       over-budget projection ⇒ fail-closed.</li>
  *   <li>With a FRESH {@link Evaluator} per candidate, evaluate every applicable
  *       filter against that one projection; <b>all must return {@code BoolV(true)}</b>.
@@ -212,8 +214,8 @@ final class FilterEval {
             // write path, or restore() on the recovery path — each of which already ran the
             // one full, fully-validating EntryRepV2Codec.decode of the body and retained its
             // result. Consuming that here removes an O(body) STRUCTURAL re-decode per
-            // candidate from inside EntryHolder.confirmAvailability's synchronized(handle)
-            // window and from the single OperationJournal fan-out thread. That term was
+            // candidate evaluation, on query threads and on the single OperationJournal
+            // fan-out thread. That term was
             // charged against nothing: MAX_PROJECTION_DECODE_BYTES (64 KiB) bounds per-field
             // VALUE decode only, so the structural term was bounded solely by the 8 MiB
             // EntryRep-v2 body ceiling — attacker-controlled at write time.
@@ -230,9 +232,10 @@ final class FilterEval {
             // SchemaChain.decodeChain(entryChainBytes), which re-ran per candidate per
             // evaluation over byte-identical input. It is already bounded by the STD-006 §4.5
             // chain ceilings (64 KiB / 64 records), so the ratified §4.4 ceiling held without
-            // it; the memo simply makes it once-per-rep instead of once-per-evaluation, in the
-            // same lock-held / journal-thread window. Verdicts are unchanged: the memo is
-            // keyed on (and served only for) the very Decoded the chain came from.
+            // it; the memo simply makes it once-per-rep instead of once-per-evaluation, on the
+            // same threads. Verdicts are unchanged: the memo is keyed on (and served only for)
+            // the very Decoded the chain came from. It is an immutable pair behind a volatile,
+            // so concurrent evaluations of one rep at worst decode the chain twice.
             final EntryV2Codec.Decoded reusable = candidate.decoded();
             final EntryProjection projection = (reusable != null)
                     ? EntryProjection.projectReusing(candidate, reusable, referenced)

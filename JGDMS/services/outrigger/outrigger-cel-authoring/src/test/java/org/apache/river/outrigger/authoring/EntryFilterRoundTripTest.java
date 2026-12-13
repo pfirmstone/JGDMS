@@ -30,6 +30,7 @@ import org.apache.river.outrigger.FilterAdmission;
 import org.apache.river.outrigger.proxy.EntryRep;
 import net.jini.space.FilterRejectedException;
 
+import au.net.zeus.jgdms.cel.authoring.CelEncodeException;
 import au.net.zeus.jgdms.cel.authoring.CelParseException;
 
 /**
@@ -77,6 +78,16 @@ public class EntryFilterRoundTripTest {
             assertTrue(e.reason() == FilterRejectedException.Reason.FILTER_TYPE_MISMATCH
                     || e.reason() == FilterRejectedException.Reason.FILTER_RESULT_TYPE_MISMATCH,
                     "expected a type/result-type rejection, got " + e.reason());
+        }
+    }
+
+    @Test
+    public void overCostRuleIsRejectedAtAuthoringNamingThePart() throws Exception {
+        try {
+            EntryFilter.compile("a.contains(\"abcdefghijklmnop\")", Doc.class);
+            fail("an over-cost rule compiled");
+        } catch (CelEncodeException e) {
+            assertTrue(e.getMessage().contains("at most 15 bytes"), e.getMessage());
         }
     }
 

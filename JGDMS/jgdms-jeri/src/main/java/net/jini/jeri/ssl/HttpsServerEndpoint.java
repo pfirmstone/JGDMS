@@ -124,6 +124,14 @@ import net.jini.security.SecurityContext;
  * <li> {@link DelegationRelativeTime}, trivially, when delegation is not
  *	supported
  * <li> {@link Integrity#YES}
+ * <li> {@link net.jini.core.constraint.QuantumSafeConfidentiality}, only when
+ *	the JSSE provider is SunJSSE and every group the server negotiates
+ *	(the names of the system property
+ *	<code>org.apache.river.jeri.ssl.serverNamedGroups</code> that the Java
+ *	virtual machine supports) is quantum safe, as
+ *	<code>X25519MLKEM768</code> is. The default value of the property
+ *	also names classical groups, so by default the constraint is not
+ *	supported; see the property below
  * <li> {@link ServerAuthentication}
  * <li> {@link ServerMinPrincipal}, when it contains a single
  *	<code>X500Principal</code> only
@@ -157,9 +165,8 @@ import net.jini.security.SecurityContext;
  * This class supports remote connections between authenticated servers and
  * authenticated or anonymous clients, and between anonymous servers and
  * anonymous clients. Connections between anonymous servers and authenticated
- * clients are not supported. Because of the suites available in the TLS/SSL
- * protocol, support for {@link Confidentiality#NO} requires the server to
- * authenticate with an RSA public key. <p>
+ * clients are not supported. {@link Confidentiality#NO} is not supported:
+ * every supported cipher suite encrypts. <p>
  *
  * If the server subject contains principals and credentials that would permit
  * authentication of more than one <code>X500Principal</code>, the endpoint
@@ -270,7 +277,7 @@ import net.jini.security.SecurityContext;
  * <ul>
  * <li> {@link SSLContext}, with the protocol specified by the
  *	<code>org.apache.river.jeri.ssl.sslProtocol</code> system property, or
- *	<code>"TLS"</code> if that property is not defined, to provide the
+ *	<code>"TLSv1.3"</code> if that property is not defined, to provide the
  *	TLS/SSL implementation. The {@link SSLContext#init SSLContext.init}
  *	method is called with <code>null</code> for the <code>random</code>
  *	parameter to use the default {@link SecureRandom} implementation.
@@ -307,7 +314,13 @@ import net.jini.security.SecurityContext;
  *	negotiate a new session before the server timeout occurs.
  * <li> <code>org.apache.river.jeri.ssl.sslProtocol</code> - The secure socket
  *	protocol used when obtaining {@link SSLContext} instances. The default
- *	is <code>"TLS"</code>.
+ *	is <code>"TLSv1.3"</code>. The value only selects the algorithm name
+ *	passed to {@link SSLContext#getInstance SSLContext.getInstance}; it does
+ *	not widen the protocol versions negotiated. Every connection made or
+ *	accepted, on both the <code>SSLEngine</code> and <code>SSLSocket</code>
+ *	paths and including connections through a custom socket factory, is
+ *	pinned to TLS 1.3, and any other negotiated protocol is refused,
+ *	whatever the value.
  * <li> <code>org.apache.river.jeri.ssl.trustManagerFactoryAlgorithm</code> - The
  *	algorithm used when obtaining {@link TrustManagerFactory}
  *	instances. The default is the value returned by {@link
@@ -316,9 +329,12 @@ import net.jini.security.SecurityContext;
  * <li> <code>org.apache.river.jeri.ssl.cipherSuites</code> - The TLS/SSL cipher
  *	suites that should be used for communication. The default is the list
  *	of suites supported by the JSSE implementation. The value should
- *	specify the suite names, separated by commas. The value will be ignored
- *	if it contains no suites or specifies suites that are not supported by
- *	the JSSE implementation. Suites appearing earlier in the list will be
+ *	specify the suite names, separated by commas. Only TLS 1.3 cipher suites
+ *	are used: a suite named in the value that is not a TLS 1.3 suite
+ *	supported by the JSSE implementation is dropped, and if none remain, no
+ *	suite is enabled and no constraints can be satisfied. The default list
+ *	is used instead only if the value is empty or the JSSE implementation
+ *	rejects the suite names. Suites appearing earlier in the list will be
  *	preferred to ones appearing later for suites that support the same
  *	requirements and preferences.
  * <li> <code>org.apache.river.jeri.https.idleServerConnectionTimeout</code> - The
@@ -537,8 +553,8 @@ import net.jini.security.SecurityContext;
  *	machine reports, where it can (on Linux and macOS), and 16384
  *	where it cannot (on Windows).
  * <li> <code>org.apache.river.jeri.ssl.serverNamedGroups</code> -
- *	The key exchange groups that a server negotiates, in order of
- *	preference, separated by commas. A client chooses among the groups
+ *	The key exchange groups that a server negotiates, separated by
+ *	commas; their order does not rank them. A client chooses among the groups
  *	that a server enables, and the groups that the Java virtual
  *	machine enables by default cost a server very different amounts of
  *	processor time before it has authenticated the client: about 2 ms
@@ -554,6 +570,19 @@ import net.jini.security.SecurityContext;
  *	server on a group, the groups are not restricted and that is
  *	logged at WARNING. An empty value does not restrict the groups.
  *	The groups apply to the SSLEngine and the SSLSocket paths alike.
+ *	To support {@link net.jini.core.constraint.QuantumSafeConfidentiality},
+ *	set the property to <code>X25519MLKEM768</code> alone: a server
+ *	supports the constraint only when every group it negotiates is quantum
+ *	safe, because a client may choose any group the server enables. When
+ *	the names are all quantum safe and the Java virtual machine supports
+ *	none of them, or cannot say which groups it supports, the server does
+ *	not listen unrestricted, which would serve the classical key exchange
+ *	that the value excluded: the listen fails with an
+ *	<code>IOException</code> that names this property and the groups. A
+ *	list that also names a classical group keeps the behaviour described
+ *	above, and does not make the server quantum safe unless the Java
+ *	virtual machine supports its quantum safe group and none of its
+ *	classical groups, which are then dropped.
  * <li> <code>org.apache.river.jeri.ssl.serverHandshakeCpuPermits</code> -
  *	The number of TLS handshakes, in the Java virtual machine (see
  *	maxServerHandshakes for what is shared),

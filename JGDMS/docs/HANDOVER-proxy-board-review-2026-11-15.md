@@ -1,6 +1,6 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
 GOVERNING STATE: E:\Claude\claim_register\hypotheses\PROXYBOARD\INDEX.md  (this file's claims: CL-PROXYBOARD-0001 to CL-PROXYBOARD-0031, CL-PROXYBOARD-0053); rulings: E:\Claude\claim_register\rulings\JGDMS\INDEX.md  (RL-JGDMS-0037 to RL-JGDMS-0050, RL-JGDMS-0052 to RL-JGDMS-0116, RL-JGDMS-0134 to RL-JGDMS-0191, RL-JGDMS-0198 to RL-JGDMS-0207, RL-JGDMS-0241 to RL-JGDMS-0249) and E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0005 to RL-DIRTYCHAI-0015)
-LATEST ADDENDUM: add.27 dated 2026-11-28 at heading "ADDENDUM add.27, AS-OF 2026-11-28 09:40 +1000"  (addenda govern body text)
+LATEST ADDENDUM: add.33 dated 2026-11-29 at heading "ADDENDUM add.33, AS-OF 2026-11-29 17:10 +1000"  (addenda govern body text)
 SUPERSEDED BY: none
 FASTEST-AGEING SECTION: LIVE STATE - re-read the disk before acting on it
 -->
@@ -825,3 +825,68 @@ Wrap-up before compaction. This addendum supersedes the NEXT ACTION lines of add
 - OPEN FOR THE OPERATOR: D4 to D10 in the parent scope; the RL-JGDMS-0244 question above; Part B dispatch; and everything listed open in add.24.
 - NOT VERIFIED: everything in the parent scope marked RELAYED; whether any provider initialises on load; whether a wire name can cause a fetch; whether LoadClassPermission is checked on the decode load path.
 - DEVIATIONS: the lint counts rose by one log line between add.24 and add.25 without a write by this session; another session wrote to the register. Not investigated.
+
+## ADDENDUM add.28, AS-OF 2026-11-29 12:40 +1000
+
+Trigger: the operator relayed a message from the DER/transport coordinator (session db3d4854) asking this session to update `relay-isolation/DESIGN-security.md` C3/K3 and the SubProcessLauncher scope.
+
+- Rulings cited by the message, each read in RULING_INDEX.md before use: RL-JGDMS-0250, RL-JGDMS-0251, RL-JGDMS-0252, RL-JGDMS-0257; also read RL-JGDMS-0111, RL-JGDMS-0236. This session registered none of them and wrote nothing to the register.
+- Read: `J:/aot-cds-protectiondomain-2026-11-28/NOTE-AOT-CDS-ProtectionDomain-SPIFFE-principal.md` and DirtyChai `PROTECTION_DOMAIN_PROCESS_PRINCIPAL.md` (both by the coordinator session; no DirtyChai source re-opened by this session).
+- Edited, uncommitted: `relay-isolation/DESIGN-security.md` (revision paragraph of 2026-11-29; dated notes in R14, R16e, R16l, the C3 ruling, K3; new open point 42 a to f) and `SOW-SubProcessLauncher-Implementation.md` (revision bullet in the header; dated notes under Task 2 and Task 5). Additions only; no existing text changed.
+- NOT A RULING: the uid source (systemd `DynamicUser=`, AppContainer per SPIFFE ID) and "the launcher waits on Part A step A3" come from the coordinator's message; recorded in both files as such.
+- OPEN for the operator: open point 42 a to f in DESIGN-security.md (identity against SPIFFE ID; who owns the AOT cache after the dump; the startup check in a JVM with no SVID; what principal a proxy JVM's domains carry; where and when the cache is made; `DynamicUser=` naming and uid reuse); the Windows native helper against the SOW's non-goal on new privileged primitives.
+- NOT VERIFIED: systemd behaviour for units sharing a `User=` name under `DynamicUser=`; `-XX:AOTMode=on` behaviour on DirtyChai; what `SpiffeCredentialManager.getSubject()` returns with no agent.
+- Repository state seen: JGDMS HEAD 66ab63b67e5376f6611e0d24668299792e559aaf; the files listed as uncommitted in add.27 are now committed by someone other than this session (2c1eec896).
+- IN FLIGHT: nothing. NEXT ACTION: unchanged from add.27.
+
+## ADDENDUM add.29, AS-OF 2026-11-29 13:00 +1000
+
+Trigger: operator message of 2026-11-29 12:24 +1000 answering the four questions of add.28.
+
+- Registered by this session (kind ruling, JGDMS): RL-JGDMS-0258, RL-JGDMS-0259, RL-JGDMS-0260, RL-JGDMS-0261. Rulings range for this session now ends at RL-JGDMS-0261 (RL-JGDMS-0250 to RL-JGDMS-0257 are the coordinator's).
+- Edited, uncommitted: `relay-isolation/DESIGN-security.md` open point 42 (ruled block for a, b, c); `SOW-SubProcessLauncher-Implementation.md` (ruled notes under Task 2 and Task 5).
+- OPEN: open point 42 d, e, f; how the launcher takes the cache over after a dump under the proxy uid; whether a server certificate with no SPIFFE ID is refused a module (session's reading, not ruled).
+- IN FLIGHT: nothing. NEXT ACTION: unchanged from add.27.
+
+## ADDENDUM add.30, AS-OF 2026-11-29 13:10 +1000
+
+Trigger: operator messages of 2026-11-29 12:27 and 12:29 +1000.
+
+- Registered by this session: RL-JGDMS-0262. Rulings range for this session now ends at RL-JGDMS-0262.
+- Edited, uncommitted: `relay-isolation/DESIGN-security.md` K3 (new bullet) and open point 42b.
+- OPEN: the closed list of launcher instructions is a proposal, not written; K9 and the launcher instruction set were not re-read for the K3 bullet.
+- IN FLIGHT: nothing. NEXT ACTION: unchanged from add.27.
+
+## ADDENDUM add.31, AS-OF 2026-11-29 13:25 +1000
+
+Trigger: operator relayed the coordinator's message of 2026-11-29 12:44 +1000 citing RL-JGDMS-0263 (read in RULING_INDEX.md by this session before acting).
+
+- DO NOT EDIT from this session any more: `relay-isolation/DESIGN-security.md`, `SOW-SubProcessLauncher-Implementation.md` (RL-JGDMS-0263), and STD-006 (coordinator's message; not read as a ruling by this session). Changes to them go by mail to the atomicder box.
+- This session's edits to those two files made earlier today (add.28 to add.30) are in the working tree, uncommitted, and now belong to the atomicder session to keep, change or commit.
+- MAIL: folders `E:\Claude\mail` and `E:\Claude\tools` are connected to this session. `E:\Claude\MAIL_PROTOCOL.md` is NOT readable (outside the connected folders), so no box was created and nothing was sent. The operator was asked for access to it. Suggested box name from the coordinator: proxyboard.
+- This session cannot be woken by mail: no Monitor and no background watcher (device shell runs at most 180 s per call). Check the box at the start of each turn the operator gives; no timers.
+- IN FLIGHT: nothing. NEXT ACTION: once the protocol is readable, read it, create the box as it says, send the atomicder box one entry listing the edits of add.28 to add.30, RL-JGDMS-0258 to RL-JGDMS-0262 and the open items; then as add.27.
+
+## ADDENDUM add.32, AS-OF 2026-11-29 13:40 +1000
+
+Trigger: operator granted `E:\Claude`; mail bootstrap. Corrects add.31's box name.
+
+- MAIL BOX OF THIS SESSION: `proxydesign` (NOT proxyboard). `E:\Claude\MAIL_PROTOCOL.md` read whole. Another session took `proxyboard` about 20 s before this session's first write; per the protocol the newer side renames. Nothing of this session exists under the name proxyboard.
+- Sent: entry 2026-11-29-proxydesign-1 in `E:\Claude\mail\atomicder\from-proxydesign.md` (hand-over of the two files' edits, RL-JGDMS-0258 to RL-JGDMS-0262, open items, the collision). Own journal: `E:\Claude\mail\proxydesign\STATE.md`.
+- EVERY TURN, FIRST: `MAIL_ROOT=$HOME/mnt/mail python3 -I $HOME/mnt/tools/mailcheck.py proxydesign` on the device shell (exit 0 nothing, 10 mail). No watcher, no timer. After reading an entry whole (with its END line in the output), `--advance <sender> <id>`.
+- SEEN, NOT VERIFIED: the proxyboard entry says phase 1 and CL-PROXYBOARD-0007 results exist under `J:/objectcodec-phase1-2026-11-28` (not connected to this session), and that its author wrote then reverted duplicate text in DESIGN-security.md; only the presence of this session's additions was checked.
+- IN FLIGHT: nothing. NEXT ACTION: ask the operator for the phase 1 results folder; review them against source; then D5 to D10 and the RL-JGDMS-0244 question as in add.27.
+
+## ADDENDUM add.33, AS-OF 2026-11-29 17:10 +1000 (WRAP-UP)
+
+Trigger: operator's wrap-up instruction of 2026-11-29 17:05 +1000.
+
+- CLAIMS SETTLED: none. CL-PROXYBOARD-0007 has a results file this session has not read (`J:/objectcodec-phase1-2026-11-28`, not connected); its status was not changed by this session.
+- RULINGS registered by this session today: RL-JGDMS-0258, RL-JGDMS-0259, RL-JGDMS-0260, RL-JGDMS-0261, RL-JGDMS-0262. This session's rulings now run RL-JGDMS-0241 to RL-JGDMS-0249 and RL-JGDMS-0258 to RL-JGDMS-0262.
+- TERMINOLOGY (operator 16:54): "proxy board" is replaced by "system isolation"; definitions are RL-JGDMS-0268, RL-JGDMS-0269, RL-JGDMS-0270. Earlier text in this file keeps the old term.
+- SINGLE WRITER: RL-JGDMS-0263. This session does not edit `relay-isolation/DESIGN-security.md`, `SOW-SubProcessLauncher-Implementation.md` or STD-006; changes go by mail to atomicder. This session's additions of today to the first two were committed by the atomicder session as 1581007f5 (119 and 102 lines added, none deleted), together with its own.
+- MAIL: box `proxydesign` (add.32 has the commands). Marks: atomicder at 2026-11-29-atomicder-1, proxyboard at 2026-11-29-proxyboard-2. Box `proxyboard` is the Marshaler-guide chat (Sonnet 5, session_019Czdb4AfDDwLerDLUVREyK), confirmed by the operator and by its own entry. Nothing sent is waiting on a reply. Box empty at 17:05.
+- OPEN POINT 42d: atomicder reports by reading that `getSubject()` returns null with no agent (DirtyChai `PROTECTION_DOMAIN_PROCESS_PRINCIPAL.md` section 10); not re-opened by this session; a run test is proposed to the operator by atomicder.
+- NOT DONE: (1) review of the phase 1 and CL-PROXYBOARD-0007 results against source; (2) checking this session's scopes (the ObjectCodec class-admission scope, Part B especially, and the phase 1 scope) against RL-JGDMS-0264 to RL-JGDMS-0285, which this session only skimmed in RULING_INDEX.md; RL-JGDMS-0276, RL-JGDMS-0277 and RL-JGDMS-0278 bear on Part B; (3) D4 to D10, the RL-JGDMS-0244 question and the fate of RL-JGDMS-0247, all waiting on (1).
+- UNCOMMITTED: this file only. JGDMS HEAD ca1e02f86cd6586fc98d88329d96a1485b8967ae.
+- IN FLIGHT: nothing. NEXT ACTION: first run the mail check; then ask the operator to connect `J:\objectcodec-phase1-2026-11-28` and do (1), then (2), then put (3) to the operator.

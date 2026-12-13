@@ -46,6 +46,7 @@ import net.jini.core.constraint.Delegation;
 import net.jini.core.constraint.Integrity;
 import net.jini.core.constraint.InvocationConstraint;
 import net.jini.core.constraint.InvocationConstraints;
+import net.jini.core.constraint.QuantumSafeConfidentiality;
 import net.jini.core.constraint.ServerAuthentication;
 import net.jini.core.constraint.ServerMinPrincipal;
 import net.jini.id.UuidFactory;
@@ -90,6 +91,7 @@ public class ProxyPartsAtomicAuditTest {
         m.put("KerberosEndpoint", KerberosEndpoint.getInstance("127.0.0.1", 1, new KerberosPrincipal("svc@EXAMPLE.ORG")));
         m.put("ConfidentialityStrength.STRONG", ConfidentialityStrength.STRONG);
         m.put("ConfidentialityStrength.WEAK", ConfidentialityStrength.WEAK);
+        m.put("QuantumSafeConfidentiality.YES", QuantumSafeConfidentiality.YES);
         m.put("BasicObjectEndpoint", new BasicObjectEndpoint(tcp, UuidFactory.generate(), false));
         m.put("BasicObjectEndpoint(DGC)", new BasicObjectEndpoint(tcp, UuidFactory.generate(), true));
         BasicObjectEndpoint oe = new BasicObjectEndpoint(tcp, UuidFactory.generate(), false);
@@ -183,6 +185,7 @@ public class ProxyPartsAtomicAuditTest {
         X500Principal p = new X500Principal("CN=audit");
         InvocationConstraint[] each = {
             Integrity.YES, Integrity.NO, Confidentiality.YES, Confidentiality.NO,
+            QuantumSafeConfidentiality.YES,
             ClientAuthentication.YES, ClientAuthentication.NO, ServerAuthentication.YES, ServerAuthentication.NO,
             Delegation.YES, Delegation.NO,
             new ClientMinPrincipal(p), new ClientMaxPrincipal(p), new ServerMinPrincipal(p),
@@ -226,6 +229,7 @@ public class ProxyPartsAtomicAuditTest {
     public void canonicalPartsComeBackAsTheCanonicalInstance() throws Exception {
         Object[] canonical = {
             ConfidentialityStrength.STRONG, ConfidentialityStrength.WEAK,
+            QuantumSafeConfidentiality.YES,
             TcpEndpoint.getInstance("127.0.0.1", 7), UdsEndpoint.getInstance("/tmp/jgdms-canon.sock"),
             HttpEndpoint.getInstance("127.0.0.1", 7),
             KerberosEndpoint.getInstance("127.0.0.1", 7, new KerberosPrincipal("svc@EXAMPLE.ORG")),

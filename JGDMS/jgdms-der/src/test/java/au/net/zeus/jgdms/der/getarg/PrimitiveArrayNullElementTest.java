@@ -51,8 +51,7 @@ class PrimitiveArrayNullElementTest {
 
     /** Every component wire type that is built into a primitive array. */
     private static final List<String> PRIMITIVE_COMPONENTS = List.of(
-            "boolean", "java.lang.Boolean", "byte", "java.lang.Byte", "short", "java.lang.Short",
-            "int", "java.lang.Integer", "long", "java.lang.Long");
+            "boolean", "byte", "short", "int", "long", "float", "double", "char");
 
     private static AtomicSerialSchemaRecord schema(String wireType) {
         return new AtomicSerialSchemaRecord("com.example.Holder",
@@ -60,7 +59,10 @@ class PrimitiveArrayNullElementTest {
     }
 
     private static byte[] valueOf(String componentWT) {
-        return componentWT.endsWith("oolean") ? DerWriter.writeBoolean(true) : DerWriter.writeInteger(1);
+        if (componentWT.endsWith("oolean")) return DerWriter.writeBoolean(true);
+        if (componentWT.endsWith("loat")) return DerWriter.writeOctetString(new byte[4]);
+        if (componentWT.endsWith("ouble")) return DerWriter.writeOctetString(new byte[8]);
+        return DerWriter.writeInteger(1);
     }
 
     /** One class's private SEQUENCE holding a single array field. */
@@ -84,8 +86,9 @@ class PrimitiveArrayNullElementTest {
     @Test
     void classFreeStore_refusesNull() {
         for (String c : PRIMITIVE_COMPONENTS) {
-            assertThrows(DerException.class, () -> DerFieldStore.classFree(schema("array:" + c),
+            DerException e = assertThrows(DerException.class, () -> DerFieldStore.classFree(schema("array:" + c),
                     new au.net.zeus.jgdms.der.DerReader(classSequence(valueOf(c), NULL))), c);
+            assertTrue(e.getMessage().contains("NULL element"), e.getMessage());
         }
     }
 

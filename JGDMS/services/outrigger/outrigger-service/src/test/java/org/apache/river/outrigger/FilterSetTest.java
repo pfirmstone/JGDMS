@@ -130,6 +130,26 @@ public class FilterSetTest {
     }
 
     @Test
+    public void builderKeepsOneCopyOfTheSchemaLessFilter() {
+        // Each null template in a multi-template op admits the same predicate.
+        // One copy per template would run it MAX_TEMPLATES times per candidate.
+        FilterSet.Builder b = new FilterSet.Builder();
+        for (int i = 0; i < FilterAdmission.MAX_TEMPLATES; i++) {
+            b.add(filter(null));
+        }
+        assertEquals(1, b.build().applicableTo(digest(1)).size());
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void builderStillRejectsASecondDifferentSchemaLessExpression() {
+        // De-duplication must not silently discard a predicate that differs.
+        new FilterSet.Builder()
+                .add(filter(null))
+                .add(new CompiledFilter(new ExprNode.LitBool(false), 0L, null))
+                .build();
+    }
+
+    @Test
     public void builderDeDupesSameSchemaDigest() {
         // Two templates of the SAME schema share one predicate (one envelope per
         // op) => one byDigest entry, not a rejection (§5 collision note).

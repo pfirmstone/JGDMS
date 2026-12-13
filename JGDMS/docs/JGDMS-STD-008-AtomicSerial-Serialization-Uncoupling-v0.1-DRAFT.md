@@ -1177,10 +1177,20 @@ discipline at the underlying DER reader (no separate cap needed at this layer).
   for an array type, where `<componentWireType>` is the recursive `toWireType` of the
   element class — e.g. `"array:int"`, `"array:java.lang.String"`,
   `"array:@AtomicSerial"`, `"array:enum:com.example.Color"`.
-- **Primitive arrays** (`boolean[]`/`short[]`/`int[]`/`long[]`): SEQUENCE of the
-  element-type's natural DER primitive (BOOLEAN/INTEGER, range-checked per element).
+- **Primitive arrays** (`boolean[]`/`short[]`/`int[]`/`long[]`/`float[]`/`double[]`/
+  `char[]`): SEQUENCE of the element-type's natural DER form (that of a single field of
+  the type, checked per element). A DER NULL element is rejected.
   `byte[]` is UNCHANGED — remains OCTET STRING (the existing mapping); it is NOT promoted
   to `"array:byte"` for compactness and back-compat.
+- **Boxed arrays** (`Boolean[]`/`Byte[]`/`Short[]`/`Integer[]`/`Long[]`/`Float[]`/
+  `Double[]`/`Character[]`; decided 2026-12-11): `<componentWireType>` is `nullable:`
+  followed by the primitive name, e.g. `"array:nullable:int"` for `Integer[]`, so that
+  the receiver rebuilds the type that was sent. The name says what the array holds, an
+  optional integer per element, and names no Java class (in Rust, `Vec<Option<i32>>`; in
+  Haskell, `[Maybe Int32]`). Each element is encoded as for the primitive array, or as
+  DER NULL. No other spelling is accepted. This is the one case where
+  `<componentWireType>` is not the `toWireType` of the element class, which for a single
+  `Integer` field remains `"int"`.
 - **`String[]`**: SEQUENCE of (UTF8String | DER NULL) — per-element nullability supported
   by tag-peeking on read.
 - **`@AtomicSerial[]`**: SEQUENCE of (nested-record SEQUENCE{schemaBytes, payloadBytes}
