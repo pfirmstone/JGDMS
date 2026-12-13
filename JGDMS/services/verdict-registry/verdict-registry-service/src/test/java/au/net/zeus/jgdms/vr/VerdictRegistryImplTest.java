@@ -897,16 +897,24 @@ public class VerdictRegistryImplTest {
                     new String[]{"http://example.com/a.jar"}, engineKeyPair));
 
             // Corrupt the snapshot file to simulate a partially-written disk.
+            // ReliableLog names it "Snapshot.<n>".  Until 2026-12-13 this
+            // loop looked for "snapshot." (lower case), matched no file, and
+            // the test then accepted a clean start as well as an
+            // IOException, so it could not fail (Fable review F8).
             java.io.File[] files = logDir.toFile().listFiles();
             assertNotNull("Log directory must contain files", files);
+            int corrupted = 0;
             for (java.io.File f : files) {
-                if (f.getName().startsWith("snapshot.")) {
+                if (f.getName().startsWith("Snapshot.")) {
                     // Overwrite the snapshot with garbage bytes.
                     try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
                         fos.write(new byte[]{(byte) 0xDE, (byte) 0xAD, (byte) 0xBE, (byte) 0xEF});
                     }
+                    corrupted++;
                 }
             }
+            assertTrue("a snapshot must exist to corrupt, or this test tests nothing",
+                    corrupted > 0);
 
             // Boot 2: must detect corruption and throw IOException.
             try {
@@ -914,14 +922,9 @@ public class VerdictRegistryImplTest {
                         registryKeyPair.getPrivate(), SIG_ALGORITHM,
                         phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 1,
                         logDir.toString());
-                // If no exception, the snapshot may not have existed yet
-                // (first snapshot is written at boot, so a log with just
-                // log-file entries may still succeed without the snapshot).
-                // That is acceptable behaviour — not all corruption is fatal.
+                fail("a corrupted snapshot must stop the registry starting");
             } catch (java.io.IOException e) {
                 // Expected: log corruption detected.
-                assertTrue("IOException must mention recovery or log corruption",
-                        e.getMessage() != null);
             }
         } finally {
             deleteDirectory(logDir);
@@ -1143,4 +1146,115 @@ public class VerdictRegistryImplTest {
         return to;
     }
 
+    /**
+     * Runs the upgrade consequence that VerdictType's javadoc and STD-006 s7.4
+     * state from reading: a log whose snapshot names a pre-rename constant
+     * ({@code DANGEROUS}) cannot be recovered, and the registry does not start.
+     * The snapshot is written by this code and then edited as a fixture: the
+     * serialized constant name {@code NON_COMPLIANT} is replaced by
+     * {@code DANGEROUS}.
+     */
+    @Test
+    public void testLogNamingAPreRenameConstantStopsTheRegistryStarting()
+            throws Exception {
+        java.nio.file.Path logDir =
+                java.nio.file.Files.createTempDirectory("vr-test-old-name-");
+        java.nio.file.Path bootTwoDir = null;
+        java.nio.file.Path editedDir = null;
+        try {
+            String hash = hash64("d5e6");
+            VerdictRegistryImpl boot1 = new VerdictRegistryImpl(
+                    registryKeyPair.getPrivate(), SIG_ALGORITHM,
+                    phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 1,
+                    logDir.toString());
+            boot1.registerAnalysisEngine("e1", engineKeyPair.getPublic(), SIG_ALGORITHM);
+            boot1.submitReport("e1", buildSignedReport(
+                    hash, VerdictType.NON_COMPLIANT, new String[0],
+                    new String[]{"http://example.com/a.jar"}, engineKeyPair));
+
+            // Boot 2 (on a copy: boot 1 still holds the files on Windows)
+            // recovers the updates and writes them into a fresh snapshot.
+            bootTwoDir = copyDirectory(logDir, "vr-test-old-name-boot2-");
+            VerdictRegistryImpl boot2 = new VerdictRegistryImpl(
+                    registryKeyPair.getPrivate(), SIG_ALGORITHM,
+                    phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 1,
+                    bootTwoDir.toString());
+            assertEquals("control: the unedited log recovers the condemnation",
+                    VerdictType.NON_COMPLIANT, boot2.getVerdictByHash(hash).getVerdict());
+
+            editedDir = copyDirectory(bootTwoDir, "vr-test-old-name-edited-");
+            int editedFiles = 0;
+            java.io.File[] files = editedDir.toFile().listFiles();
+            assertNotNull(files);
+            for (java.io.File f : files) {
+                if (!f.getName().startsWith("Snapshot.")) {
+                    continue;
+                }
+                byte[] before = java.nio.file.Files.readAllBytes(f.toPath());
+                byte[] after = replaceSerializedString(before, "NON_COMPLIANT", "DANGEROUS");
+                if (after.length != before.length) {
+                    java.nio.file.Files.write(f.toPath(), after);
+                    editedFiles++;
+                }
+            }
+            assertTrue("the snapshot must name the constant, or this test edits nothing",
+                    editedFiles > 0);
+
+            try {
+                new VerdictRegistryImpl(
+                        registryKeyPair.getPrivate(), SIG_ALGORITHM,
+                        phoenixKeyPair.getPublic(),   SIG_ALGORITHM, 1,
+                        editedDir.toString());
+                fail("a log that names DANGEROUS must stop the registry starting");
+            } catch (IOException expected) {
+                boolean namesConstant = false;
+                for (Throwable t = expected; t != null; t = t.getCause()) {
+                    if (t.getMessage() != null && t.getMessage().contains("DANGEROUS")) {
+                        namesConstant = true;
+                    }
+                }
+                assertTrue("the failure must be the unknown constant, not another fault",
+                        namesConstant);
+            }
+        } finally {
+            deleteDirectory(logDir);
+            deleteDirectory(bootTwoDir);
+            deleteDirectory(editedDir);
+        }
+    }
+
+    /**
+     * Replaces every Java-serialization string (two-byte length, then the
+     * bytes) equal to {@code from} by {@code to}.  Returns the input array
+     * unchanged in length when nothing matched.
+     */
+    private static byte[] replaceSerializedString(byte[] in, String from, String to) {
+        byte[] f = serializedString(from);
+        byte[] t = serializedString(to);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(in.length);
+        int i = 0;
+        while (i < in.length) {
+            boolean match = i + f.length <= in.length;
+            for (int k = 0; match && k < f.length; k++) {
+                match = in[i + k] == f[k];
+            }
+            if (match) {
+                out.write(t, 0, t.length);
+                i += f.length;
+            } else {
+                out.write(in[i]);
+                i++;
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] serializedString(String s) {
+        byte[] chars = s.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] out = new byte[chars.length + 2];
+        out[0] = (byte) (chars.length >>> 8);
+        out[1] = (byte) chars.length;
+        System.arraycopy(chars, 0, out, 2, chars.length);
+        return out;
+    }
 }
