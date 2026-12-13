@@ -338,6 +338,139 @@ public class LookupAttributesRecordEntryTest {
         }
     }
 
+    /** Root of a deep mixed chain: @SerialEntry, one private wire field. */
+    @SerialEntry
+    public static class DeepRoot implements Entry {
+        private String x;
+
+        public DeepRoot() {}
+
+        public DeepRoot(String x) { this.x = x; }
+
+        public DeepRoot(GetEntryArg arg) throws IOException {
+            this.x = arg.get("x", null, String.class);
+        }
+
+        public static EntryWireField[] entryForm() {
+            return new EntryWireField[] { new EntryWireField("x", String.class) };
+        }
+
+        public static void serialize(PutEntryArg arg, DeepRoot r) throws IOException {
+            arg.put("x", r.x);
+            arg.writeArgs();
+        }
+    }
+
+    /** Middle of the deep chain: legacy, one public field. */
+    public static class DeepMid extends DeepRoot {
+        public String y;
+
+        public DeepMid() {}
+
+        public DeepMid(String x, String y) {
+            super(x);
+            this.y = y;
+        }
+    }
+
+    /** Leaf of the deep chain: @SerialEntry again, one private wire field. */
+    @SerialEntry
+    public static class DeepLeaf extends DeepMid {
+        private String z;
+
+        public DeepLeaf() {}
+
+        public DeepLeaf(String x, String y, String z) {
+            super(x, y);
+            this.z = z;
+        }
+
+        public DeepLeaf(GetEntryArg arg) throws IOException {
+            this.z = arg.get("z", null, String.class);
+        }
+
+        public static EntryWireField[] entryForm() {
+            return new EntryWireField[] { new EntryWireField("z", String.class) };
+        }
+
+        public static void serialize(PutEntryArg arg, DeepLeaf l) throws IOException {
+            arg.put("z", l.z);
+            arg.writeArgs();
+        }
+    }
+
+    /** @SerialEntry with a public Java field that is NOT in entryForm(): STD-005 says it is computed. */
+    @SerialEntry
+    public static class ComputedEntry implements Entry {
+        public String w;
+        public String note;
+
+        public ComputedEntry() {}
+
+        public ComputedEntry(String w, String note) {
+            this.w = w;
+            this.note = note;
+        }
+
+        public ComputedEntry(GetEntryArg arg) throws IOException {
+            this.w = arg.get("w", null, String.class);
+            this.note = "derived";
+        }
+
+        public static EntryWireField[] entryForm() {
+            return new EntryWireField[] { new EntryWireField("w", String.class) };
+        }
+
+        public static void serialize(PutEntryArg arg, ComputedEntry c) throws IOException {
+            arg.put("w", c.w);
+            arg.writeArgs();
+        }
+    }
+
+    // Reviewer probes q1 and q2 (Opus review round 2, 2026-12-13), committed as tests.
+
+    @Test
+    public void legacyMiddleTemplateMatchesADeepMixedChainEntry() {
+        Entry deep = new DeepLeaf("X", "Y", "Z");
+        assertTrue(LookupAttributes.matches(new DeepMid(null, "Y"), deep));
+        assertFalse(LookupAttributes.matches(new DeepMid(null, "N"), deep));
+        assertTrue(LookupAttributes.matches(new DeepMid("X", null), deep));
+        assertFalse(LookupAttributes.matches(new DeepMid("Q", null), deep));
+    }
+
+    @Test
+    public void rootTemplateMatchesADeepMixedChainEntry() {
+        Entry deep = new DeepLeaf("X", "Y", "Z");
+        assertTrue(LookupAttributes.matches(new DeepRoot("X"), deep));
+        assertFalse(LookupAttributes.matches(new DeepRoot("Q"), deep));
+        assertTrue(LookupAttributes.matches(new DeepRoot((String) null), deep));
+    }
+
+    @Test
+    public void equalSeesEveryLevelOfADeepMixedChain() {
+        Entry deep = new DeepLeaf("X", "Y", "Z");
+        assertTrue(LookupAttributes.equal(deep, new DeepLeaf("X", "Y", "Z")));
+        assertFalse(LookupAttributes.equal(deep, new DeepLeaf("X", "Y", "Z2")));
+        assertFalse(LookupAttributes.equal(deep, new DeepLeaf("X", "Y2", "Z")));
+        assertFalse(LookupAttributes.equal(deep, new DeepLeaf("X2", "Y", "Z")));
+    }
+
+    @Test
+    public void leafTemplateMatchesADeepMixedChainEntryOnEachLevel() {
+        Entry deep = new DeepLeaf("X", "Y", "Z");
+        assertTrue(LookupAttributes.matches(new DeepLeaf(null, null, "Z"), deep));
+        assertFalse(LookupAttributes.matches(new DeepLeaf(null, null, "Q"), deep));
+        assertTrue(LookupAttributes.matches(new DeepLeaf(null, "Y", null), deep));
+        assertFalse(LookupAttributes.matches(new DeepLeaf(null, "N", null), deep));
+    }
+
+    @Test
+    public void publicFieldOutsideEntryFormIsNotCompared() {
+        assertTrue(LookupAttributes.equal(new ComputedEntry("w", "n1"), new ComputedEntry("w", "n2")));
+        assertTrue(LookupAttributes.matches(new ComputedEntry(null, "n1"), new ComputedEntry("w", "n2")));
+        assertFalse(LookupAttributes.equal(new ComputedEntry("w", "n1"), new ComputedEntry("v", "n1")));
+    }
+
     @Test
     public void locationFloorTemplateMatchesALegacySubclassOfLocation() {
         // Location's entryForm() order is floor, room, building (not alphabetical).
