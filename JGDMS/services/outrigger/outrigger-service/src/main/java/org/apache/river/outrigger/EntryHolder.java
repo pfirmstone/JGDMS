@@ -412,11 +412,8 @@ class EntryHolder implements TransactionConstants {
      * it (INV-2). A rejected entry is not recorded as a conflict even if a
      * transaction has locked it meanwhile: it can never satisfy this query.
      * <p>
-     * The transaction <em>is</em> held active across the evaluation, so it cannot
-     * complete meanwhile. Releasing it would let a completing transaction, which
-     * holds its own monitor while it calls a query watcher, deadlock with that
-     * watcher's capture, which holds the watcher's monitor and calls the
-     * transaction.
+     * The transaction <em>is</em> held active across the evaluation, so it
+     * cannot complete while an operation under it is running.
      */
     private boolean confirmAvailabilityWithTxn(EntryRep rep,
 	      EntryHandle handle, TransactableMgr txnMgr, boolean takeIt,

@@ -124,23 +124,30 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
      */
     private volatile TxnMonitorTask	monitorTask;
 
-    /** Count of number of threads holding a read lock on state */
+    /**
+     * Number of holds on the active state; guarded by
+     * <code>holders</code>.
+     */
     private int stateReaders = 0;
 
     /** 
-     * <code>true</code> if there is a blocked state change. Used
-     * to give writers priority.
+     * <code>true</code> once a state change has started to wait. Used
+     * to give writers priority. Guarded by <code>holders</code>.
      */
     private boolean stateChangeWaiting = false;
 
     /**
      * The threads that hold this transaction active, each with its number
-     * of holds; guarded by this. <code>allowStateChange</code> is called
-     * in a finally block whether or not the <code>ensureActive</code>
-     * before it succeeded, and this is how it tells which. It used to tell
-     * from <code>stateChangeWaiting</code>: once a state change was
-     * waiting, an operation in progress no longer released its hold, and
-     * <code>makeInactive</code> never returned.
+     * of holds. <code>allowStateChange</code> is called in a finally block
+     * whether or not the <code>ensureActive</code> before it succeeded, and
+     * this is how it tells which.
+     * <p>
+     * Its monitor guards the holds, so that <code>ensureActive</code> can
+     * refuse, and the <code>allowStateChange</code> after a refusal can
+     * return, without this object's monitor. A completing transaction keeps
+     * that monitor while it waits for each query watcher's, and a watcher's
+     * capture calls both methods while it keeps the watcher's. Where both
+     * are taken, this object's monitor is taken first.
      */
     private final Map<Thread, Integer> holders =
 	new HashMap<Thread, Integer>();
@@ -209,24 +216,28 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
      * @throws CannotJoinException if the transaction
      * is not active or a state change is pending.  
      */
-    synchronized void ensureActive() throws CannotJoinException {
+    void ensureActive() throws CannotJoinException {
 	final Thread me = Thread.currentThread();
-	final Integer held = holders.get(me);
-	/* A thread that already holds this transaction active may hold it
-	 * again even with a state change waiting. The change is waiting for
-	 * that thread, and were the inner call refused, the allowStateChange
-	 * paired with it would release the outer hold.
-	 */
-	if (held == null && (state != ACTIVE || stateChangeWaiting)) {
-	    final String msg = "transaction mgr:" + tr + ", id:" + trId +
-		" not active, in state " + TxnConstants.getName(state);
-	    final CannotJoinException e = new CannotJoinException(msg);
-	    logger.log(Levels.FAILED, msg, e);
-	    throw e; 
+	synchronized (holders) {
+	    final Integer held = holders.get(me);
+	    /* A thread that already holds this transaction active may hold
+	     * it again even with a state change waiting. The change is
+	     * waiting for that thread, and were the inner call refused, the
+	     * allowStateChange paired with it would release the outer hold.
+	     */
+	    if (held != null || (state == ACTIVE && !stateChangeWaiting)) {
+		assert stateReaders >= 0;
+		holders.put(me,
+		    Integer.valueOf(held == null ? 1 : held.intValue() + 1));
+		stateReaders++;
+		return;
+	    }
 	}
-	assert stateReaders >= 0;
-	holders.put(me, Integer.valueOf(held == null ? 1 : held.intValue() + 1));
-	stateReaders++;
+	final String msg = "transaction mgr:" + tr + ", id:" + trId +
+	    " not active, in state " + TxnConstants.getName(state);
+	final CannotJoinException e = new CannotJoinException(msg);
+	logger.log(Levels.FAILED, msg, e);
+	throw e; 
     }
 
     /**
@@ -236,35 +247,63 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
      * corresponding <code>ensureActive</code> call threw
      * <code>CannotJoinException</code>.
      */
-    synchronized void allowStateChange() {
+    void allowStateChange() {
 	final Thread me = Thread.currentThread();
-	final Integer held = holders.get(me);
-	if (held == null)
-	    return;
-	if (held.intValue() == 1)
+	synchronized (holders) {
+	    if (!holders.containsKey(me))
+		return;
+	    if (!stateChangeWaiting) {
+		release(me);
+		return;
+	    }
+	}
+	/* A state change waits, and waking it takes this object's monitor.
+	 * The hold stays counted until the monitor is ours: while it is, no
+	 * state change has got past makeInactive, so no thread keeps the
+	 * monitor while it waits for a watcher's.
+	 */
+	synchronized (this) {
+	    synchronized (holders) {
+		release(me);
+	    }
+	    notifyAll();
+	}
+    }
+
+    /** Drop one of <code>me</code>'s holds; guarded by <code>holders</code>. */
+    private void release(Thread me) {
+	final int held = holders.get(me).intValue();
+	if (held == 1)
 	    holders.remove(me);
 	else
-	    holders.put(me, Integer.valueOf(held.intValue() - 1));
+	    holders.put(me, Integer.valueOf(held - 1));
 	stateReaders--;
 	assert stateReaders >= 0;
-	notifyAll();
     }
 
     /**
      * Prevents new operations from being started under this
      * transaction and blocks until in process operations are
-     * completed.
+     * completed. Releases this object's monitor while it blocks, even if
+     * the caller already held it.
      */
     synchronized void makeInactive() {
-	stateChangeWaiting = true;
-	assert stateReaders >= 0;
-	while (stateReaders != 0) {
+	synchronized (holders) {
+	    stateChangeWaiting = true;
+	}
+	while (isHeld()) {
 	    try {
 		wait();
 	    } catch (InterruptedException e) {
 		throw new AssertionError(e);
 	    }
+	}
+    }
+
+    private boolean isHeld() {
+	synchronized (holders) {
 	    assert stateReaders >= 0;
+	    return stateReaders != 0;
 	}
     }
 
