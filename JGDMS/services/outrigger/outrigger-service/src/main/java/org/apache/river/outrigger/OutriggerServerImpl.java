@@ -1489,14 +1489,48 @@ public class OutriggerServerImpl
     }
 
     /**
-     * Check if an entry (or template) class definition
-     * has changed. If so, throw an exception. If it is a new
-     * class, then we remember it.
+     * Check entries or templates against the class hashes this space has
+     * recorded. Throws if a class definition has changed. Records
+     * nothing: use this for every call that stores nothing (templates for
+     * read, take, notify, contents and the availability events) and for the
+     * early refusal of a write. A template naming a class the space has
+     * not seen is accepted and leaves no trace, so a client that only
+     * reads cannot fix a class hash in the space (CL-TURNSTILE-0003).
      *
-     * <p>The whole chain is checked before anything is recorded, so a
-     * call that throws leaves <code>typeHashes</code> as it found it.
-     * (Recording the leaf first let a refused write be accepted on
-     * retry, and a space then failed to restart with "Class mismatch";
+     * @see #recordTypes
+     */
+    private void typeCheck(EntryRep... reps) throws UnmarshalException {
+	walkTypes(reps, false);
+    }
+
+    /**
+     * Check entries about to be stored, then remember their new classes.
+     * Call this where the write can no longer fail for another reason
+     * (after the transaction is known to be active, before the log
+     * record), and for each entry replayed from the log, so that only
+     * stored entries put a class hash in the registry.
+     *
+     * <p>All the entries are checked before any class is recorded, and
+     * the classes of earlier entries count against later ones, so a call
+     * that throws leaves <code>typeHashes</code> as it found it and a
+     * batch is recorded whole or not at all. (A refused batch used to
+     * leave the classes of its earlier entries behind, and a space then
+     * failed to restart with "Class mismatch"; CL-TURNSTILE-0003. The
+     * claim of 9447068b3 that a refused write changes nothing was false
+     * for <code>write(EntryRep[], ...)</code> until this.)
+     */
+    private void recordTypes(EntryRep... reps) throws UnmarshalException {
+	walkTypes(reps, true);
+    }
+
+    /**
+     * Check every class of every given rep, and if <code>record</code> is
+     * set and all of them pass, record the new ones.
+     *
+     * <p>The whole chain of every rep is checked before anything is
+     * recorded, so a call that throws leaves <code>typeHashes</code> as it
+     * found it. (Recording the leaf first let a refused write be accepted
+     * on retry, and a space then failed to restart with "Class mismatch";
      * CL-TURNSTILE-0002.)
      *
      * <p>Every class in the chain is checked, including the classes above
@@ -1511,23 +1545,35 @@ public class OutriggerServerImpl
      * rep this server stores agrees with the one registry, so the stored
      * reps agree with each other and replay in any order.
      */
-    private void typeCheck(EntryRep rep) throws UnmarshalException {
-	if (rep == null)
-	    return;
-
+    private void walkTypes(EntryRep[] reps, boolean record)
+	    throws UnmarshalException
+    {
 	// Both accessors copy their array: do it before taking the lock.
-	final String[] superclasses = rep.superclasses();
-	final long[] hashes = rep.getHashes();
+	final String[][] superclasses = new String[reps.length][];
+	final long[][] hashes = new long[reps.length][];
+	for (int i = 0; i < reps.length; i++) {
+	    if (reps[i] == null)
+		continue;
+	    superclasses[i] = reps[i].superclasses();
+	    hashes[i] = reps[i].getHashes();
+	}
 
 	synchronized (typeHashes) {
-	    // New classes are collected, not yet recorded.
+	    // New classes are collected, not yet recorded. One map for all
+	    // the reps, so two reps that disagree about a new class are
+	    // refused.
 	    final Map<String,Long> unseen = new LinkedHashMap<String,Long>();
-	    checkClass(rep.classFor(), rep.getHash(), unseen);
-	    for (int i = 0; i < superclasses.length; i++)
-		checkClass(superclasses[i], hashes[i], unseen);
+	    for (int i = 0; i < reps.length; i++) {
+		if (reps[i] == null)
+		    continue;
+		checkClass(reps[i].classFor(), reps[i].getHash(), unseen);
+		for (int j = 0; j < superclasses[i].length; j++)
+		    checkClass(superclasses[i][j], hashes[i][j], unseen);
+	    }
 
-	    // Every check passed: remember the new classes.
-	    typeHashes.putAll(unseen);
+	    // Every check passed: remember the new classes, if asked to.
+	    if (record)
+		typeHashes.putAll(unseen);
 	}
     }
 
@@ -1627,8 +1673,8 @@ public class OutriggerServerImpl
 
 	if (opsLogger.isLoggable(Level.FINER) && (tr != null)) {
 	    ServerTransaction str = serverTransaction(tr);
-	    opsLogger.log(Level.FINER, "OutriggerServerImpl: write under " +
-                "transaction [mgr:{0} id:{1}]",
+	    opsLogger.log(Level.FINER,
+		"OutriggerServerImpl: write under transaction [mgr:{0} id:{1}]",
 		new Object[]{str.mgr, Long.valueOf(str.id)});
 	}
 
@@ -1647,6 +1693,9 @@ public class OutriggerServerImpl
 	try {
 	    if (txn != null) 
 		txn.ensureActive();
+
+	    // The write will be stored: now its classes may be recorded.
+	    recordTypes(rep);
 
 	    // At this point nothing can go wrong, log this addition.
 	    if (log != null)
@@ -1688,20 +1737,23 @@ public class OutriggerServerImpl
 	    checkForNull(entries[i], "Can't write null entry");
 
 	    if (leaseTimes[i] < 0 && leaseTimes[i] != Lease.ANY) {
-		throw logAndThrowIllegalArg("Bad requested lease length:" +
-					    leaseTimes[i]);
+		final StringBuilder msg =
+		    new StringBuilder("Bad requested lease length:");
+		msg.append(leaseTimes[i]);
+		throw logAndThrowIllegalArg(msg.toString());
 	    }
 	}
 
+	// Early refusal of the whole batch, before any entry is touched.
+	typeCheck(entries);
 	for (int i=0; i<entries.length; i++) {
-	    typeCheck(entries[i]);
 	    entries[i].pickID();
 	}
 
 	if (opsLogger.isLoggable(Level.FINER) && (tr != null)) {
 	    ServerTransaction str = serverTransaction(tr);
-	    opsLogger.log(Level.FINER, "OutriggerServerImpl: write<multiple> " +
-			  "under transaction [mgr:{0} id:{1}]",
+	    opsLogger.log(Level.FINER,
+		"OutriggerServerImpl: write<multiple> under transaction [mgr:{0} id:{1}]",
 		new Object[]{str.mgr, Long.valueOf(str.id)});
 	}
 
@@ -1727,6 +1779,10 @@ public class OutriggerServerImpl
 	try {
 	    if (txn != null) 
 		txn.ensureActive();
+
+	    // The batch will be stored: now its classes may be recorded,
+	    // all of them or none.
+	    recordTypes(entries);
 
 	    // At this point nothing can go wrong, log this addition.
 	    if (log != null)
@@ -4380,7 +4436,7 @@ public class OutriggerServerImpl
 	/* Restore the type hash map, should never happen, but
 	 * will throw exception if we get a hash mismatch
 	 */
-	typeCheck(rep);
+	recordTypes(rep);
 
 	final EntryHolder holder = contents.holderFor(rep);
 	final EntryHandle handle = holder.newEntryHandle(rep, txn);

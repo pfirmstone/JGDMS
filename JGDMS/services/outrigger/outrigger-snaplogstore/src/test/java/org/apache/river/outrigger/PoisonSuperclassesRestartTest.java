@@ -519,9 +519,9 @@ public class PoisonSuperclassesRestartTest {
 
     /**
      * F2b part 1: the leaf class is known to the space, the superclass hash is not the recorded one. The
-     * write must be refused. The registry is in memory and a refused or expired write leaves its classes
-     * there, so a client gets "leaf known" without storing anything (here: one read with a Name template).
-     * The names and hashes of the superclasses are the client's, and nothing ties them to the leaf hash.
+     * write must be refused. The leaf is known because an honest Name was written (until F3, CL-TURNSTILE-0003,
+     * a read with a Name template made it known without storing anything). The names and hashes of the
+     * superclasses are the client's, and nothing ties them to the leaf hash.
      *
      * <p>MEASURED at 9447068b3 (this test, 2026-12-13): the write was ACCEPTED, because a matching leaf
      * ended the check; the log then held a Name with one AbstractEntry hash and a Comment with another, and
@@ -537,7 +537,7 @@ public class PoisonSuperclassesRestartTest {
         try {
             PersistentOutriggerImpl first = boot(config);
             started.add(first);
-            Object none = first.read(wire(new EntryRep(new Name("nobody"))), null, 0, null);
+            String known = attempt(first, wire(new EntryRep(new Name("nobody"))));
 
             EntryRep name = new EntryRep(new Name("n"));
             long[] other = name.getHashes();
@@ -545,7 +545,7 @@ public class PoisonSuperclassesRestartTest {
             String hostile = attempt(first, withChain(new Name("n"), name.superclasses(), other));
             String honest = attempt(first, wire(new EntryRep(new Comment("c"))));
             String restart = restartAndRead(config, started, new Comment("c"));
-            String observed = text("F2b OBSERVED: template read=", none, "; known leaf, other superclass hash=",
+            String observed = text("F2b OBSERVED: honest Name write=", known, "; known leaf, other superclass hash=",
                     hostile, "; honest comment=", honest, "; ", restart);
             System.out.println(observed);
 
@@ -577,7 +577,7 @@ public class PoisonSuperclassesRestartTest {
             started.add(first);
             EntryRep wide = new EntryRep(new Wide("h", "x"));
             first.write(wire(wide), null, Lease.FOREVER);
-            Object none = first.read(wire(new EntryRep(new Name("nobody"))), null, 0, null);
+            String known = attempt(first, wire(new EntryRep(new Name("nobody"))));
 
             EntryRep comment = new EntryRep(new Comment("c"));
             String[] names = { comment.superclasses()[0], Wide.class.getName() };
@@ -586,7 +586,7 @@ public class PoisonSuperclassesRestartTest {
             String hostile = attempt(first, withChain(new Comment("c"), names, hashes));
             Map<String, Long> after = registryOf(first);
             String restart = restartAndRead(config, started, new Wide("h", "x"));
-            String observed = text("F2b OBSERVED: template read=", none,
+            String observed = text("F2b OBSERVED: honest Name write=", known,
                     "; new leaf, known superclass, other hash above it=", hostile, "; ", restart,
                     "; registry before=", before, "; after=", after);
             System.out.println(observed);
@@ -625,6 +625,244 @@ public class PoisonSuperclassesRestartTest {
 
             assertEquals(observed, "REFUSED Class mismatch: x.Twice", twoSuperclasses);
             assertEquals(observed, text("REFUSED Class mismatch: ", Comment.class.getName()), leafAgain);
+            assertEquals(observed, before, after);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    // ---- F3 (CL-TURNSTILE-0003): only a write that is stored may put a class hash in the registry ----
+
+    /** A rep of {@code entry} whose first superclass hash (AbstractEntry for Comment and Name) is not the true one, off the wire. */
+    private static EntryRep withSuperclassHashFlipped(Entry entry) throws Exception {
+        EntryRep rep = new EntryRep(entry);
+        long[] other = rep.getHashes().clone();
+        other[0] ^= 1L;
+        set(rep, "hashes", other);
+        return wire(rep);
+    }
+
+    /** A rep of {@code entry} whose own (leaf) class hash is not the true one, off the wire. */
+    private static EntryRep withLeafHashFlipped(Entry entry) throws Exception {
+        EntryRep rep = new EntryRep(entry);
+        Field f = EntryRep.class.getDeclaredField("hash");
+        f.setAccessible(true);
+        f.setLong(rep, f.getLong(rep) ^ 1L);
+        return wire(rep);
+    }
+
+    private static String attemptBatch(PersistentOutriggerImpl server, EntryRep... reps) throws Exception {
+        long[] leases = new long[reps.length];
+        Arrays.fill(leases, Lease.FOREVER);
+        try {
+            server.write(reps, null, leases);
+            return "ACCEPTED";
+        } catch (UnmarshalException e) {
+            return text("REFUSED ", e.getMessage());
+        }
+    }
+
+    /**
+     * F3 (a): a template whose superclass hash is forged records nothing, so the honest write of that class
+     * is accepted, the registry then holds the true hashes, a forged write is refused, and the space restarts.
+     * At 19fabc41d the template recorded the forged AbstractEntry hash and the honest Comment write was
+     * REFUSED (and at 9447068b3, which ended the walk at a known leaf, it was accepted and the restart failed
+     * with "Error recovering entries": review-opus probeP1template).
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f3_templateWithForgedSuperclassHashRecordsNothingAndTheSpaceRestarts() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            first.read(withSuperclassHashFlipped(new Comment("t")), null, 0, null);
+            Map<String, Long> afterTemplate = registryOf(first);
+            String honest = attempt(first, wire(new EntryRep(new Comment("c"))));
+            Map<String, Long> afterHonest = registryOf(first);
+            String forged = attempt(first, withSuperclassHashFlipped(new Name("n")));
+            String restart = restartAndRead(config, started, new Comment("c"));
+            EntryRep truth = new EntryRep(new Comment("c"));
+            String observed = text("F3a OBSERVED: registry after template=", afterTemplate, "; honest comment=",
+                    honest, "; registry after honest write=", afterHonest, "; forged name=", forged, "; ", restart);
+            System.out.println(observed);
+
+            assertEquals(observed, new HashMap<String, Long>(), afterTemplate);
+            assertEquals(observed, "ACCEPTED", honest);
+            assertEquals(observed, Long.valueOf(truth.getHashes()[0]), afterHonest.get(truth.superclasses()[0]));
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", forged);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * F3 (b), later entry refused: the first entry of a batch is a class the space has not seen, the second
+     * carries a forged superclass hash for a stored class. The batch is refused and the first entry's class
+     * is not recorded (at 19fabc41d it was), so the honest write of it is accepted and the space restarts.
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f3_refusedBatchRecordsNothingAndTheSpaceRestarts() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            first.write(wire(new EntryRep(new Name("a"))), null, Lease.FOREVER);
+            Map<String, Long> before = registryOf(first);
+            String batch = attemptBatch(first, wire(new EntryRep(new Comment("b0"))),
+                    withSuperclassHashFlipped(new Name("b1")));
+            Map<String, Long> after = registryOf(first);
+            String honest = attempt(first, wire(new EntryRep(new Comment("c"))));
+            String restart = restartAndRead(config, started, new Comment("c"));
+            String observed = text("F3b OBSERVED: batch=", batch, "; registry before=", before, "; after=", after,
+                    "; honest comment=", honest, "; ", restart);
+            System.out.println(observed);
+
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", batch);
+            assertEquals(observed, before, after);
+            assertEquals(observed, "ACCEPTED", honest);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * F3 (b), two entries disagree: nothing is known beforehand and two entries of one batch name the same
+     * class with two hashes. Only a check that carries the classes of the earlier entries into the later
+     * ones can refuse it (this also kills mutant M3 of review-opus, F-B, on the batch route). Nothing is
+     * recorded (review-opus probeP1batch: at 19fabc41d the space then failed to restart).
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f3_batchWhoseEntriesDisagreeIsRefusedAndRecordsNothing() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            Map<String, Long> before = registryOf(first);
+            String batch = attemptBatch(first, withSuperclassHashFlipped(new Comment("b0")),
+                    withLeafHashFlipped(new Comment("b1")));
+            Map<String, Long> after = registryOf(first);
+            String honest = attempt(first, wire(new EntryRep(new Comment("c"))));
+            String restart = restartAndRead(config, started, new Comment("c"));
+            String observed = text("F3b OBSERVED: batch=", batch, "; registry before=", before, "; after=", after,
+                    "; honest comment=", honest, "; ", restart);
+            System.out.println(observed);
+
+            assertEquals(observed, text("REFUSED Class mismatch: ", Comment.class.getName()), batch);
+            assertEquals(observed, before, after);
+            assertEquals(observed, "ACCEPTED", honest);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /** One template call of the kind a read-only client makes, with both hashes of a Comment template forged. */
+    private enum ReadOnlyCall {
+        READ { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.read(t, null, 0, null); } },
+        TAKE_IF_EXISTS { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.takeIfExists(t, null, 0, null); } },
+        CONTENTS { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.contents(new EntryRep[] { t }, null, 60000L, 10L); } };
+
+        abstract void call(PersistentOutriggerImpl s, EntryRep t) throws Exception;
+    }
+
+    /**
+     * F3 (c): a client that only reads names a class nobody has written, with forged hashes (leaf and
+     * superclass). Its call stores nothing, so it must leave nothing in the registry and a later honest
+     * write of that class must be accepted. At 19fabc41d the forged hashes were recorded and the honest
+     * write was refused.
+     *
+     * <p>Runtime tier: fast (one server; about a second).
+     */
+    private void readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall call) throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            EntryRep forged = new EntryRep(new Comment("t"));
+            long[] other = forged.getHashes().clone();
+            other[0] ^= 1L;
+            set(forged, "hashes", other);
+            Field leaf = EntryRep.class.getDeclaredField("hash");
+            leaf.setAccessible(true);
+            leaf.setLong(forged, leaf.getLong(forged) ^ 1L);
+            call.call(server, wire(forged));
+            Map<String, Long> afterCall = registryOf(server);
+            String honest = attempt(server, wire(new EntryRep(new Comment("c"))));
+            String observed = text("F3c OBSERVED: ", call, " registry after=", afterCall, "; honest comment=",
+                    honest);
+            System.out.println(observed);
+
+            assertEquals(observed, new HashMap<String, Long>(), afterCall);
+            assertEquals(observed, "ACCEPTED", honest);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    @Test
+    public void f3_readOnlyClientsReadCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.READ);
+    }
+
+    @Test
+    public void f3_readOnlyClientsTakeIfExistsCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.TAKE_IF_EXISTS);
+    }
+
+    @Test
+    public void f3_readOnlyClientsContentsCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.CONTENTS);
+    }
+
+    /**
+     * Guard for "templates check but never record": a template whose hash disagrees with a class the space
+     * has stored is still refused, and the refusal changes nothing.
+     *
+     * <p>Runtime tier: fast (one server; about a second).
+     */
+    @Test
+    public void f3_templateIsStillCheckedAgainstWrittenClasses() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            server.write(wire(new EntryRep(new Name("a"))), null, Lease.FOREVER);
+            Map<String, Long> before = registryOf(server);
+            String leaf;
+            try {
+                server.read(withLeafHashFlipped(new Name("t")), null, 0, null);
+                leaf = "ACCEPTED";
+            } catch (UnmarshalException e) {
+                leaf = text("REFUSED ", e.getMessage());
+            }
+            String superclass;
+            try {
+                server.read(withSuperclassHashFlipped(new Name("t")), null, 0, null);
+                superclass = "ACCEPTED";
+            } catch (UnmarshalException e) {
+                superclass = text("REFUSED ", e.getMessage());
+            }
+            Map<String, Long> after = registryOf(server);
+            String observed = text("F3 OBSERVED: leaf template=", leaf, "; superclass template=", superclass,
+                    "; registry before=", before, "; after=", after);
+            System.out.println(observed);
+
+            assertEquals(observed, text("REFUSED Class mismatch: ", Name.class.getName()), leaf);
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", superclass);
             assertEquals(observed, before, after);
         } finally {
             destroyQuietly(server);
