@@ -217,9 +217,9 @@ public class LookupAttributes {
      * Test that two entries are the same type, with the same
      * field values. Attribute equality is defined in terms of
      * <code>MarshalledObject.equals</code> on field values.
-     * The fields of a legacy entry are its public fields; the fields of a
-     * {@link SerialEntry @SerialEntry} entry are its wire fields
-     * (see {@link #fieldValues(Entry)}).
+     * The fields compared are those of {@link #fieldValues(Entry)}: the public
+     * fields of each legacy class in the entry's chain, and the wire fields of
+     * each {@link SerialEntry @SerialEntry} class in it.
      * @param e1 an Entry
      * @param e2 A second Entry
      * @return true if Entries are the same type.
@@ -254,9 +254,10 @@ public class LookupAttributes {
      * non-<code>null</code> field of <code>tmpl</code> is the
      * same as the corresponding field of <code>e</code>. Attribute equality
      * is defined in terms of <code>MarshalledObject.equals</code> on
-     * field values. The fields of a legacy entry are its public fields; the
-     * fields of a {@link SerialEntry @SerialEntry} entry are its wire fields
-     * (see {@link #fieldValues(Entry)}).
+     * field values. The fields compared are those of
+     * {@link #fieldValues(Entry)}: the public fields of each legacy class in
+     * the entry's chain, and the wire fields of each
+     * {@link SerialEntry @SerialEntry} class in it.
      * @param tmpl Entry template.
      * @param e Entry to be checked for template matching.
      * @return true if Entry matches template.
@@ -456,41 +457,57 @@ public class LookupAttributes {
      * {@link #equal(Entry, Entry)} and {@link #matches(Entry, Entry)} compare
      * them.
      * <p>
-     * For a legacy entry these are its public non-static non-transient
-     * non-final fields (see {@link #getFields(Entry)}).
+     * A chain of classes with no {@link SerialEntry @SerialEntry} class is a
+     * legacy entry: its public non-static non-transient non-final fields (see
+     * {@link #getFields(Entry)}).
      * <p>
-     * For a {@link SerialEntry @SerialEntry} entry, JGDMS-STD-005 defines the
-     * fields as the wire fields: each {@code @SerialEntry} class in the
-     * entry's superclass chain declares its own in {@code entryForm()}, and
-     * {@code serialize()} reads their values. They are returned superclass
-     * first, each class in {@code entryForm()} order. This does not depend on
-     * Java field visibility, so a record or any class with private fields is
-     * compared on its values and not as "no fields, always equal".
+     * Otherwise the chain is walked superclass first and each class
+     * contributes its own fields, so that a template of a superclass lines up
+     * with an entry of a subclass whichever kind each level is. A
+     * {@code @SerialEntry} class contributes its wire fields: JGDMS-STD-005
+     * has it declare its own in {@code entryForm()} and read their values in
+     * {@code serialize()}, whatever the Java field visibility, so a record or
+     * any class with private fields is compared on its values and not as "no
+     * fields, always equal". A legacy class contributes the fields it
+     * declares from {@link #getFields(Entry)}, alphabetically as for a legacy
+     * entry. (A legacy subclass of a {@code @SerialEntry} class such as
+     * {@code Location}, whose wire order is not alphabetical, would otherwise
+     * not line up with a template of {@code Location}.)
      */
     private static Object[] fieldValues(Entry e) {
-	Class<?> cls = e.getClass();
-	if (!cls.isAnnotationPresent(SerialEntry.class))
-	    return publicFieldValues(e);
-	List<Class<?>> levels = new ArrayList<Class<?>>();
-	for (Class<?> c = cls; c != null; c = c.getSuperclass()) {
-	    if (c.isAnnotationPresent(SerialEntry.class))
-		levels.add(0, c);
+	List<Class<?>> chain = new ArrayList<Class<?>>();
+	boolean wire = false;
+	for (Class<?> c = e.getClass(); c != null && c != Object.class;
+	     c = c.getSuperclass())
+	{
+	    chain.add(0, c);
+	    wire |= c.isAnnotationPresent(SerialEntry.class);
 	}
+	if (!wire)
+	    return publicFieldValues(e);
+	Field[] pub = getFields(e);
 	List<Object> vals = new ArrayList<Object>();
 	try {
-	    for (Class<?> level : levels) {
-		EntryWireField[] wireFields = wireForm(level);
-		Map<String, Object> byName = wireValues(level, wireFields, e);
-		for (EntryWireField f : wireFields)
-		    vals.add(byName.get(f.getName()));
+	    for (Class<?> level : chain) {
+		if (level.isAnnotationPresent(SerialEntry.class)) {
+		    EntryWireField[] wireFields = wireForm(level);
+		    Map<String, Object> byName = wireValues(level, wireFields, e);
+		    for (EntryWireField f : wireFields)
+			vals.add(byName.get(f.getName()));
+		} else {
+		    for (Field f : pub) {
+			if (f.getDeclaringClass() == level)
+			    vals.add(f.get(e));
+		    }
+		}
 	    }
 	} catch (InvocationTargetException ex) {
 	    StringBuilder msg = new StringBuilder("Exception reading @SerialEntry ");
-	    msg.append(cls.getName()).append(": ").append(ex.getCause());
+	    msg.append(e.getClass().getName()).append(": ").append(ex.getCause());
 	    throw new IllegalArgumentException(msg.toString(), ex.getCause());
 	} catch (Exception ex) {
 	    StringBuilder msg = new StringBuilder("Cannot read @SerialEntry ");
-	    msg.append(cls.getName());
+	    msg.append(e.getClass().getName());
 	    throw new IllegalArgumentException(msg.toString(), ex);
 	}
 	return vals.toArray();
@@ -582,8 +599,8 @@ public class LookupAttributes {
     /**
      * Returns the public non-static non-transient non-final fields of a
      * legacy entry, in super to subclass order, sorted alphabetically within
-     * a given class. {@link SerialEntry @SerialEntry} entries do not use
-     * this: their fields are their wire fields, see
+     * a given class. A {@link SerialEntry @SerialEntry} class in the chain
+     * contributes its wire fields instead of its public fields, see
      * {@link #fieldValues(Entry)}.
      */
     private static Field[] getFields(Entry e) {

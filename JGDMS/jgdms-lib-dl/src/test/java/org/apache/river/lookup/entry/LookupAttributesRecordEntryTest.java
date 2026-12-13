@@ -34,7 +34,9 @@ import net.jini.core.entry.EntryWireField;
 import net.jini.core.entry.GetEntryArg;
 import net.jini.core.entry.PutEntryArg;
 import net.jini.core.entry.SerialEntry;
+import net.jini.entry.AbstractEntry;
 import net.jini.lookup.entry.Comment;
+import net.jini.lookup.entry.Location;
 import net.jini.lookup.entry.Name;
 import org.junit.Assume;
 import org.junit.Rule;
@@ -272,6 +274,141 @@ public class LookupAttributesRecordEntryTest {
         assertEquals(2, deleted.length);
         assertEquals("a", ((Name) deleted[0]).name);
         assertEquals("a", ((Comment) deleted[1]).comment);
+    }
+
+    // ── mixed chains: @SerialEntry and legacy levels in one class chain ─────
+    // Review F1 (Opus, 2026-12-13): each level contributes its own fields,
+    // an annotated level its wire fields in entryForm() order, a legacy level
+    // its public non-static non-final non-transient fields alphabetically,
+    // so a template of a superclass lines up with an entry of a subclass.
+
+    /** Legacy (not annotated) subclass of the @SerialEntry class Location. */
+    public static class SubLocation extends Location {
+        public String wing;
+
+        public SubLocation() {}
+
+        public SubLocation(String floor, String room, String building, String wing) {
+            super(floor, room, building);
+            this.wing = wing;
+        }
+    }
+
+    /** Legacy superclass with a public field. */
+    public static class LegacyBase extends AbstractEntry {
+        public String a;
+
+        public LegacyBase() {}
+    }
+
+    /** @SerialEntry subclass of a legacy superclass; entryForm() lists its own field only. */
+    @SerialEntry
+    public static class AnnSub extends LegacyBase {
+        public String b;
+
+        public AnnSub() {}
+
+        public AnnSub(String a, String b) {
+            this.a = a;
+            this.b = b;
+        }
+
+        public AnnSub(GetEntryArg arg) throws IOException {
+            this.b = arg.get("b", null, String.class);
+        }
+
+        public static EntryWireField[] entryForm() {
+            return new EntryWireField[] { new EntryWireField("b", String.class) };
+        }
+
+        public static void serialize(PutEntryArg arg, AnnSub s) throws IOException {
+            arg.put("b", s.b);
+            arg.writeArgs();
+        }
+    }
+
+    /** Legacy entry with a final public field, which is not compared. */
+    public static class WithFinal extends AbstractEntry {
+        public String v;
+        public final String fixed;
+
+        public WithFinal(String v, String fixed) {
+            this.v = v;
+            this.fixed = fixed;
+        }
+    }
+
+    @Test
+    public void locationFloorTemplateMatchesALegacySubclassOfLocation() {
+        // Location's entryForm() order is floor, room, building (not alphabetical).
+        assertTrue(LookupAttributes.matches(new Location("1", null, null),
+                new SubLocation("1", "101", "A", "W")));
+        assertFalse(LookupAttributes.matches(new Location("2", null, null),
+                new SubLocation("1", "101", "A", "W")));
+    }
+
+    @Test
+    public void fullLocationTemplateMatchesALegacySubclassOfLocation() {
+        assertTrue(LookupAttributes.matches(new Location("1", "101", "A"),
+                new SubLocation("1", "101", "A", "W")));
+    }
+
+    @Test
+    public void buildingTemplateDoesNotMatchTheRoomValueOfALegacySubclass() {
+        assertFalse(LookupAttributes.matches(new Location(null, null, "101"),
+                new SubLocation("1", "101", "A", "W")));
+        assertTrue(LookupAttributes.matches(new Location(null, null, "A"),
+                new SubLocation("1", "101", "A", "W")));
+    }
+
+    @Test
+    public void deleteByLocationTemplateRemovesALegacySubclassOfLocation() {
+        Entry[] r = LookupAttributes.modify(
+                arr(new SubLocation("1", "101", "A", "W")),
+                arr(new Location(null, null, "A")),
+                new Entry[] { null });
+        assertEquals(0, r.length);
+    }
+
+    @Test
+    public void legacySubclassOfLocationIsComparedOnItsOwnFieldToo() {
+        assertTrue(LookupAttributes.equal(new SubLocation("1", "101", "A", "W"),
+                new SubLocation("1", "101", "A", "W")));
+        assertFalse(LookupAttributes.equal(new SubLocation("1", "101", "A", "W"),
+                new SubLocation("1", "101", "A", "X")));
+        assertFalse(LookupAttributes.equal(new SubLocation("1", "101", "A", "W"),
+                new SubLocation("2", "101", "A", "W")));
+    }
+
+    @Test
+    public void entriesDifferingOnlyInTheLegacySuperclassFieldAreNotEqual() {
+        assertFalse(LookupAttributes.equal(new AnnSub("x", "b"), new AnnSub("y", "b")));
+        assertTrue(LookupAttributes.equal(new AnnSub("x", "b"), new AnnSub("x", "b")));
+        Entry[] r = LookupAttributes.add(arr(new AnnSub("x", "b")), arr(new AnnSub("y", "b")));
+        assertEquals("add keeps both: they differ in the inherited field", 2, r.length);
+    }
+
+    @Test
+    public void legacySuperclassTemplateMatchesOnItsOwnFieldNotTheWireField() {
+        LegacyBase tmpl = new LegacyBase();
+        tmpl.a = "x";
+        assertTrue(LookupAttributes.matches(tmpl, new AnnSub("x", "q")));
+        assertFalse(LookupAttributes.matches(tmpl, new AnnSub("q", "x")));
+    }
+
+    @Test
+    public void sameClassLocationKeepsItsFieldOrderForEqualAndMatches() {
+        assertTrue(LookupAttributes.equal(new Location("1", "2", "3"), new Location("1", "2", "3")));
+        assertFalse(LookupAttributes.equal(new Location("1", "2", "3"), new Location("1", "2", "4")));
+        assertTrue(LookupAttributes.matches(new Location(null, "2", null), new Location("1", "2", "3")));
+        assertFalse(LookupAttributes.matches(new Location(null, "3", null), new Location("1", "2", "3")));
+    }
+
+    @Test
+    public void legacyFinalFieldIsNotCompared() {
+        assertTrue(LookupAttributes.equal(new WithFinal("v", "f1"), new WithFinal("v", "f2")));
+        assertFalse(LookupAttributes.equal(new WithFinal("v", "f1"), new WithFinal("w", "f1")));
+        assertTrue(LookupAttributes.matches(new WithFinal("v", "f1"), new WithFinal("v", "f2")));
     }
 
     // ── a real record (needs a JDK that compiles records) ──────────────────
