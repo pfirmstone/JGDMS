@@ -370,6 +370,9 @@ deserializes them, so the proxy never holds a host or port (RL-JGDMS-0083, RL-JG
   syscall filter and board integrity (R20) carry that weight. The relay channel stays a
   Unix socket with peer credentials.
   (2026-11-22: replaced by the case topology; see K3 and K7.)
+  (2026-12-13: "no VM" means no code from another trust domain on the same hardware as
+  trusted code, VM or not; a VM on a proxy module is optional for downstream deployers.
+  RL-JGDMS-0357, RL-JGDMS-0339.)
 - **R16h. No second thread, enforced below the JVM** (proposal, added 2026-11-21). A
   thread that does nothing but count is a fine clock, and coarsening does not survive it.
   Every route to a second thread of control in the proxy JVM is closed:
