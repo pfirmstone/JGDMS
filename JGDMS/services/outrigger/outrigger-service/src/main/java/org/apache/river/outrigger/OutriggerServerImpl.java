@@ -93,6 +93,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1491,49 +1492,64 @@ public class OutriggerServerImpl
      * Check if an entry (or template) class definition
      * has changed. If so, throw an exception. If it is a new
      * class, then we remember it.
+     *
+     * <p>The whole chain is checked before anything is recorded, so a
+     * call that throws leaves <code>typeHashes</code> as it found it.
+     * (Recording the leaf first let a refused write be accepted on
+     * retry, and a space then failed to restart with "Class mismatch";
+     * CL-TURNSTILE-0002.)
      */
     private void typeCheck(EntryRep rep) throws UnmarshalException {
 	if (rep == null)
 	    return;
 
 	synchronized (typeHashes) {
- 	    // Check the leaf class. If this (or any superclass)
-	    // check returns a match (checkClass() == true) we can
-	    // exit since each class hash covers its superclasses.
+	    // Walk the leaf class, then its superclasses. A class whose hash
+	    // matches ends the walk, since each class hash covers its
+	    // superclasses. New classes are collected, not yet recorded.
 	    //
-	    if (checkClass(rep.classFor(), rep.getHash()))
-		return;
-
-	    // Check superclasses
-	    String[] superclasses = rep.superclasses();
-	    long[] hashes = rep.getHashes();
-	    for (int i = 0; i < superclasses.length; i++) {
-		if (checkClass(superclasses[i], hashes[i]))
-		    return;
+	    final Map<String,Long> unseen = new LinkedHashMap<String,Long>();
+	    final boolean matched =
+		checkClass(rep.classFor(), rep.getHash(), unseen);
+	    if (!matched) {
+		final String[] superclasses = rep.superclasses();
+		final long[] hashes = rep.getHashes();
+		for (int i = 0; i < superclasses.length; i++) {
+		    if (checkClass(superclasses[i], hashes[i], unseen))
+			break;
+		}
 	    }
+
+	    // Every check passed: remember the new classes.
+	    typeHashes.putAll(unseen);
 	}
     }
 
     /**
      * Compare the given hash with the hash stored for the given
-     * class name, if any. If there is a hash for the class name and
-     * it does not match, throw an exception. If it does match return
-     * true. Otherwise, record the new hash and class name and return
-     * false.
+     * class name, if any, or collected in <code>unseen</code> by this
+     * walk. If there is a hash for the class name and it does not match,
+     * throw an exception. If it does match return true. Otherwise add the
+     * new class name and hash to <code>unseen</code> (not to
+     * <code>typeHashes</code>) and return false.
      */
-    private boolean checkClass(String className, long value)
-	throws UnmarshalException
+    private boolean checkClass(String className, long value,
+	    Map<String,Long> unseen) throws UnmarshalException
     {
-	Long hash = (Long)typeHashes.get(className);
+	Long hash = typeHashes.get(className);
+	if (hash == null)
+	    hash = unseen.get(className);
 
 	if (hash == null) {
-	    typeHashes.put(className, Long.valueOf(value));
+	    unseen.put(className, Long.valueOf(value));
 	    return false;	// new class
 	} else {
 	    if (hash.longValue() != value) {
-		final String msg = "Class mismatch: " + className;
-		final UnmarshalException ue = new UnmarshalException(msg);
-		opsLogger.log(Levels.FAILED, msg, ue);
+		final StringBuilder msg = new StringBuilder("Class mismatch: ");
+		msg.append(className);
+		final UnmarshalException ue =
+		    new UnmarshalException(msg.toString());
+		opsLogger.log(Levels.FAILED, msg.toString(), ue);
 		throw ue;
 	    }
 	}

@@ -33,9 +33,12 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.rmi.Remote;
+import java.rmi.UnmarshalException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import net.jini.config.Configuration;
 import net.jini.config.ConfigurationException;
 import net.jini.config.ConfigurationProvider;
@@ -45,6 +48,8 @@ import net.jini.core.entry.Entry;
 import net.jini.core.lease.Lease;
 import net.jini.export.Exporter;
 import net.jini.id.Uuid;
+import net.jini.lookup.entry.Comment;
+import net.jini.lookup.entry.Name;
 import org.apache.river.outrigger.proxy.EntryRep;
 import org.apache.river.outrigger.proxy.OutriggerServer;
 import org.apache.river.outrigger.snaplogstore.LogStore;
@@ -365,5 +370,122 @@ public class PoisonSuperclassesRestartTest {
         assertEquals(observed, 1, o.replayed.size());
         assertEquals(observed, "[]", o.replayed.get(0));
         assertNull(observed, o.restartFailure);
+    }
+
+    // ---- F2 (CL-TURNSTILE-0002): a refused write must leave no trace in the type registry ----
+
+    /**
+     * A Comment rep whose AbstractEntry hash differs from the one a stored Name recorded: what a client
+     * holding another version of the shared superclass sends. The leaf (Comment) is a type the space has
+     * not seen, the superclass is one it has.
+     */
+    private static EntryRep commentWithOtherSuperclassHash() throws Exception {
+        EntryRep rep = new EntryRep(new Comment("c"));
+        long[] other = rep.getHashes().clone();
+        other[0] ^= 1L;
+        set(rep, "hashes", other);
+        return wire(rep);
+    }
+
+    /** The registry the server checks writes against ({@code typeHashes}), copied. */
+    private static Map<String, Long> registryOf(PersistentOutriggerImpl server) throws Exception {
+        Object impl = server;
+        for (Class<?> c = server.getClass(); c != null; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (OutriggerServerImpl.class.isAssignableFrom(f.getType())) {
+                    f.setAccessible(true);
+                    impl = f.get(server);
+                }
+            }
+        }
+        Field f = OutriggerServerImpl.class.getDeclaredField("typeHashes");
+        f.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, Long> registry = (Map<String, Long>) f.get(impl);
+        synchronized (registry) {
+            return new HashMap<String, Long>(registry);
+        }
+    }
+
+    private static String attempt(PersistentOutriggerImpl server, EntryRep rep) throws Exception {
+        try {
+            server.write(rep, null, Lease.FOREVER);
+            return "ACCEPTED";
+        } catch (UnmarshalException e) {
+            return text("REFUSED ", e.getMessage());
+        }
+    }
+
+    /**
+     * F2 part 1: a write refused for a superclass mismatch is refused again when retried, and the refusal
+     * changes nothing in the registry. At 085efbe2d the leaf hash was recorded before the superclass was
+     * checked, so the retry was ACCEPTED.
+     *
+     * <p>Runtime tier: moderate (one server; about a second).
+     */
+    @Test
+    public void f2_refusedWriteIsRefusedAgainAndChangesNothing() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            server.write(wire(new EntryRep(new Name("a"))), null, Lease.FOREVER);
+            Map<String, Long> before = registryOf(server);
+
+            String first = attempt(server, commentWithOtherSuperclassHash());
+            Map<String, Long> afterRefusal = registryOf(server);
+            String retry = attempt(server, commentWithOtherSuperclassHash());
+            String honest = attempt(server, wire(new EntryRep(new Comment("c"))));
+            String observed = text("F2 OBSERVED: first=", first, "; retry=", retry, "; honest comment=", honest,
+                    "; registry before=", before, "; after refusal=", afterRefusal);
+            System.out.println(observed);
+
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", first);
+            assertEquals(observed, before, afterRefusal);
+            assertEquals(observed, first, retry);
+            assertEquals(observed, "ACCEPTED", honest);
+            assertTrue(observed, registryOf(server).containsKey(Comment.class.getName()));
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * F2 part 2: after a refused write and its retry the persistent space restarts and still holds the
+     * honest entry. At 085efbe2d the retry was accepted and logged, and replay threw "Class mismatch".
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f2_spaceRestartsAfterARefusedWriteAndItsRetry() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            first.write(wire(new EntryRep(new Name("a"))), null, Lease.FOREVER);
+            String one = attempt(first, commentWithOtherSuperclassHash());
+            String two = attempt(first, commentWithOtherSuperclassHash());
+            lastStore.close();
+
+            Throwable restartFailure = null;
+            Object found = null;
+            try {
+                PersistentOutriggerImpl second = boot(config);
+                started.add(second);
+                found = second.read(wire(new EntryRep(new Name("a"))), null, 0, null);
+            } catch (Throwable t) {
+                restartFailure = t;
+            }
+            String observed = text("F2 OBSERVED: first=", one, "; retry=", two, "; restartFailure=",
+                    restartFailure, "; Name found after restart=", found != null);
+            System.out.println(observed);
+
+            assertNull(observed, restartFailure);
+            assertNotNull(observed, found);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
     }
 }
