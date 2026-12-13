@@ -378,6 +378,31 @@ because:
 - **`equals`, `hashCode`, `toString`** — records provide these for free
   over their components, consistent with `AbstractEntry`'s semantics.
 
+> **Warning: two limits on records as entries.**
+>
+> 1. **Records were not distinguished by `LookupAttributes` before this
+>    branch.** `org.apache.river.lookup.entry.LookupAttributes` (used by
+>    `JoinManager`, `LookupCache`, `ServiceDiscoveryManager` and the services'
+>    join-state code) compared only *public* fields. A record has none, so two
+>    different records of one class compared equal: `add` dropped the second
+>    one, and `modify` and `delete` hit every record of that class. This
+>    branch (`fix/lookup-attributes-records-2026-12-13`) makes `LookupAttributes`
+>    compare the wire fields that this standard defines, read through
+>    `entryForm()` and `serialize()`. Without it, do not use a record as a
+>    lookup attribute. The static helpers `AbstractEntry.equals(Entry, Entry)`,
+>    `hashCode(Entry)` and `toString(Entry)` still read public fields and are
+>    not changed by this branch.
+> 2. **Do not convert an existing `AbstractEntry` class to a record.** Classes
+>    such as `Name`, `Comment`, `Address`, `Location` and `ServiceInfo` are
+>    registered with Reggie today. Reggie's type hash includes the hash of the
+>    Java superclass, so a record (superclass `java.lang.Record`) hashes
+>    differently from the class it replaces (superclass `AbstractEntry`).
+>    Templates of one form then match nothing registered as the other form,
+>    and `get()` returns null attributes. Measured 2026-12-13 (scratch result
+>    `J:\turnstile-2026-12-13\record-test\RESULT.md`, not in the repository).
+>    This does not affect a **new** entry type, which has no existing
+>    registrations to match.
+
 ### Constraints and workarounds
 
 | Record limitation | `@SerialEntry` workaround |
