@@ -46,6 +46,7 @@ import au.net.zeus.jgdms.api.codebase.CrashReport;
 import au.net.zeus.jgdms.api.codebase.JarAnalysisReport;
 import au.net.zeus.jgdms.api.codebase.RegistryVerdict;
 import au.net.zeus.jgdms.api.codebase.VerdictRegistry;
+import au.net.zeus.jgdms.api.codebase.VerdictType;
 import au.net.zeus.jgdms.api.telemetry.PinningReport;
 import org.apache.river.api.net.Uri;
 import au.net.zeus.jgdms.api.codebase.VerdictEvent;
@@ -314,23 +315,27 @@ public class ReadReplicaVerdictRegistry
     @Override
     public void notify(RemoteEvent event) throws RemoteException {
         if (!(event instanceof VerdictEvent)) {
-            logger.warning("ReadReplicaVerdictRegistry.notify() received unexpected event type: "
-                    + event.getClass().getName() + "; ignoring.");
+            logger.warning(new StringBuilder(128)
+                    .append("ReadReplicaVerdictRegistry.notify() received unexpected event type: ")
+                    .append(event.getClass().getName()).append("; ignoring.").toString());
             return;
         }
 
         long seqNum = event.getSequenceNumber();
         long prev   = lastSeqNum.getAndSet(seqNum);
         if (prev >= 0 && seqNum > prev + 1) {
-            logger.warning("ReadReplicaVerdictRegistry: sequence gap detected — expected "
-                    + (prev + 1) + " but received " + seqNum
-                    + "; missed " + (seqNum - prev - 1) + " verdict(s).");
+            logger.warning(new StringBuilder(128)
+                    .append("ReadReplicaVerdictRegistry: sequence gap detected — expected ")
+                    .append(prev + 1).append(" but received ").append(seqNum)
+                    .append("; missed ").append(seqNum - prev - 1).append(" verdict(s).")
+                    .toString());
         }
 
         RegistryVerdict rv = ((VerdictEvent) event).getVerdict();
         if (!verifyVerdictSignature(rv)) {
-            logger.warning("ReadReplicaVerdictRegistry: signature verification FAILED for "
-                    + rv.getCodebaseUrls() + "; discarding verdict.");
+            logger.warning(new StringBuilder(128)
+                    .append("ReadReplicaVerdictRegistry: signature verification FAILED for ")
+                    .append(rv.getCodebaseUrls()).append("; discarding verdict.").toString());
             return;
         }
 
@@ -362,8 +367,10 @@ public class ReadReplicaVerdictRegistry
             t.start();
         } else {
             logger.log(Level.SEVERE,
-                    "ReadReplicaVerdictRegistry: subscription lease renewal failed; "
-                    + "no further verdicts will be received until the application is restarted.",
+                    new StringBuilder(128)
+                    .append("ReadReplicaVerdictRegistry: subscription lease renewal failed; ")
+                    .append("no further verdicts will be received until the application is restarted.")
+                    .toString(),
                     cause);
         }
     }
@@ -474,14 +481,65 @@ public class ReadReplicaVerdictRegistry
             String url = uris.iterator().next().toString();
             if (url.startsWith(URN_SHA256_PREFIX)) {
                 String hash = url.substring(URN_SHA256_PREFIX.length());
-                hashPublishedVerdicts.put(hash, rv);
-                logger.fine("ReadReplicaVerdictRegistry: cached hash-keyed verdict for " + hash);
+                boolean kept = hashPublishedVerdicts.merge(
+                        hash, rv, ReadReplicaVerdictRegistry::precedent) == rv;
+                logger.log(Level.FINE,
+                        "ReadReplicaVerdictRegistry: hash-keyed verdict for {0}: {1}",
+                        new Object[]{hash, kept ? "cached" : "superseded by the one held"});
                 return;
             }
         }
         String key = codebaseKey(uris);
-        publishedVerdicts.put(key, rv);
-        logger.fine("ReadReplicaVerdictRegistry: cached URL-keyed verdict for " + key);
+        boolean kept = publishedVerdicts.merge(
+                key, rv, ReadReplicaVerdictRegistry::precedent) == rv;
+        logger.log(Level.FINE,
+                "ReadReplicaVerdictRegistry: URL-keyed verdict for {0}: {1}",
+                new Object[]{key, kept ? "cached" : "superseded by the one held"});
+    }
+
+    /**
+     * Which of two validly signed verdicts for one key this replica serves:
+     * a {@link VerdictType#NON_COMPLIANT} verdict over any other, and
+     * otherwise the one with the later signed timestamp (the held one on a
+     * tie).
+     *
+     * <p>Why (Fable review, 2026-12-13, of branch verdict-rename-2026-11-29 at
+     * fed5f084a).  A signed verdict verifies for ever, so the signature alone
+     * cannot tell the primary's current verdict from an earlier one.  Storing
+     * whichever arrived last let an earlier COMPLIANT replace the
+     * NON_COMPLIANT that superseded it, in two ways:
+     * <ul>
+     *   <li>replay: {@link #notify(RemoteEvent)} takes a verdict from any
+     *       caller of the exported listener and checks only its signature;</li>
+     *   <li>ordinary reordering: {@code VerdictRegistryImpl.notifyListeners}
+     *       sends each event on its own virtual thread, so two verdicts
+     *       published in quick succession can arrive in either order.</li>
+     * </ul>
+     * Measured before this rule: 4 of 4 downgrade cases in
+     * {@code ReadReplicaVerdictPrecedenceTest} ended COMPLIANT (or on the
+     * older timestamp).  The rule mirrors the primary, which keeps
+     * NON_COMPLIANT permanently per key ({@code HashVerdictState.dangerous},
+     * {@code VerdictState.dangerous}).  It is the precedence half of
+     * JGDMS-STD-006 section 10 item 34, which the operator has not ruled; it
+     * is applied here because without it a replica can contradict its
+     * primary.
+     *
+     * <p>Not covered: the primary retracts a COMPLIANT verdict (engine
+     * revoked, vote revised) by removing it and sends no event, so this
+     * replica keeps serving a retracted COMPLIANT.  That needs a retraction
+     * event and is not solved here.
+     *
+     * @param held    the verdict already stored for the key
+     * @param offered the verified verdict just received for the same key
+     * @return the one to keep
+     */
+    static RegistryVerdict precedent(RegistryVerdict held, RegistryVerdict offered) {
+        boolean heldCondemns = held.getVerdict() == VerdictType.NON_COMPLIANT;
+        boolean offeredCondemns = offered.getVerdict() == VerdictType.NON_COMPLIANT;
+        if (heldCondemns != offeredCondemns) {
+            return heldCondemns ? held : offered;
+        }
+        return offered.getTimestamp() > held.getTimestamp() ? offered : held;
     }
 
     /**
@@ -542,8 +600,9 @@ public class ReadReplicaVerdictRegistry
             } catch (RemoteException e) {
                 ready = false;
                 logger.log(Level.WARNING,
-                        "ReadReplicaVerdictRegistry: re-subscription attempt failed; retrying in "
-                        + delay + " ms.", e);
+                        new StringBuilder(96)
+                        .append("ReadReplicaVerdictRegistry: re-subscription attempt failed; retrying in ")
+                        .append(delay).append(" ms.").toString(), e);
                 delay = Math.min(delay * 2, 60_000L);
             }
         }
