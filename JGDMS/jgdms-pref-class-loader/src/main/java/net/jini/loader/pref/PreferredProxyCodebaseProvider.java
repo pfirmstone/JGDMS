@@ -926,8 +926,10 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * set.  The file must contain the DER-encoded X.509
      * {@code SubjectPublicKeyInfo} form of the key.  Returns {@code null} when
      * the property is unset, unreadable, or the key cannot be decoded — in
-     * which case the direct path retains its channel-trust behaviour and a
-     * warning is logged.
+     * which case a warning is logged where a key was named but could not be
+     * loaded.  With no key configured the direct path refuses every codebase
+     * (fail-closed; see {@code checkVerdictForJar}): there is no channel-trust
+     * fallback.
      */
     private static PublicKey loadVerdictRegistryPublicKey() {
         String path;
@@ -955,9 +957,11 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             return key;
         } catch (IOException | NoSuchAlgorithmException | InvalidKeySpecException ex) {
             logger.log(Level.WARNING,
-                    "Unable to load verdict-registry public key from " + path
-                    + " (algorithm " + keyAlg + "); direct-path inline signature "
-                    + "verification DISABLED — relying on transport constraints only",
+                    new StringBuilder(192)
+                    .append("Unable to load verdict-registry public key from ").append(path)
+                    .append(" (algorithm ").append(keyAlg)
+                    .append("); with no key every codebase is refused (fail-closed)")
+                    .toString(),
                     ex);
             return null;
         }
@@ -1690,11 +1694,16 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * <p>Fail-closed: only an exact {@link VerdictType#COMPLIANT} proceeds as
      * compliant.  A {@code null} type, or a type this client does not know (a
      * constant added to {@link VerdictType} later), is refused, because the
-     * client cannot say what it means (RL-JGDMS-0271).  A well-formed
-     * {@link RegistryVerdict} carries one of three constants and never
-     * {@code null}, so the final branch cannot be reached through
-     * {@link #checkVerdictForJar} today.  This method is package-private so a
-     * test can reach it.
+     * client cannot say what it means.  The rule is JGDMS-STD-006 &sect;7.4,
+     * key rule point 4 ("the default is not COMPLIANT"), which is
+     * <b>[PROPOSED - operator]</b>; RL-JGDMS-0271 covers only the constant
+     * names and the separate condemnation state.  At branch commit dfa635901 a
+     * well-formed {@link RegistryVerdict} carries one of three constants and
+     * never {@code null}: {@code RegistryVerdict.check(GetArg)} rejects a null
+     * verdict on the deserialization path and the public constructor throws a
+     * {@code NullPointerException}.  So the final branch cannot be reached
+     * through {@link #checkVerdictForJar} as that code stands.  This method is
+     * package-private so a test can reach it.
      *
      * @param type        the verified verdict's type; may be {@code null}
      * @param contentHash lowercase SHA-256 hex digest of the JAR

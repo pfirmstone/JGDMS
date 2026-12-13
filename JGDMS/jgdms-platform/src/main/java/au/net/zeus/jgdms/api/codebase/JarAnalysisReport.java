@@ -561,7 +561,11 @@ public final class JarAnalysisReport {
      *       of malice (a <em>trusted</em> codebase may have a legitimate reason,
      *       e.g. an embedded-device integration), so it is not {@code NON_COMPLIANT};
      *       but it is not confirmed COMPLIANT either and needs a trust decision.</li>
-     *   <li>Otherwise → {@link VerdictType#COMPLIANT}</li>
+     *   <li>Otherwise → {@link VerdictType#COMPLIANT}.  This includes a class whose
+     *       {@link ConstrainableProxyVerdict} is {@code NON_CONSTRAINABLE},
+     *       {@code SETCONSTRAINTS_MISSING}, {@code CONSTRAINTS_NOT_APPLIED} or
+     *       {@code UNREADABLE}: those four are recorded but not yet aggregated
+     *       (commit 199a11f69).</li>
      * </ol>
      *
      * @return the aggregate verdict; never {@code null}

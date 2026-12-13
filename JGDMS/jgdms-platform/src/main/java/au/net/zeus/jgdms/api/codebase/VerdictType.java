@@ -33,6 +33,15 @@ package au.net.zeus.jgdms.api.codebase;
  * {@code DANGEROUS} became {@code NON_COMPLIANT} (RL-JGDMS-0271).  No alias or
  * compatibility shim exists, and no verdict signed under an old name verifies.
  *
+ * <p>Upgrade consequence (read from the recovery path; no old log was run): a
+ * {@code VerdictRegistryImpl} {@code ReliableLog} written before the rename
+ * stores the old constant names through Java serialization and cannot be
+ * recovered; the registry fails to start with a {@code LogException}.  The only
+ * way forward is to discard the log, which also discards the persisted
+ * condemnations (crash, pinning and URL), so after the upgrade re-register the
+ * engines and re-file the condemnations.  A discarded condemnation lets a
+ * crash-condemned digest regain {@code COMPLIANT} from a fresh quorum.
+ *
  * @since 3.1.1
  * @author Peter Firmstone
  * @author GitHub Copilot
@@ -40,11 +49,17 @@ package au.net.zeus.jgdms.api.codebase;
 public enum VerdictType {
 
     /**
-     * The codebase passed all checks performed by the analysis engine.
+     * The codebase passed every check that feeds the aggregate verdict
+     * ({@link JarAnalysisReport#deriveVerdictType()}).
      * The registry requires verdicts from a quorum of independent engines
      * before issuing a {@code COMPLIANT} {@link RegistryVerdict}.
      *
-     * <p>{@code COMPLIANT} means only that the code passed the analysis checks.
+     * <p>{@code COMPLIANT} means only that the code passed the analysis checks
+     * that feed the aggregate.  Four {@code ConstrainableProxyVerdict} values
+     * ({@code NON_CONSTRAINABLE}, {@code SETCONSTRAINTS_MISSING},
+     * {@code CONSTRAINTS_NOT_APPLIED} and {@code UNREADABLE}) are recorded in the
+     * report but are not yet aggregated (commit 199a11f69), so a codebase that
+     * carries one of them can still derive {@code COMPLIANT}.
      * It is not a guarantee against malicious code: the checks are meant to
      * catch vulnerabilities that unintended developer error creates, and
      * defence against deliberately malicious code is the job of system
@@ -58,6 +73,11 @@ public enum VerdictType {
      * publish a {@code NON_COMPLIANT} {@link RegistryVerdict} (fail-safe
      * semantics).  A {@link CrashReport} submitted by a Phoenix crash
      * reporter is also treated as an implicit {@code NON_COMPLIANT} verdict.
+     *
+     * <p>As built, a condemnation of a digest (crash report, pinning report or
+     * URL condemnation) is published as {@code NON_COMPLIANT}.  RL-JGDMS-0271
+     * rules that condemnation is to become a separate state and not a verdict
+     * value; that change has not been made.
      */
     NON_COMPLIANT,
 

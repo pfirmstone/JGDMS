@@ -1933,8 +1933,19 @@ item 22.
 The rename was made before the 1.0 freeze and carries no alias, because the constant name
 is what `RegistryVerdict.verdict` carries and signs (§7.4.1). Source at trunk `672ad0b5d` or
 earlier, including `66ab63b67` (the pin of the "As built" paragraph below), uses the old
-names. A condemnation of a digest is a separate state and not a `VerdictType` value
-(RL-JGDMS-0271); naming and modelling it is a separate change.
+names. RL-JGDMS-0271 rules that a condemnation of a digest is a separate state and not a
+`VerdictType` value. As built, a condemnation (crash report, pinning report or URL
+condemnation) is still published as `NON_COMPLIANT`; naming and modelling the separate state
+is a separate change that has not been made.
+
+**Upgrade consequence of the rename (read from the recovery path; no pre-rename log was
+run).** The verdict registry persists `VerdictType` by name through Java serialization in its
+`ReliableLog`. A log written before the rename names `SAFE` or `DANGEROUS`, cannot be recovered,
+and stops the registry from starting. The only way forward is to discard the log, which also
+discards the persisted condemnations. After the upgrade, re-register the engines and re-file
+the condemnations; until then a digest that a crash report had condemned can regain
+`COMPLIANT` from a fresh quorum. SCAP had not been released at the rename, so no such log is
+expected outside development and test deployments.
 
 A `COMPLIANT` verdict is not a guarantee against malicious code: SCAP is meant to catch
 vulnerabilities that unintended developer error creates, and defence against deliberately
