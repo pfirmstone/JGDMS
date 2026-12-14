@@ -325,6 +325,10 @@ public final class RegistryVerdict {
                 | SignatureException e) {
             // Fail-closed: any cryptographic failure means "not verified".
             return false;
+        } catch (IllegalArgumentException e) {
+            // A URL string with no UTF-8 encoding has no canonical TBS
+            // (CL-ATOMICDER-0026): nothing was signed over it, so not verified.
+            return false;
         }
     }
 
