@@ -270,7 +270,9 @@ public final class AnalysisRequest {
         // JGDMS-STD-002 content-hash binding — it ensures the bytes the engine
         // analyses are exactly the bytes a client will look up by hash.
         String actualHash = sha256Hex(jarBytes);
-        if (!actualHash.equalsIgnoreCase(contentHash))
+        // Exact, not case-insensitive: the key equals the digest (STD-006 7.4 key rule
+        // point 4) and the canonical spelling is lower-case hex (CL-ATOMICDER-0025).
+        if (!actualHash.equals(contentHash))
             throw new InvalidObjectException(
                     "contentHash does not match SHA-256 of jarBytes");
         String uriStr = (String) arg.get(ORIGINAL_URI, null);
