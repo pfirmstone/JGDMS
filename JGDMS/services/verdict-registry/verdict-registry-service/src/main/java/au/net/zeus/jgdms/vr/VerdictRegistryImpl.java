@@ -823,11 +823,9 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                 // failure must not let a later COMPLIANT quorum publish
                 // (CL-ATOMICDER-0024).  Unsigned, the digest has no verdict, so
                 // clients refuse it; publishUnsignedCondemnation signs it later.
-                state.dangerous = true;
                 isDangerous = true;
-                RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.NON_COMPLIANT);
+                RegistryVerdict rv = condemnHash(contentHash, state);
                 if (rv != null) {
-                    hashPublishedVerdicts.put(contentHash, rv);
                     logger.log(Level.WARNING,
                             "Published NON_COMPLIANT hash verdict for content hash: {0}",
                             contentHash);
@@ -902,6 +900,38 @@ public class VerdictRegistryImpl implements VerdictRegistry {
     }
 
     /**
+     * Condemns {@code contentHash}: the one place a digest becomes
+     * {@code dangerous}.  Call with the digest's state locked.
+     *
+     * <p>The condemnation holds whether or not the NON_COMPLIANT verdict can be
+     * signed (CL-ATOMICDER-0024), and a verdict published earlier that does not
+     * condemn must not outlive it: if signing fails, a COMPLIANT verdict already
+     * in {@code hashPublishedVerdicts} is removed, so the digest has no verdict
+     * and clients refuse it.  Before this (Fable review 2026-12-14) a
+     * NON_COMPLIANT vote that could not be signed left the earlier COMPLIANT
+     * verdict published, and {@code publishUnsignedCondemnation} then skipped
+     * the digest because an entry existed, so it was served COMPLIANT until a
+     * restart.  Replicas cannot be told while nothing can be signed; they hear
+     * of it when {@link #publishUnsignedCondemnation} succeeds.
+     *
+     * @return the signed NON_COMPLIANT verdict, now published, for the caller
+     *         to log and announce; or {@code null} if it could not be signed
+     */
+    private RegistryVerdict condemnHash(String contentHash, HashVerdictState state) {
+        state.dangerous = true;
+        RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.NON_COMPLIANT);
+        if (rv != null) {
+            hashPublishedVerdicts.put(contentHash, rv);
+            return rv;
+        }
+        RegistryVerdict published = hashPublishedVerdicts.get(contentHash);
+        if (published != null && published.getVerdict() != VerdictType.NON_COMPLIANT) {
+            hashPublishedVerdicts.remove(contentHash);
+        }
+        return null;
+    }
+
+    /**
      * If {@code contentHash} is condemned but no NON_COMPLIANT verdict is
      * published for it (its signing failed when the vote was recorded), signs
      * and publishes it now.
@@ -909,14 +939,17 @@ public class VerdictRegistryImpl implements VerdictRegistry {
     private void publishUnsignedCondemnation(String contentHash, HashVerdictState state) {
         RegistryVerdict rv = null;
         synchronized (state) {
-            if (!state.dangerous || hashPublishedVerdicts.containsKey(contentHash)) {
+            if (!state.dangerous) {
                 return;
             }
-            rv = issueHashVerdict(contentHash, VerdictType.NON_COMPLIANT);
+            RegistryVerdict published = hashPublishedVerdicts.get(contentHash);
+            if (published != null && published.getVerdict() == VerdictType.NON_COMPLIANT) {
+                return;
+            }
+            rv = condemnHash(contentHash, state);
             if (rv == null) {
                 return;
             }
-            hashPublishedVerdicts.put(contentHash, rv);
             logger.log(Level.WARNING,
                     "Published the NON_COMPLIANT hash verdict that could not be signed earlier: {0}",
                     contentHash);
@@ -952,14 +985,20 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                 if (state.dangerous) {
                     continue;
                 }
-                RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.NON_COMPLIANT);
+                // Condemned whether or not the verdict can be signed now, as
+                // for a NON_COMPLIANT vote (CL-ATOMICDER-0024): a crash or
+                // pinning report arrives once, so a condemnation dropped on a
+                // signing failure was never retried.
+                RegistryVerdict rv = condemnHash(contentHash, state);
                 if (rv != null) {
-                    state.dangerous = true;
-                    hashPublishedVerdicts.put(contentHash, rv);
                     logger.log(Level.WARNING,
                             "Condemned content hash {0} (NON_COMPLIANT) via URL {1}",
                             new Object[]{contentHash, uri});
                     publishedRv = rv;
+                } else {
+                    logger.log(Level.SEVERE,
+                            "Content hash {0} condemned via URL {1} but the verdict could not be signed; the digest has no verdict until the next report for it",
+                            new Object[]{contentHash, uri});
                 }
             }
             if (publishedRv != null) {
@@ -1616,13 +1655,9 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                     // HashPublishedVerdictRecord was not flushed before a crash.
                     if (rec.verdictType == VerdictType.NON_COMPLIANT && !state.dangerous) {
                         // Blocks whether or not it can be signed now, as in
-                        // submitReport (CL-ATOMICDER-0024).
-                        state.dangerous = true;
-                        RegistryVerdict rv = issueHashVerdict(
-                                rec.contentHash, VerdictType.NON_COMPLIANT);
-                        if (rv != null) {
-                            hashPublishedVerdicts.put(rec.contentHash, rv);
-                        }
+                        // submitReport (CL-ATOMICDER-0024); a COMPLIANT verdict
+                        // replayed earlier does not outlive it.
+                        condemnHash(rec.contentHash, state);
                     } else if (rec.verdictType != VerdictType.NON_COMPLIANT
                             && !state.dangerous) {
                         long safeCount = 0;
@@ -1649,12 +1684,22 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                 if (uris.length > 0) {
                     RegistryVerdict rv = new RegistryVerdict(
                             uris, rec.verdictType, rec.timestamp, rec.signature);
-                    hashPublishedVerdicts.put(rec.contentHash, rv);
                     HashVerdictState state = hashVerdictStates.computeIfAbsent(
                             rec.contentHash, k -> new HashVerdictState());
                     synchronized (state) {
                         if (rec.dangerous) {
                             state.dangerous = true;
+                        }
+                        // A condemned digest is never given back a verdict that
+                        // does not condemn.  submitReport appends its records
+                        // after releasing the digest's lock, so two reports made
+                        // at once can log "COMPLIANT published" AFTER the
+                        // NON_COMPLIANT vote that overrode it in memory; replayed
+                        // in log order, that record put COMPLIANT back (Fable
+                        // review 2026-12-14).
+                        if (!state.dangerous
+                                || rec.verdictType == VerdictType.NON_COMPLIANT) {
+                            hashPublishedVerdicts.put(rec.contentHash, rv);
                         }
                     }
                 }
