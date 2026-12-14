@@ -25,9 +25,11 @@ import static org.junit.Assert.fail;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.rmi.NoSuchObjectException;
 import java.rmi.RemoteException;
 import java.security.AccessController;
 import java.util.LinkedList;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -47,6 +49,10 @@ import net.jini.core.transaction.server.TransactionManager;
  * <p>Waiting releases the transaction's monitor, so the manager's own call can
  * get in first. Each test makes it do so by holding the monitor from the end of
  * the operation until the manager's call has returned.
+ *
+ * <p>A manager whose remote object is gone ({@code NoSuchObjectException}) is
+ * held to the same rule: it cannot settle a transaction, so it is no grounds
+ * for aborting a prepared one.
  *
  * <p>Runtime tier: fast.
  */
@@ -93,8 +99,8 @@ public class TxnMonitorAbortRaceTest {
                 .invoke(unsafe, type));
     }
 
-    /** A manager that cannot be reached. */
-    private static TransactionManager unreachable() {
+    /** A manager whose {@code getState} always fails, as the rig says. */
+    private static TransactionManager failing(Rig rig) {
         return (TransactionManager) Proxy.newProxyInstance(
                 TransactionManager.class.getClassLoader(),
                 new Class<?>[] {TransactionManager.class},
@@ -103,7 +109,9 @@ public class TxnMonitorAbortRaceTest {
                         case "equals": return proxy == args[0];
                         case "hashCode": return System.identityHashCode(proxy);
                         case "toString": return "manager";
-                        case "getState": throw new RemoteException("unreachable");
+                        case "getState":
+                            rig.whenAsked.call();
+                            throw rig.failure;
                         default: throw new UnsupportedOperationException(method.getName());
                     }
                 });
@@ -115,7 +123,9 @@ public class TxnMonitorAbortRaceTest {
      */
     private static final class Rig {
         final OutriggerServerImpl space;
-        final TransactionManager mgr = unreachable();
+        final TransactionManager mgr = failing(this);
+        volatile RemoteException failure = new RemoteException("unreachable");
+        volatile Callable<?> whenAsked = () -> null;
         final TxnTable txns = new TxnTable(null);
         final Txn txn;
         final Participant participant;
@@ -237,6 +247,49 @@ public class TxnMonitorAbortRaceTest {
         CompletableFuture<Boolean> task = rig.giveUp();
         rig.txn.allowStateChange();
         assertTrue(finished(task));
+        assertTrue(rig.participant.aborted);
+        assertEquals(TransactionConstants.ABORTED, rig.txn.getState());
+        assertEquals(null, rig.filed());
+    }
+
+    /** A rig with nothing in progress, whose manager's remote object is gone. */
+    private static Rig managerGone(int vote) throws Exception {
+        Rig rig = new Rig(vote);
+        rig.txn.allowStateChange();
+        rig.failure = new NoSuchObjectException("gone");
+        return rig;
+    }
+
+    @Test
+    public void aPreparedTransactionWhoseManagerIsGoneIsKept() throws Exception {
+        Rig rig = managerGone(TransactionConstants.PREPARED);
+        assertEquals(TransactionConstants.PREPARED, rig.space.prepare(rig.mgr, ID));
+        assertFalse("the monitor task must keep watching a prepared transaction",
+                rig.task.tryOnce());
+        assertFalse("a transaction that voted PREPARED was aborted", rig.participant.aborted);
+        assertEquals(TransactionConstants.PREPARED, rig.txn.getState());
+        rig.space.commit(rig.mgr, ID);
+        assertTrue(rig.participant.committed);
+    }
+
+    /** The manager prepares between the task's reading of the state and its abort. */
+    @Test
+    public void aTransactionThatPreparesWhileTheGoneManagerIsAskedIsKept() throws Exception {
+        Rig rig = managerGone(TransactionConstants.PREPARED);
+        rig.whenAsked = () -> rig.space.prepare(rig.mgr, ID);
+        assertFalse("the monitor task must keep watching a prepared transaction",
+                rig.task.tryOnce());
+        assertFalse("a transaction that voted PREPARED was aborted", rig.participant.aborted);
+        assertEquals(TransactionConstants.PREPARED, rig.txn.getState());
+        rig.space.commit(rig.mgr, ID);
+        assertTrue(rig.participant.committed);
+    }
+
+    /** The control: an active transaction whose manager is gone is aborted. */
+    @Test
+    public void anActiveTransactionWhoseManagerIsGoneIsAborted() throws Exception {
+        Rig rig = managerGone(TransactionConstants.PREPARED);
+        assertTrue(rig.task.tryOnce());
         assertTrue(rig.participant.aborted);
         assertEquals(TransactionConstants.ABORTED, rig.txn.getState());
         assertEquals(null, rig.filed());
