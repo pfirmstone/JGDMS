@@ -388,8 +388,14 @@ final class JarAnalyzer {
             }
 
             // AtomicSerial compliance
-            AtomicSerialVerdict atomicVerdict =
-                    AtomicSerialComplianceVisitor.analyze(classBytes, hierarchy);
+            AtomicSerialVerdict atomicVerdict;
+            try {
+                atomicVerdict = AtomicSerialComplianceVisitor.analyze(classBytes, hierarchy);
+            } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException unlinkable) {
+                // A super type that exists and cannot be linked: no verdict, rather than "not Serializable".
+                throw new AnalysisException(new StringBuilder("JAR analysis aborted: class ")
+                        .append(className).append(" has a super type that cannot be resolved").toString(), unlinkable);
+            }
 
             // Constrainable-smart-proxy contract (resolved against the whole JAR)
             ConstrainableProxyVerdict proxyVerdict =

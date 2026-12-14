@@ -1442,6 +1442,60 @@ public class AtomicSerialComplianceVisitorTest {
     }
 
     /**
+     * {@code net.jini.core.entry.Entry} extends {@code Serializable} and is a
+     * JGDMS platform type, not a JDK one.  The engine asks its own class loader
+     * for a super type that is in neither the jar nor the JDK, so the
+     * implementor is seen as Serializable and flagged; it was NA, and its jar
+     * could derive COMPLIANT (Opus and Fable reviews 2026-12-14, round 2, T2).
+     */
+    @Test
+    public void testImplementorOfPlatformEntry_isFlagged() {
+        byte[] c = buildShape("EvilEntry", "java/lang/Object", false, "net/jini/core/entry/Entry");
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** A subclass of a platform class that is Serializable only through {@code Entry}. */
+    @Test
+    public void testSubclassOfAbstractEntry_isFlagged() {
+        byte[] c = buildShape("EvilAbstractEntry", "net/jini/entry/AbstractEntry", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** The control: a platform type that is there and not Serializable is decided, and stays NA. */
+    @Test
+    public void testSubclassOfNonSerializablePlatformClass_isNA() {
+        byte[] c = buildShape("PlainPlatformSub", "org/apache/river/api/net/PrivateJarCopy", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** Only a class that is absent is "unresolvable": the engine's loader says so with a ClassNotFoundException. */
+    @Test
+    public void testLoadOrNull_absentTypeIsNull() {
+        ClassLoader absent = new ClassLoader(null) { };
+        assertEquals(null, AtomicSerialComplianceVisitor.loadOrNull("some.unknown.Base", absent));
+    }
+
+    /**
+     * Any other failure to load a super type (a class that is there and cannot
+     * be linked) is not "not Serializable": there is no verdict.
+     */
+    @Test
+    public void testLoadOrNull_aLinkageErrorIsAFailure() {
+        ClassLoader broken = new ClassLoader(null) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) {
+                throw new NoClassDefFoundError(name);
+            }
+        };
+        try {
+            AtomicSerialComplianceVisitor.loadOrNull("some.broken.Base", broken);
+            org.junit.Assert.fail("a LinkageError must fail the analysis");
+        } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException expected) {
+            org.junit.Assert.assertTrue(expected.getCause() instanceof NoClassDefFoundError);
+        }
+    }
+
+    /**
      * Generates a class that implements {@code Serializable} but has neither
      * the {@code @AtomicSerial} annotation nor a {@code (GetArg)} constructor.
      */

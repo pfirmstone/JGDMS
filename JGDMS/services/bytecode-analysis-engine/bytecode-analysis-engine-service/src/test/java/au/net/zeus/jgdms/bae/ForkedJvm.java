@@ -45,12 +45,25 @@ final class ForkedJvm {
      * @return the child's combined standard output and error
      */
     static String run(String mainClass, String... args) throws Exception {
+        return runWithExtraClasspath(null, mainClass, args);
+    }
+
+    /**
+     * As {@link #run}, with {@code extraClasspath} (a directory, or {@code null})
+     * added to the child's class path: the child's application class loader, which
+     * is the engine's, then finds classes the test generated.
+     */
+    static String runWithExtraClasspath(String extraClasspath, String mainClass, String... args)
+            throws Exception {
+        String classPath = extraClasspath == null ? System.getProperty("java.class.path")
+                : new StringBuilder(System.getProperty("java.class.path")).append(File.pathSeparatorChar)
+                        .append(extraClasspath).toString();
         String javaBin = new StringBuilder(System.getProperty("java.home"))
                 .append(File.separator).append("bin").append(File.separator).append("java").toString();
         java.util.List<String> command = new java.util.ArrayList<String>();
         command.add(javaBin);
         command.add("-cp");
-        command.add(System.getProperty("java.class.path"));
+        command.add(classPath);
         command.add("-Djava.security.manager=allow");
         command.add(new StringBuilder("-Djava.io.tmpdir=").append(System.getProperty("java.io.tmpdir")).toString());
         command.add(mainClass);

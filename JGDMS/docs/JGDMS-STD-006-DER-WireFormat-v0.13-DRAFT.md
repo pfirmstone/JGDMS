@@ -1470,10 +1470,13 @@ After the migration window, JOSS is removed from the wire entirely:
   every JDK module the analysing JVM has are seen (`java.sql.SQLException` as well as
   `java.lang.Exception`). Under a SecurityManager the engine's own domain needs
   `RuntimePermission("getClassLoader")` to ask; without it the analysis fails and no verdict is
-  issued (it does not answer `NA`). **Limit:** a super class that is neither in the jar nor a JDK
-  type the analysing JVM can load (a `java.*`/`javax.*` type of a module that JVM does not
-  have, a class the jar expects from elsewhere, the JGDMS platform's own Serializable types
-  included) cannot be decided and still receives `NA`. Reporting it
+  issued (it does not answer `NA`). A super class that is neither in the jar nor a JDK type is
+  asked of the engine's own class loader, by name and without initialising it, so the JGDMS
+  platform's Serializable types (`net.jini.core.entry.Entry` and its implementors) are decided
+  and flagged; a type that loader has and cannot link fails the analysis (no verdict). **Limit:**
+  a super class that neither the jar, the JDK nor the engine's loader has (a `java.*`/`javax.*`
+  type of a module the analysing JVM does not have, a class the jar expects from elsewhere)
+  cannot be decided and still receives `NA`. Reporting it
   `INCONCLUSIVE` needs a per-class verdict the wire does not have (the existing constant that
   derives `INCONCLUSIVE`, `NOT_ANNOTATED`, means something else, and a new constant is a wire
   change, STD-006 s7.4), so it is an open design question, not built.

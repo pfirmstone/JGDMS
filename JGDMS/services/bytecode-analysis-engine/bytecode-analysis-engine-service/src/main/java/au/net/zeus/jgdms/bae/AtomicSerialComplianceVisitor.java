@@ -191,7 +191,8 @@ import au.net.zeus.jgdms.api.codebase.AtomicSerialVerdict;
  *
  * <p>If the class is <em>not</em> {@code Serializable} (declared directly on
  * the class or inherited: {@code Serializable} and {@code Externalizable}
- * are followed up the classes of the same jar and through JDK types, see
+ * are followed up the classes of the same jar, through JDK types and through the
+ * types of the engine's own class loader (the JGDMS platform's), see
  * {@link #inheritsSerializable}) and does not have a {@code (GetArg)} constructor, the result is
  * {@link AtomicSerialVerdict#NA}.  A class that <em>is</em> {@code Serializable},
  * has no {@code @AtomicSerial} annotation and no {@code (GetArg)} constructor
@@ -670,12 +671,13 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     /**
      * Whether the class is Serializable through its super class or an interface
      * it declares, followed up the hierarchy: through the classes of the same
-     * jar ({@link #jarShapes}) and through JDK types, which are asked of the
-     * JDK itself.  Iterative with a visited set, so a crafted cyclic or very
-     * deep hierarchy neither loops nor overflows the stack.  A super class that
-     * is in neither place cannot be decided and counts as not Serializable:
-     * reporting it INCONCLUSIVE needs a verdict the wire does not carry (STD-006
-     * s5.5 note).
+     * jar ({@link #jarShapes}), through JDK types, which are asked of the JDK
+     * itself, and through any other type, which is asked of the engine's own
+     * class loader (the JGDMS platform's types).  Iterative with a visited set,
+     * so a crafted cyclic or very deep hierarchy neither loops nor overflows the
+     * stack.  A super class that is in none of those places cannot be decided
+     * and counts as not Serializable: reporting it INCONCLUSIVE needs a verdict
+     * the wire does not carry (STD-006 s5.5 note).
      */
     private boolean inheritsSerializable() {
         Deque<String> pending = new ArrayDeque<String>();
@@ -698,7 +700,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
                 for (String iface : shape.interfaces) {
                     pending.add(iface);
                 }
-            } else if (jdkTypeIsSerializable(name)) {
+            } else if (supertypeIsSerializable(name)) {
                 return true;
             }
         }
@@ -706,12 +708,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     }
 
     /**
-     * Asks the JDK whether a {@code java.*} or {@code javax.*} type is
-     * Serializable, loading it from the JDK's own loaders without initialising it.
+     * Asks whether a super type outside the jar is Serializable, loading it
+     * without initialising it: a {@code java.*} or {@code javax.*} type from the
+     * JDK's own loaders, any other type from the engine's own class loader
+     * ({@link #ENGINE_LOADER}).
      * An enum is not counted: its serialization ignores {@code readObject} and
      * resolves a constant by name, and it keeps the verdict it had before the
-     * hierarchy was resolved.  A type the JDK does not have is undecided and
-     * counts as not Serializable.
+     * hierarchy was resolved.  A type that is not there is undecided and counts
+     * as not Serializable; a type that is there and cannot be linked fails the
+     * analysis ({@link #loadOrNull}).
      *
      * <p>Two things here were fail-open (Fable review 2026-12-14, round 2):
      * <ul>
@@ -734,26 +739,70 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * @throws SecurityException if this engine's domain may not reach the JDK's
      *         loaders: the question cannot be answered, so it is not answered "no"
      */
-    private static boolean jdkTypeIsSerializable(String internalName) {
-        if (!internalName.startsWith("java/") && !internalName.startsWith("javax/")) {
-            return false;
-        }
+    private static boolean supertypeIsSerializable(String internalName) {
         final String binaryName = internalName.replace('/', '.');
+        final boolean jdk = internalName.startsWith("java/") || internalName.startsWith("javax/");
         Class<?> type = AccessController.doPrivileged(new PrivilegedAction<Class<?>>() {
             @Override
             public Class<?> run() {
-                try {
-                    return Class.forName(binaryName, false, jdkLoader());
-                } catch (ClassNotFoundException absent) {
-                    return null;
-                } catch (LinkageError unloadable) {
-                    return null;
-                }
+                return loadOrNull(binaryName, jdk ? jdkLoader() : ENGINE_LOADER);
             }
         });
         return type != null
                 && !Enum.class.isAssignableFrom(type)
                 && java.io.Serializable.class.isAssignableFrom(type);
+    }
+
+    /**
+     * The loader that loaded this engine, taken once in {@code doPrivileged}.
+     * A super type that is in neither the jar nor the JDK is asked of it by
+     * name, so the JGDMS platform's own Serializable types
+     * ({@code net.jini.core.entry.Entry} and its implementors) are decided
+     * (Opus and Fable reviews 2026-12-14, round 2, T2).  An explicit loader,
+     * never the thread context loader.  It may be {@code null} (the bootstrap
+     * loader).
+     */
+    private static final ClassLoader ENGINE_LOADER = AccessController.doPrivileged(
+            new PrivilegedAction<ClassLoader>() {
+                @Override
+                public ClassLoader run() {
+                    return AtomicSerialComplianceVisitor.class.getClassLoader();
+                }
+            });
+
+    /**
+     * Loads {@code binaryName} from {@code loader} without initialising it.
+     * Only "there is no such class" is an answer ({@code null}: the type is
+     * undecided, as it was before; STD-006 s5.5 limit).  A class that is there
+     * and cannot be linked ({@link LinkageError}) is not "not Serializable":
+     * it fails the analysis.  Any other throwable (a {@code SecurityException}
+     * included) propagates and fails it too.
+     *
+     * @throws UnresolvableSupertypeException if the class exists and cannot be linked
+     */
+    static Class<?> loadOrNull(String binaryName, ClassLoader loader) {
+        try {
+            return Class.forName(binaryName, false, loader);
+        } catch (ClassNotFoundException absent) {
+            return null;
+        } catch (LinkageError unlinkable) {
+            throw new UnresolvableSupertypeException(binaryName, unlinkable);
+        }
+    }
+
+    /**
+     * A super type is there and cannot be linked, so whether the class is
+     * Serializable cannot be said: the analysis fails and no verdict is issued
+     * ({@link JarAnalyzer#analyze} reports an {@code AnalysisException}).
+     */
+    static final class UnresolvableSupertypeException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        UnresolvableSupertypeException(String binaryName, Throwable cause) {
+            super(new StringBuilder("The super type ").append(binaryName)
+                    .append(" exists and cannot be linked, so whether it is Serializable cannot be decided")
+                    .toString(), cause);
+        }
     }
 
     /**
