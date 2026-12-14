@@ -550,6 +550,43 @@ public class CodebaseVerificationResolveTest {
         }
     }
 
+    /**
+     * The same URL twice in one annotation ("http://h/a.jar http://h/a.jar") is
+     * refused before anything is downloaded.  The verified copies are keyed by
+     * the URL, so the second copy replaced the first in the map and the first
+     * stayed open and undeleted, held by nothing that would ever close it (Opus
+     * review 2026-12-14, round 2, T3).  Runtime tier: fast.
+     */
+    @Test
+    public void aCodebaseNamingOneJarTwiceIsRefusedBeforeAnythingIsWritten() throws Exception {
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String twice = new StringBuilder(server.url("/app.jar")).append(' ')
+                .append(server.url("/app.jar")).toString();
+        List<File> before = verifiedCopyEntries();
+        try {
+            resolve(twice);
+            fail("a codebase naming one jar twice was admitted");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("more than once"));
+        }
+        assertEquals("refused before the jar was downloaded", 0, server.gets("/app.jar"));
+        List<File> after = verifiedCopyEntries();
+        after.removeAll(before);
+        assertTrue(new StringBuilder("no verified copy was left behind: ").append(after).toString(),
+                after.isEmpty());
+    }
+
+    /** The control: one jar named once is admitted, so the refusal above is the duplicate's. */
+    @Test
+    public void aCodebaseNamingOneJarOnceIsAdmitted() throws Exception {
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        assertEquals("service", resolve(server.url("/app.jar")));
+    }
+
     // ------------------------------------------------------------------
     // Fable F9: no registry is an explicit, logged opt-out
     // ------------------------------------------------------------------

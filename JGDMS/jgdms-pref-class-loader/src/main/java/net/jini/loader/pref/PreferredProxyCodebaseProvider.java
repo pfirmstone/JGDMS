@@ -1159,11 +1159,26 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * jar is downloaded once; its SHA-256 is checked against the registry and
      * the same bytes are written to a private local file for the loader to open.
      *
-     * @throws IOException if a URL is a directory, a jar cannot be read, a
-     *         verdict refuses it, or the verified copy cannot be written
+     * @throws IOException if a URL is a directory or is named more than once, a
+     *         jar cannot be read, a verdict refuses it, or the verified copy cannot be written
      */
     static VerifiedCodebase verifyCodebase(VerdictRegistry vr, URL[] codebase, String path)
             throws IOException {
+        // The verified copies are keyed by the URL: a URL named twice would have its
+        // second copy replace the first in the map and leave the first open and
+        // undeleted, and what the loader reads for it is one of two downloads that
+        // were each hashed.  The codebase is refused, before anything is downloaded.
+        Set<String> named = new HashSet<String>();
+        for (int index = 0; index < codebase.length; index++) {
+            if (!named.add(codebase[index].toExternalForm())) {
+                logger.log(Level.SEVERE,
+                        "Codebase URL {0} is named more than once; codebase refused: {1}",
+                        new Object[]{codebase[index], path});
+                throw new IOException(new StringBuilder(256)
+                        .append("Codebase URL ").append(codebase[index])
+                        .append(" is named more than once; codebase refused: ").append(path).toString());
+            }
+        }
         for (int index = 0; index < codebase.length; index++) {
             if (isDirectory(codebase[index])) {
                 logger.log(Level.SEVERE,
