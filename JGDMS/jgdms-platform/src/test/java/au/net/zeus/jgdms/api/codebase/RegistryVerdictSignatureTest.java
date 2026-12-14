@@ -98,6 +98,29 @@ public class RegistryVerdictSignatureTest {
                 rv.verifySignature(wrongKeys.getPublic(), SIG_ALG));
     }
 
+    /**
+     * A verdict whose URL string cannot be encoded as UTF-8 (an unpaired
+     * surrogate, CL-ATOMICDER-0026) has no canonical TBS, so nothing was signed
+     * over it: {@code verifySignature} must answer {@code false}, not throw
+     * {@link IllegalArgumentException} (mutant: the catch removed).  The string
+     * cannot come through {@code Uri}, so it is put in the field by reflection,
+     * as an undecoded wire value would be.
+     */
+    @Test
+    public void unencodableUrl_doesNotVerify_andDoesNotThrow() throws Exception {
+        Uri[] urls = { new Uri("https://host/a.jar") };
+        RegistryVerdict rv = signedVerdict(urls, VerdictType.COMPLIANT,
+                System.currentTimeMillis(), registryKeys.getPrivate());
+        assertTrue("control: the verdict verifies before the field is replaced",
+                rv.verifySignature(registryKeys.getPublic(), SIG_ALG));
+        java.lang.reflect.Field field = RegistryVerdict.class.getDeclaredField("codebaseUrls");
+        field.setAccessible(true);
+        field.set(rv, new String[]{ "https://host/a\uD800.jar" });
+
+        assertFalse("an unencodable URL is not a verified verdict",
+                rv.verifySignature(registryKeys.getPublic(), SIG_ALG));
+    }
+
     @Test
     public void tamperedVerdictType_doesNotVerify() throws Exception {
         // Sign as NON_COMPLIANT, then present a verdict object that claims COMPLIANT with
