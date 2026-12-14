@@ -1,0 +1,379 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one or more
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.apache.river.api.net;
+
+import java.io.Closeable;
+import java.io.File;
+import java.io.FilePermission;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.ref.Cleaner;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
+import java.security.AccessController;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.PrivilegedActionException;
+import java.security.PrivilegedExceptionAction;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.jar.JarFile;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * A jar written to a private directory and opened at once, so that what is
+ * read later is what was verified.
+ *
+ * <p>Two callers hold jar bytes they have judged and must then read as a
+ * jar: the codebase class loader (the bytes hashed against a verdict) and the
+ * bytecode analysis engine (the bytes about to be analysed).  A
+ * {@link JarFile} needs a file.  Writing one to {@code java.io.tmpdir} and
+ * reopening it by path later let a process that could write there swap the
+ * bytes in between (Fable review 2026-12-14, finding 7), and left the copies
+ * behind when {@code deleteOnExit} could not remove a file that was still open
+ * (Opus review 2026-12-14, finding F6; Windows).  This class therefore
+ * <ul>
+ * <li>makes a new directory of its own, owner-only where the platform allows
+ *     (POSIX permissions; an owner-only ACL where the file system has ACLs),
+ *     and writes the jar there with {@code CREATE_NEW};</li>
+ * <li>opens the {@link JarFile} immediately and keeps that handle: the owner
+ *     reads through it and never reopens the path;</li>
+ * <li>hashes the file it opened and refuses it unless that is the SHA-256 of
+ *     the bytes it was given;</li>
+ * <li>closes the handle, then deletes the file and the directory, on
+ *     {@link #close()}, when the owner object is unreachable
+ *     ({@link #closeWhenUnreachable}) and at JVM exit.</li>
+ * </ul>
+ *
+ * <p><b>Permissions.</b>  Every file operation runs in {@code doPrivileged}
+ * limited to this class's own protection domain and to the permissions that
+ * operation needs, on the paths of this copy only.  The caller needs no
+ * permission on the temporary directory, and code the caller loads from the
+ * jar is never given any.  Under a SecurityManager this class's own domain
+ * needs {@code FilePermission} on {@code java.io.tmpdir} (write, read,
+ * delete) and {@code PropertyPermission java.io.tmpdir read}.
+ *
+ * <p><b>Limits.</b>  The directory keeps other users out; a process of the
+ * same user can still write the file in place, as it can write this JVM's
+ * memory.  The handle defeats replacing or re-linking the path, not an
+ * in-place write.  A JVM killed without running its shutdown hooks leaves its
+ * directory behind.
+ */
+public final class PrivateJarCopy implements Closeable {
+
+    private static final Logger logger = Logger.getLogger(PrivateJarCopy.class.getName());
+
+    /** Copies not yet closed, for the shutdown hook. */
+    private static final Set<State> LIVE = ConcurrentHashMap.newKeySet();
+    private static final AtomicBoolean HOOK_INSTALLED = new AtomicBoolean();
+    private static final Object CLEANER_LOCK = new Object();
+    private static Cleaner cleaner;
+
+    private final State state;
+    private final AtomicBoolean registered = new AtomicBoolean();
+
+    private PrivateJarCopy(State state) {
+        this.state = state;
+    }
+
+    /**
+     * Writes {@code jarBytes} to a new private directory and opens them.
+     *
+     * @param jarBytes the verified bytes; not retained
+     * @param namePrefix the start of the directory's name, so an operator can
+     *        tell whose it is
+     * @param verifySignatures whether the opened {@link JarFile} checks the
+     *        signatures of a signed jar when an entry is read (the class
+     *        loader does; an analysis that only reads the entries does not)
+     * @throws IOException if the copy cannot be written or opened, or the file
+     *         opened does not hold exactly {@code jarBytes}
+     */
+    public static PrivateJarCopy create(final byte[] jarBytes, String namePrefix,
+            final boolean verifySignatures) throws IOException {
+        File base = new File(tmpdir());
+        String name = new StringBuilder(namePrefix).append(randomSuffix()).toString();
+        final State state = new State(new File(base, name));
+        try {
+            String dirPath = state.dir.getPath();
+            AccessController.doPrivileged(new PrivilegedExceptionAction<Void>() {
+                @Override
+                public Void run() throws IOException {
+                    state.write(jarBytes, verifySignatures);
+                    return null;
+                }
+            }, null,
+                    new FilePermission(dirPath, "read,write,delete"),
+                    new FilePermission(new StringBuilder(dirPath).append(File.separatorChar)
+                            .append('-').toString(), "read,write,delete"),
+                    new RuntimePermission("accessUserInformation"));
+        } catch (PrivilegedActionException e) {
+            state.run();
+            throw asIOException(e.getException());
+        } catch (RuntimeException e) {
+            state.run();
+            throw e;
+        }
+        LIVE.add(state);
+        installShutdownHook();
+        return new PrivateJarCopy(state);
+    }
+
+    /**
+     * The held, open jar.
+     *
+     * @throws IllegalStateException if this copy has been closed
+     */
+    public JarFile jarFile() {
+        JarFile jar = state.jar;
+        if (state.done.get() || jar == null) {
+            throw new IllegalStateException("The private jar copy is closed");
+        }
+        return jar;
+    }
+
+    /** The file of the copy, for diagnostics; do not reopen it. */
+    public File file() {
+        return state.file;
+    }
+
+    /** The private directory of the copy. */
+    public File directory() {
+        return state.dir;
+    }
+
+    /** Closes the jar and deletes the file and the directory.  Idempotent. */
+    @Override
+    public void close() {
+        state.run();
+    }
+
+    /**
+     * Closes this copy when {@code owner} becomes unreachable, unless it was
+     * closed first.  {@code owner} is the object that reads the jar (the class
+     * loader); this copy must not be reachable only through it in a way that
+     * keeps it alive, which it is not: the cleaning action holds the file and
+     * the handle, never {@code owner}.
+     *
+     * @throws IllegalStateException if called twice
+     */
+    public void closeWhenUnreachable(final Object owner) {
+        if (!registered.compareAndSet(false, true)) {
+            throw new IllegalStateException("closeWhenUnreachable was already called");
+        }
+        Cleaner c;
+        synchronized (CLEANER_LOCK) {
+            if (cleaner == null) {
+                cleaner = AccessController.doPrivileged(new java.security.PrivilegedAction<Cleaner>() {
+                    @Override
+                    public Cleaner run() {
+                        return Cleaner.create();
+                    }
+                }, null, new RuntimePermission("modifyThread"));
+            }
+            c = cleaner;
+        }
+        c.register(owner, state);
+    }
+
+    // ------------------------------------------------------------------
+
+    private static String tmpdir() {
+        return AccessController.doPrivileged(new java.security.PrivilegedAction<String>() {
+            @Override
+            public String run() {
+                return System.getProperty("java.io.tmpdir");
+            }
+        }, null, new java.util.PropertyPermission("java.io.tmpdir", "read"));
+    }
+
+    private static String randomSuffix() {
+        // An unpredictable name makes a pre-created directory a refusal (createDirectory
+        // fails on an existing path), not a way to choose where the copy goes.
+        byte[] bytes = new byte[12];
+        new SecureRandom().nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private static IOException asIOException(Exception e) {
+        return e instanceof IOException ? (IOException) e : new IOException(e);
+    }
+
+    private static void installShutdownHook() {
+        if (!HOOK_INSTALLED.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            AccessController.doPrivileged(new java.security.PrivilegedAction<Void>() {
+                @Override
+                public Void run() {
+                    Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            for (State s : LIVE.toArray(new State[0])) {
+                                s.run();
+                            }
+                        }
+                    }, "PrivateJarCopy-shutdown"));
+                    return null;
+                }
+            }, null, new RuntimePermission("shutdownHooks"));
+        } catch (RuntimeException e) {
+            // The JVM is already shutting down, or no permission: the copies are still
+            // closed by close() and by the cleaner.
+            logger.log(Level.WARNING, "Cannot install the shutdown hook that removes private jar copies", e);
+        }
+    }
+
+    /**
+     * What there is to clean up: held apart from {@link PrivateJarCopy} so the
+     * cleaner's reference to it never reaches the owner of the copy.
+     */
+    private static final class State implements Runnable {
+        final File dir;
+        final File file;
+        final AtomicBoolean done = new AtomicBoolean();
+        volatile JarFile jar;
+        /** Set once this copy made the directory: nothing is deleted from a directory somebody else made. */
+        volatile boolean dirCreated;
+
+        State(File dir) {
+            this.dir = dir;
+            this.file = new File(dir, "codebase.jar");
+        }
+
+        /** Creates the private directory, writes and opens the jar, and hashes what was opened. */
+        void write(byte[] jarBytes, boolean verifySignatures) throws IOException {
+            byte[] expected = sha256(jarBytes);
+            Path directory = dir.toPath();
+            if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                FileAttribute<Set<PosixFilePermission>> ownerOnly =
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
+                Files.createDirectory(directory, ownerOnly);
+                dirCreated = true;
+            } else {
+                Files.createDirectory(directory);
+                dirCreated = true;
+                restrictToOwner(directory);
+            }
+            Files.write(file.toPath(), jarBytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            jar = new JarFile(file, verifySignatures);
+            byte[] actual = sha256(file.toPath());
+            if (!Arrays.equals(expected, actual)) {
+                throw new IOException("The private copy of the jar does not hold the verified bytes");
+            }
+        }
+
+        /** Best effort: an ACL of the owner alone, where the file system has ACLs and no POSIX view. */
+        private static void restrictToOwner(Path directory) {
+            try {
+                AclFileAttributeView view = Files.getFileAttributeView(directory, AclFileAttributeView.class);
+                if (view == null) {
+                    return;
+                }
+                UserPrincipal owner = view.getOwner();
+                AclEntry entry = AclEntry.newBuilder()
+                        .setType(AclEntryType.ALLOW)
+                        .setPrincipal(owner)
+                        .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                        .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
+                        .build();
+                view.setAcl(Collections.singletonList(entry));
+            } catch (IOException | RuntimeException e) {
+                logger.log(Level.FINE, "Cannot restrict the private jar directory to its owner", e);
+            }
+        }
+
+        private static byte[] sha256(byte[] bytes) throws IOException {
+            return newDigest().digest(bytes);
+        }
+
+        private static byte[] sha256(Path path) throws IOException {
+            MessageDigest digest = newDigest();
+            try (InputStream in = Files.newInputStream(path)) {
+                byte[] buf = new byte[8192];
+                for (int n = in.read(buf); n >= 0; n = in.read(buf)) {
+                    digest.update(buf, 0, n);
+                }
+            }
+            return digest.digest();
+        }
+
+        private static MessageDigest newDigest() throws IOException {
+            try {
+                return MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException e) {
+                throw new IOException("SHA-256 is not available", e);
+            }
+        }
+
+        /** Closes the jar, then removes the file and the directory.  Idempotent. */
+        @Override
+        public void run() {
+            if (!done.compareAndSet(false, true)) {
+                return;
+            }
+            LIVE.remove(this);
+            JarFile held = jar;
+            if (held != null) {
+                try {
+                    held.close();
+                } catch (IOException e) {
+                    logger.log(Level.FINE, "Cannot close the private jar copy", e);
+                }
+            }
+            try {
+                AccessController.doPrivileged(new PrivilegedExceptionAction<Void>() {
+                    @Override
+                    public Void run() throws IOException {
+                        if (dirCreated) {
+                            Files.deleteIfExists(file.toPath());
+                            Files.deleteIfExists(dir.toPath());
+                        }
+                        return null;
+                    }
+                }, null,
+                        new FilePermission(file.getPath(), "delete"),
+                        new FilePermission(dir.getPath(), "delete"));
+            } catch (PrivilegedActionException | RuntimeException e) {
+                logger.log(Level.WARNING, new StringBuilder("Cannot delete the private jar copy ")
+                        .append(dir).toString(), e);
+            }
+        }
+    }
+}

@@ -336,6 +336,106 @@ public class CodebaseVerificationResolveTest {
     }
 
     // ------------------------------------------------------------------
+    // Opus F6 / Fable 7: the verified copy is private, held and removed
+    // ------------------------------------------------------------------
+
+    /** The entries of java.io.tmpdir that a verified copy creates (file or directory). */
+    private static List<File> verifiedCopyEntries() {
+        File[] all = new File(System.getProperty("java.io.tmpdir")).listFiles();
+        List<File> found = new ArrayList<File>();
+        if (all != null) {
+            for (File f : all) {
+                if (f.getName().startsWith("jgdms-verified-")) {
+                    found.add(f);
+                }
+            }
+        }
+        return found;
+    }
+
+    /** The jar files at or under {@code entry}. */
+    private static void collectJars(File entry, List<File> into) {
+        if (entry.isDirectory()) {
+            File[] children = entry.listFiles();
+            if (children != null) {
+                for (File c : children) collectJars(c, into);
+            }
+        } else if (entry.getName().endsWith(".jar")) {
+            into.add(entry);
+        }
+    }
+
+    /**
+     * Closing the loader removes the verified copies it was built on.  Before
+     * the fix the copies stayed in the shared temporary directory until JVM
+     * exit, where {@code deleteOnExit} cannot remove a file that is still open
+     * on Windows: the copies accumulated across JVM runs (Opus F6, measured).
+     */
+    @Test
+    public void closingTheLoaderRemovesTheVerifiedCopies() throws Exception {
+        byte[] jarA = jar("a", null, null);
+        server.serve("/app.jar", jarA);
+        verdicts.put(sha256(jarA), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+        List<File> before = verifiedCopyEntries();
+
+        assertEquals("service", resolve(url));
+        List<File> created = verifiedCopyEntries();
+        created.removeAll(before);
+        List<File> jars = new ArrayList<File>();
+        for (File entry : created) collectJars(entry, jars);
+        assertEquals("resolve() wrote one verified copy", 1, jars.size());
+
+        PreferredClassLoader loader = (PreferredClassLoader) loaderFor(url);
+        assertNotNull(loader);
+        assertEquals("the copy is readable while the loader is open", "A", origin(loader));
+        loader.close();
+
+        List<File> after = verifiedCopyEntries();
+        after.removeAll(before);
+        assertTrue(new StringBuilder("the loader's close removed its verified copies, left: ")
+                .append(after).toString(), after.isEmpty());
+    }
+
+    /**
+     * A copy replaced after verification is not used.  The loader holds the
+     * jar it opened when it verified it and never reopens the path, so the
+     * bytes that load are the bytes that were hashed.  Before the fix the loader
+     * reopened the path when the first class was loaded, in a temporary
+     * directory every local user can write.  Where the platform refuses the
+     * swap (Windows will not delete a file that is open) the copy is not
+     * replaced and the assertion holds all the same.
+     */
+    @Test
+    public void aCopyReplacedAfterVerificationIsNotUsed() throws Exception {
+        byte[] jarA = jar("a", null, null);
+        byte[] jarB = jar("b", null, null);
+        server.serve("/app.jar", jarA);
+        verdicts.put(sha256(jarA), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+        List<File> before = verifiedCopyEntries();
+
+        assertEquals("service", resolve(url));
+        List<File> created = verifiedCopyEntries();
+        created.removeAll(before);
+        List<File> jars = new ArrayList<File>();
+        for (File entry : created) collectJars(entry, jars);
+        assertEquals("resolve() wrote one verified copy", 1, jars.size());
+
+        File copy = jars.get(0);
+        try {
+            Files.delete(copy.toPath());
+            Files.write(copy.toPath(), jarB);
+        } catch (IOException refused) {
+            // the platform refused to replace an open file: nothing was swapped
+        }
+        ClassLoader loader = loaderFor(url);
+        assertNotNull(loader);
+        assertEquals("the loader serves the bytes that were verified, not the replaced file",
+                "A", origin(loader));
+    }
+
+    // ------------------------------------------------------------------
     // CL-ATOMICDER-0013: no jar is loaded that has no verdict
     // ------------------------------------------------------------------
 

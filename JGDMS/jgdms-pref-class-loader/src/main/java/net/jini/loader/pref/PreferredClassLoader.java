@@ -66,6 +66,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import net.jini.loader.ClassAnnotation;
 import net.jini.loader.DownloadPermission;
+import org.apache.river.api.net.PrivateJarCopy;
 import org.apache.river.api.net.RFC3986URLClassLoader;
 import org.apache.river.api.net.Uri;
 import net.jini.security.Security;
@@ -269,11 +270,11 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
     private final URLStreamHandler jarHandler;
 
     /**
-     * The local file that holds the verified bytes of each jar, keyed by the
+     * The private copy that holds the verified bytes of each jar, keyed by the
      * jar URL's external form, or {@code null} for a loader that downloads its
      * own jars.  See the package-private constructor.
      */
-    private final Map<String, File> verifiedJars;
+    private final Map<String, PrivateJarCopy> verifiedJars;
 
     /** Upper bound on one preferred-list or permission-list entry read from a verified jar. */
     private static final int MAX_LIST_ENTRY_BYTES = 4 * 1024 * 1024;
@@ -569,14 +570,15 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
     /**
      * As the seven-argument constructor, for a loader whose jars have already
      * been downloaded, hashed and checked against a verdict.  Every jar of
-     * {@code urls} is opened from the local file in {@code verifiedJars}, never
+     * {@code urls} is read from the copy in {@code verifiedJars}, never
      * downloaded again, so the loader serves the bytes that were verified
      * (CL-ATOMICDER-0015).  The preferred list and the advisory permissions are
-     * read from those files too.  A loader built this way does not follow a jar's
+     * read from those copies too.  The loader owns the copies: {@link #close} and the
+     * loader's becoming unreachable remove them.  A loader built this way does not follow a jar's
      * {@code Class-Path} or {@code INDEX.LIST} to jars outside {@code urls}
      * (CL-ATOMICDER-0013), and refuses a jar that has no entry in the map.
      *
-     * @param verifiedJars the local file holding the verified bytes of each jar,
+     * @param verifiedJars the private copy holding the verified bytes of each jar,
      *        keyed by the jar URL's {@link URL#toExternalForm() external form};
      *        {@code null} for an ordinary loader.  Copied.
      */
@@ -587,11 +589,17 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 			 URLStreamHandlerFactory factory,
 			 AccessControlContext context,
 			 Principal[] serverPrincipals,
-			 Map<String, File> verifiedJars)
+			 Map<String, PrivateJarCopy> verifiedJars)
     {
 	super(urls, parent, factory, context, serverPrincipals);
 	this.verifiedJars = (verifiedJars == null)
-		? null : new HashMap<String, File>(verifiedJars);
+		? null : new HashMap<String, PrivateJarCopy>(verifiedJars);
+	if (this.verifiedJars != null) {
+	    /* A loader that is discarded without close() still gives its copies up. */
+	    for (PrivateJarCopy copy : this.verifiedJars.values()) {
+		copy.closeWhenUnreachable(this);
+	    }
+	}
 	firstURL = (urls.length > 0 ? urls[0] : null);
 	if (exportAnnotation != null) {
 	    this.exportAnnotation = exportAnnotation;
@@ -768,7 +776,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      * cannot be definitely determined.
      **/
     private static InputStream getPreferredInputStream(URL firstURL, String resource,
-		URLStreamHandler jarHandler, Map<String, File> verifiedJars)
+		URLStreamHandler jarHandler, Map<String, PrivateJarCopy> verifiedJars)
 	throws IOException
     {
 	if (verifiedJars != null) {
@@ -835,87 +843,91 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      * or the entry is too large, so a loader built on verified bytes never falls
      * back to downloading.
      */
-    private static InputStream verifiedJarEntry(Map<String, File> verifiedJars,
+    private static InputStream verifiedJarEntry(Map<String, PrivateJarCopy> verifiedJars,
 	    URL url, String resource) throws IOException
     {
-	File file = verifiedJars.get(url.toExternalForm());
-	if (file == null) {
+	PrivateJarCopy copy = verifiedJars.get(url.toExternalForm());
+	if (copy == null) {
 	    throw new IOException(new StringBuilder("no verified copy of codebase URL ")
 		    .append(url).toString());
 	}
-	JarFile jar = openVerifiedCopy(file);
+	/* The jar is the one held open since it was verified: it is read, not closed. */
+	JarFile jar = heldJar(copy, url);
+	JarEntry entry = jar.getJarEntry(resource);
+	if (entry == null) {
+	    return null;
+	}
+	InputStream in = jar.getInputStream(entry);
 	try {
-	    JarEntry entry = jar.getJarEntry(resource);
-	    if (entry == null) {
-		return null;
-	    }
-	    InputStream in = jar.getInputStream(entry);
-	    try {
-		ByteArrayOutputStream out = new ByteArrayOutputStream();
-		byte[] buf = new byte[4096];
-		int total = 0;
-		for (int n = in.read(buf); n > 0; n = in.read(buf)) {
-		    total += n;
-		    if (total > MAX_LIST_ENTRY_BYTES) {
-			throw new IOException(new StringBuilder(resource)
-				.append(" in ").append(url)
-				.append(" exceeds ").append(MAX_LIST_ENTRY_BYTES)
-				.append(" bytes").toString());
-		    }
-		    out.write(buf, 0, n);
+	    ByteArrayOutputStream out = new ByteArrayOutputStream();
+	    byte[] buf = new byte[4096];
+	    int total = 0;
+	    for (int n = in.read(buf); n > 0; n = in.read(buf)) {
+		total += n;
+		if (total > MAX_LIST_ENTRY_BYTES) {
+		    throw new IOException(new StringBuilder(resource)
+			    .append(" in ").append(url)
+			    .append(" exceeds ").append(MAX_LIST_ENTRY_BYTES)
+			    .append(" bytes").toString());
 		}
-		return new ByteArrayInputStream(out.toByteArray());
-	    } finally {
-		in.close();
+		out.write(buf, 0, n);
 	    }
+	    return new ByteArrayInputStream(out.toByteArray());
 	} finally {
-	    jar.close();
+	    in.close();
 	}
     }
 
     /**
-     * Opens the verified local copy of a jar from this loader's own protection
-     * domain, limited to reading that one file.  The loader opens a jar while it
-     * loads a class, inside {@code doPrivileged(..., creationContext)}, the
-     * domain of the remote codebase; that domain holds no permission on the
-     * temporary copy and must not be given one, since downloaded code would then
-     * read the temporary directory (Opus review 2026-12-14, R1).  Under a
-     * SecurityManager the loader's own domain therefore needs
-     * {@code FilePermission} to read the copy.
+     * The jar held open for a verified copy.  A copy that was closed (the
+     * loader was closed) gives an {@link IOException}, never a reopening by
+     * path: the loader opens no file of its own, so it needs no permission on
+     * the temporary directory and neither does the codebase whose domain it
+     * loads classes in (Opus review 2026-12-14, R1).
      */
-    private static JarFile openVerifiedCopy(final File file) throws IOException {
+    private static JarFile heldJar(PrivateJarCopy copy, URL url) throws IOException {
 	try {
-	    return AccessController.doPrivileged(new PrivilegedExceptionAction<JarFile>() {
-		@Override
-		public JarFile run() throws IOException {
-		    return new JarFile(file);
-		}
-	    }, null, new FilePermission(file.getPath(), "read"));
-	} catch (PrivilegedActionException e) {
-	    Exception cause = e.getException();
-	    if (cause instanceof IOException) {
-		throw (IOException) cause;
-	    }
-	    throw new IOException(cause);
+	    return copy.jarFile();
+	} catch (IllegalStateException closed) {
+	    throw new IOException(new StringBuilder("the verified copy of ")
+		    .append(url).append(" is closed").toString(), closed);
 	}
     }
 
     /**
-     * For a loader built on verified jars, opens the verified local copy
-     * instead of downloading the jar again (CL-ATOMICDER-0015); a jar with no
-     * verified copy is refused.  Otherwise as the superclass.
+     * For a loader built on verified jars, returns the jar that was held open
+     * when it was verified, instead of downloading the jar again
+     * (CL-ATOMICDER-0015); a jar with no verified copy is refused.  Otherwise as
+     * the superclass.
      */
     @Override
     protected JarFile openJarFile(URL jarFileURL) throws IOException {
 	if (verifiedJars == null) {
 	    return super.openJarFile(jarFileURL);
 	}
-	File file = verifiedJars.get(jarFileURL.toExternalForm());
-	if (file == null) {
+	PrivateJarCopy copy = verifiedJars.get(jarFileURL.toExternalForm());
+	if (copy == null) {
 	    throw new IOException(new StringBuilder("no verified copy of jar ")
 		    .append(jarFileURL).toString());
 	}
-	return openVerifiedCopy(file);
+	return heldJar(copy, jarFileURL);
+    }
+
+    /**
+     * Closes the loader and then the verified copies it was built on, which
+     * removes them from the temporary directory.
+     */
+    @Override
+    public void close() throws IOException {
+	try {
+	    super.close();
+	} finally {
+	    if (verifiedJars != null) {
+		for (PrivateJarCopy copy : verifiedJars.values()) {
+		    copy.close();
+		}
+	    }
+	}
     }
 
     /**
@@ -1719,13 +1731,13 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	private final URL[] urls;
 	private final URLStreamHandler jarHandler;
 	private final ClassLoader loader;
-	private final Map<String, File> verifiedJars;
+	private final Map<String, PrivateJarCopy> verifiedJars;
 
 	PreferredPermissionsPrivilegedAction(
 		URL[] urls,
 		URLStreamHandler jarHandler,
 		ClassLoader loader,
-		Map<String, File> verifiedJars)
+		Map<String, PrivateJarCopy> verifiedJars)
 	{
 	    this.urls = urls;
 	    this.jarHandler = jarHandler;
@@ -1779,10 +1791,10 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
         
         private final URL firstURL;
 	private final URLStreamHandler jarHandler;
-	private final Map<String, File> verifiedJars;
+	private final Map<String, PrivateJarCopy> verifiedJars;
 
         PreferredResourcesPrivilegedExceptionAction(URL first, URLStreamHandler jarHandler,
-                Map<String, File> verifiedJars){
+                Map<String, PrivateJarCopy> verifiedJars){
             firstURL = first;
 	    this.jarHandler = jarHandler;
 	    this.verifiedJars = verifiedJars;

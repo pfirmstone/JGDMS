@@ -24,7 +24,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InvalidObjectException;
-import java.nio.file.Files;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationHandler;
@@ -47,8 +46,6 @@ import java.security.Permission;
 import java.security.Policy;
 import java.security.Principal;
 import java.security.PrivilegedAction;
-import java.security.PrivilegedActionException;
-import java.security.PrivilegedExceptionAction;
 import java.security.ProtectionDomain;
 import java.security.PublicKey;
 import java.security.UnresolvedPermission;
@@ -90,6 +87,7 @@ import net.jini.io.context.IntegrityEnforcement;
 import net.jini.loader.DownloadPermission;
 import net.jini.loader.ProxyCodebaseSpi;
 import net.jini.security.Security;
+import org.apache.river.api.net.PrivateJarCopy;
 import org.apache.river.api.net.Uri;
 import org.apache.river.api.security.PermissionGrant;
 import org.apache.river.api.security.PermissionGrantBuilder;
@@ -1126,26 +1124,24 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
 
     /**
      * What {@link #verifyCodebase} establishes about a codebase: whether any jar
-     * drew an INCONCLUSIVE verdict, and the local file that holds the verified
-     * bytes of each jar.  The class loader is built on those files, so what it
+     * drew an INCONCLUSIVE verdict, and the private copy that holds the verified
+     * bytes of each jar.  The class loader is built on those copies, so what it
      * loads is what was hashed.
      */
     static final class VerifiedCodebase {
         final boolean inconclusive;
-        /** Verified bytes of each jar, keyed by the jar URL's external form. */
-        final Map<String, File> jarFiles;
+        /** Private, held-open copy of the verified bytes of each jar, keyed by the jar URL's external form. */
+        final Map<String, PrivateJarCopy> jarFiles;
 
-        VerifiedCodebase(boolean inconclusive, Map<String, File> jarFiles) {
+        VerifiedCodebase(boolean inconclusive, Map<String, PrivateJarCopy> jarFiles) {
             this.inconclusive = inconclusive;
             this.jarFiles = jarFiles;
         }
 
-        /** Deletes the local copies, for a codebase that was not used. */
+        /** Closes and deletes the copies, for a codebase that was not used. */
         void discard() {
-            for (File file : jarFiles.values()) {
-                if (!file.delete() && file.exists()) {
-                    file.deleteOnExit();
-                }
+            for (PrivateJarCopy copy : jarFiles.values()) {
+                copy.close();
             }
         }
     }
@@ -1178,14 +1174,15 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             }
         }
         boolean inconclusive = false;
-        Map<String, File> jarFiles = new HashMap<String, File>();
+        Map<String, PrivateJarCopy> jarFiles = new HashMap<String, PrivateJarCopy>();
         VerifiedCodebase result = new VerifiedCodebase(false, jarFiles);
         try {
             for (int index = 0; index < codebase.length; index++) {
                 byte[] jarBytes = readJarBytesBounded(codebase[index]);
                 String contentHash = sha256Hex(jarBytes);
                 inconclusive |= checkVerdictForJar(vr, contentHash, path);
-                jarFiles.put(codebase[index].toExternalForm(), writeVerifiedJar(jarBytes));
+                jarFiles.put(codebase[index].toExternalForm(),
+                        PrivateJarCopy.create(jarBytes, "jgdms-verified-", true));
             }
         } catch (IOException ex) {
             result.discard();
@@ -1195,28 +1192,6 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             throw ex;
         }
         return new VerifiedCodebase(inconclusive, jarFiles);
-    }
-
-    /**
-     * Writes verified jar bytes to a new temporary file, readable by this
-     * process only where the platform allows it, removed at exit.  Requires
-     * write access to {@code java.io.tmpdir}; with none, the codebase is
-     * refused.
-     */
-    private static File writeVerifiedJar(final byte[] jarBytes) throws IOException {
-        try {
-            return AccessController.doPrivileged(new PrivilegedExceptionAction<File>() {
-                @Override
-                public File run() throws IOException {
-                    File file = Files.createTempFile("jgdms-verified-", ".jar").toFile();
-                    file.deleteOnExit();
-                    Files.write(file.toPath(), jarBytes);
-                    return file;
-                }
-            });
-        } catch (PrivilegedActionException ex) {
-            throw new IOException("Cannot write the verified copy of a codebase jar", ex.getCause());
-        }
     }
 
     /**
@@ -2577,7 +2552,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                  * use maven to provision codebases, and use maven central for
                  * their codebase.
                  */
-                final Map<String, File> verifiedJars =
+                final Map<String, PrivateJarCopy> verifiedJars =
                         verified != null ? verified.jarFiles : null;
                 loader = AccessController.doPrivileged(
                         new PrivilegedAction<ClassLoader>() {
