@@ -95,7 +95,7 @@ public class FilterOutsideEntryLockTest {
 
         boolean capture(TransactableMgr txn, boolean take) {
             return holder.attemptCapture(handle, txn, take, conflicts, locked, removing,
-                    System.currentTimeMillis(), WANTED, null);
+                    System.currentTimeMillis(), WANTED, null) == EntryHolder.Capture.CAPTURED;
         }
 
         CompletableFuture<Boolean> captureElsewhere(final TransactableMgr txn, final boolean take) {
@@ -283,7 +283,7 @@ public class FilterOutsideEntryLockTest {
 
         boolean read(EntryHandle handle) {
             return holder.attemptCapture(handle, null, false, null, null, null,
-                    System.currentTimeMillis(), WANTED, null);
+                    System.currentTimeMillis(), WANTED, null) == EntryHolder.Capture.CAPTURED;
         }
     }
 
@@ -341,12 +341,15 @@ public class FilterOutsideEntryLockTest {
     private static final class Capturing {
         final Thread thread;
         final CompletableFuture<Boolean> result = new CompletableFuture<Boolean>();
+        /** What the capture answered, once <code>result</code> is complete. */
+        volatile EntryHolder.Capture capture;
 
         Capturing(final Filed filed, final TransactableMgr txn, final boolean take, final long now) {
             thread = new Thread(() -> {
                 try {
-                    result.complete(filed.holder.attemptCapture(filed.handle, txn, take,
-                            filed.conflicts, filed.locked, filed.removing, now, WANTED, null));
+                    capture = filed.holder.attemptCapture(filed.handle, txn, take,
+                            filed.conflicts, filed.locked, filed.removing, now, WANTED, null);
+                    result.complete(capture == EntryHolder.Capture.CAPTURED);
                 } catch (Throwable e) {
                     result.completeExceptionally(e);
                 }
@@ -409,6 +412,7 @@ public class FilterOutsideEntryLockTest {
             filed.handle.rep().setExpiration(Long.MAX_VALUE);
         }
         assertFalse(within(capturing.result, "an entry lock nobody holds"));
+        assertEquals(EntryHolder.Capture.REJECTED, capturing.capture);
         assertEquals(before + 1, evaluated());
         assertFalse(filed.provisionallyRemoved());
     }

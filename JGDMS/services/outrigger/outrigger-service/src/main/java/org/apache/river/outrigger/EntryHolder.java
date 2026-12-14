@@ -204,11 +204,11 @@ class EntryHolder implements TransactionConstants {
             if (!tmpl.matches(rep))
                 continue;
 
-            final boolean available = confirmAvailabilityWithTxn(rep, handle,
+            final Capture capture = confirmAvailabilityWithTxn(rep, handle,
                     txn, takeIt, startTime, conflictSet, lockedEntrySet,
                     provisionallyRemovedEntrySet, filters, matchedTemplateDigest);
 
-            if (available)
+            if (capture == Capture.CAPTURED)
                 return handle;
         }
 
@@ -311,14 +311,14 @@ class EntryHolder implements TransactionConstants {
     /**
      * Atomically check to see if the passed entry can be read/taken by
      * the specified operation using the specified transaction and if
-     * it can read/take it and return <code>true</code>, otherwise
-     * return <code>false</code>. If the entry is removed. Note,
+     * it can read/take it and return <code>CAPTURED</code>, otherwise
+     * say why not. If the entry is removed. Note,
      * if the entry is removed, removal is logged.
      * @param handle The <code>EntryHandle</code> of the entry
      *              the caller wants to read/take.
      * @param txn   If non-null the transaction to perform
      *              this operation under. Note, if non-null and 
-     *              <code>txn</code> is not active <code>false</code>
+     *              <code>txn</code> is not active <code>UNAVAILABLE</code>
      *              will be returned.
      * @param takeIt <code>true</code> if the caller is trying
      *              take the passed entry, <code>false</code>
@@ -344,11 +344,12 @@ class EntryHolder implements TransactionConstants {
      *              or by the caller.
      * @param now an estimate of the current time in milliseconds
      *            since the beginning of the epoch.
-     * @return <code>true</code> if the entry could be read/taken and
-     *         <code>false</code> otherwise.
-     * @throws NullPointerException if entry is <code>null</code>.  
+     * @return <code>CAPTURED</code> if the entry was read/taken,
+     *         <code>REJECTED</code> if a filter rejected it and
+     *         <code>UNAVAILABLE</code> otherwise.
+     * @throws NullPointerException if entry is <code>null</code>.
      */
-    boolean attemptCapture(EntryHandle handle, TransactableMgr txn,
+    Capture attemptCapture(EntryHandle handle, TransactableMgr txn,
 	boolean takeIt, Set conflictSet, Set lockedEntrySet,
         Set provisionallyRemovedEntrySet, long now)
     {
@@ -365,7 +366,7 @@ class EntryHolder implements TransactionConstants {
      * read/take is filtered by the identical INV-2 insertion point.
      * {@code FilterSet.EMPTY} is a no-op.
      */
-    boolean attemptCapture(EntryHandle handle, TransactableMgr txn,
+    Capture attemptCapture(EntryHandle handle, TransactableMgr txn,
 	boolean takeIt, Set conflictSet, Set lockedEntrySet,
         Set provisionallyRemovedEntrySet, long now,
 	FilterSet filters, byte[] matchedTemplateDigest)
@@ -375,7 +376,7 @@ class EntryHolder implements TransactionConstants {
 		txn, takeIt, now, conflictSet, lockedEntrySet,
 		provisionallyRemovedEntrySet, filters, matchedTemplateDigest);
 	} catch (CannotJoinException e) {
-	    return false;
+	    return Capture.UNAVAILABLE;
 	}
     }
 
@@ -383,7 +384,7 @@ class EntryHolder implements TransactionConstants {
      * item in question is still in the space and hasn't been
      * subject to other transactional-interference...
      */
-    private boolean confirmAvailabilityWithTxn(EntryRep rep,
+    private Capture confirmAvailabilityWithTxn(EntryRep rep,
 	      EntryHandle handle, TransactableMgr txnMgr, boolean takeIt,
 	      long time, Set conflictSet, Set<Uuid> lockedEntrySet,
 	      Set<EntryHandle> provisionallyRemovedEntrySet)
@@ -415,7 +416,7 @@ class EntryHolder implements TransactionConstants {
      * The transaction <em>is</em> held active across the evaluation, so it
      * cannot complete while an operation under it is running.
      */
-    private boolean confirmAvailabilityWithTxn(EntryRep rep,
+    private Capture confirmAvailabilityWithTxn(EntryRep rep,
 	      EntryHandle handle, TransactableMgr txnMgr, boolean takeIt,
 	      long time, Set conflictSet, Set<Uuid> lockedEntrySet,
 	      Set<EntryHandle> provisionallyRemovedEntrySet,
@@ -445,7 +446,7 @@ class EntryHolder implements TransactionConstants {
 	    boolean passed = filters == null || filters.isEmpty();
 	    if (!passed && maySee(rep, handle, txn, takeIt, time)) {
 		if (!FilterEval.matches(filters, rep, matchedTemplateDigest))
-		    return false;
+		    return Capture.REJECTED;
 		passed = true;
 	    }
 
@@ -459,12 +460,12 @@ class EntryHolder implements TransactionConstants {
 		 * again, bounds this at one evaluation and two locked checks.
 		 */
 		if (!FilterEval.matches(filters, rep, matchedTemplateDigest))
-		    return false;
+		    return Capture.REJECTED;
 		capture = confirmAvailability(rep, handle, txn, takeIt, time,
 		    conflictSet, lockedEntrySet,
 		    provisionallyRemovedEntrySet, true);
 	    }
-	    return capture == Capture.CAPTURED;
+	    return capture;
 	} finally {
 	    if (txn != null)
 		txn.allowStateChange();
@@ -491,14 +492,19 @@ class EntryHolder implements TransactionConstants {
 	}
     }
 
-    /** What the locked check did with a candidate. */
+    /** What became of a candidate. */
     enum Capture {
 	/** Read or taken. */
 	CAPTURED,
 	/** Gone, expired, or held by a conflicting transaction. */
 	UNAVAILABLE,
-	/** Available, but the filter has not passed it, so left alone. */
-	NEEDS_VERDICT
+	/**
+	 * Available, but the filter has not passed it, so left alone. Only
+	 * <code>confirmAvailability</code> answers this.
+	 */
+	NEEDS_VERDICT,
+	/** The filter rejected it, so it can never satisfy this query. */
+	REJECTED
     }
 
     /**
@@ -1017,12 +1023,12 @@ class EntryHolder implements TransactionConstants {
 	            descs = built;
 	        }
 		if (handleMatch(handle, descs)) {
-		    final boolean available =
+		    final Capture capture =
 			confirmAvailabilityWithTxn(handle.rep(), handle, txn,
 			    takeThem, now, conflictSet, lockedEntrySet,
 			    provisionallyRemovedEntrySet, filters, null);
 
-		    if (available) return handle;
+		    if (capture == Capture.CAPTURED) return handle;
 		}
 	    }
 

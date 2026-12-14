@@ -1844,11 +1844,10 @@ public class OutriggerServerImpl
      *               since the beginning of the epoch.
      * @param watcher The <code>QueryWatcher</code> requesting
      *               capture of the entry.
-     * @return <code>true</code> if the entry could be read/taken and
-     *         <code>false</code> otherwise.
-     * @throws NullPointerException if entry is <code>null</code>.  
+     * @return as for <code>EntryHolder.attemptCapture</code>.
+     * @throws NullPointerException if entry is <code>null</code>.
      */
-     boolean attemptCapture(EntryHandle handle, TransactableMgr txn,
+     EntryHolder.Capture attemptCapture(EntryHandle handle, TransactableMgr txn,
           boolean takeIt, Set lockedEntrySet, 
 	  Set<EntryHandle> provisionallyRemovedEntrySet, long now,
 	  QueryWatcher watcher) 
@@ -1858,14 +1857,12 @@ public class OutriggerServerImpl
 	 // B3: a blocked filtered query carries its FilterSet on the watcher; the
 	 // confirm window re-makes the authoritative predicate decision at capture
 	 // (design memo §1.4). FilterSet.EMPTY (unfiltered) is a no-op.
-	 if (holder.attemptCapture(handle, txn, takeIt,
-				   conflictSet, lockedEntrySet,
-				   provisionallyRemovedEntrySet, now,
-				   watcher.filters(), null))
-	     return true;
-
-	 monitor(watcher, conflictSet);
-	 return false;
+	 final EntryHolder.Capture capture = holder.attemptCapture(handle, txn,
+	     takeIt, conflictSet, lockedEntrySet,
+	     provisionallyRemovedEntrySet, now, watcher.filters(), null);
+	 if (capture != EntryHolder.Capture.CAPTURED)
+	     monitor(watcher, conflictSet);
+	 return capture;
      }
 
     /**

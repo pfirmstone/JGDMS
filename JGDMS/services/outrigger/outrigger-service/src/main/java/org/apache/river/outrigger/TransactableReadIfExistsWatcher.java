@@ -36,11 +36,11 @@ class TransactableReadIfExistsWatcher extends SingletonQueryWatcher
     implements IfExistsWatcher, Transactable
 {
     /**
-     * The set of entries that would match but are currently
+     * The set of entries that may yet match but are currently
      * unavailable (e.g. they are locked). We only keep
      * the ids, not the entries themselves.
      */
-    private final Set<Uuid> lockedEntries;
+    private final LockedEntries lockedEntries;
 
     /**
      * Set <code>true</code> once the query thread is 
@@ -96,13 +96,10 @@ class TransactableReadIfExistsWatcher extends SingletonQueryWatcher
     {
 	super(expiration, timestamp, startOrdinal);
 
-	if (lockedEntries == null) 
-	    throw new NullPointerException("lockedEntries must be non-null");
-
 	if (txn == null)
 	    throw new NullPointerException("txn must be non-null");
 
-	this.lockedEntries = lockedEntries;
+	this.lockedEntries = new LockedEntries(lockedEntries);
 	this.txn = txn;
 	this.provisionallyRemovedEntrySet = provisionallyRemovedEntrySet; 
     }
@@ -146,11 +143,14 @@ class TransactableReadIfExistsWatcher extends SingletonQueryWatcher
 	if (isVisible &&
 	    ((null == transitionTxn) || txn == transitionTxn)) {
 	    /* Is it still available? */
-	    if (getServer().attemptCapture(handle, txn, false, null, 
-		provisionallyRemovedEntrySet, now, this)) 
-	    {
+	    final EntryHolder.Capture capture = getServer().attemptCapture(
+		handle, txn, false, null, provisionallyRemovedEntrySet, now,
+		this);
+	    if (capture == EntryHolder.Capture.CAPTURED) {
 		// Got it
 		resolve(handle, null);
+	    } else if (capture == EntryHolder.Capture.REJECTED) {
+		reject(rep.id());
 	    } else {
 		/* Must not have been able to get it. Either
 		 * locked under a conflicting lock, in which
@@ -183,6 +183,13 @@ class TransactableReadIfExistsWatcher extends SingletonQueryWatcher
 	}
     }
 
+    /** The filter rejected this entry: stop waiting for it. */
+    private void reject(Uuid id) {
+	lockedEntries.reject(id);
+	if (backlogFinished && lockedEntries.isEmpty())
+	    resolve(null, null);
+    }
+
     synchronized boolean catchUp(EntryTransition transition, long now) {
 	if (isResolved())
 	    return true; // Already done.
@@ -209,13 +216,16 @@ class TransactableReadIfExistsWatcher extends SingletonQueryWatcher
 	     * we won't act on that information until the future
 	     * comes to pass.
 	     */
-	    if (getServer().attemptCapture(handle, txn, false,
-		lockedEntries, provisionallyRemovedEntrySet, now, this)) 
-	    {
+	    final EntryHolder.Capture capture = getServer().attemptCapture(
+		handle, txn, false, lockedEntries, provisionallyRemovedEntrySet,
+		now, this);
+	    if (capture == EntryHolder.Capture.CAPTURED) {
 		// Got it
 		resolve(handle, null);
 		return true;
 	    }
+	    if (capture == EntryHolder.Capture.REJECTED)
+		lockedEntries.reject(rep.id());
 
 	    // did not resolve
 	    return false;

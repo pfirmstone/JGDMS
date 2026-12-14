@@ -114,8 +114,9 @@ class ConsumingWatcher extends SingletonQueryWatcher implements Transactable {
 	final EntryHandle handle = transition.getHandle();
 
 	// Is it still available?
-	if (getServer().attemptCapture(handle, txn, takeIt, null, 
-				       provisionallyRemovedEntrySet, now, this)) 
+	if (getServer().attemptCapture(handle, txn, takeIt, null,
+		provisionallyRemovedEntrySet, now, this)
+	    == EntryHolder.Capture.CAPTURED)
 	{
 	    // Got it
 	    resolve(handle, null);
@@ -133,7 +134,8 @@ class ConsumingWatcher extends SingletonQueryWatcher implements Transactable {
 	if (transition.isAvailable() &&
 	    ((null == transitionTxn) || (txn == transitionTxn)) &&
 	    (getServer().attemptCapture(handle, txn, takeIt, null,
-		provisionallyRemovedEntrySet, now, this)))
+		provisionallyRemovedEntrySet, now, this)
+	     == EntryHolder.Capture.CAPTURED))
 	{
 	    // Got it
 	    resolve(handle, null);

@@ -32,11 +32,11 @@ class ReadIfExistsWatcher extends SingletonQueryWatcher
     implements IfExistsWatcher 
 {
     /**
-     * The set of entries that would match but are currently
+     * The set of entries that may yet match but are currently
      * unavailable (e.g. they are locked). We only keep
      * the ids, not the entries themselves.
      */
-    private final Set<Uuid> lockedEntries;
+    private final LockedEntries lockedEntries;
 
     /**
      * Set <code>true</code> once the query thread is 
@@ -67,10 +67,7 @@ class ReadIfExistsWatcher extends SingletonQueryWatcher
     {
 	super(expiration, timestamp, startOrdinal);
 
-	if (lockedEntries == null) 
-	    throw new NullPointerException("lockedEntries must be non-null");
-	
-	this.lockedEntries = lockedEntries;
+	this.lockedEntries = new LockedEntries(lockedEntries);
     }
 
     boolean isInterested(EntryTransition transition, long ordinal) {
@@ -111,11 +108,12 @@ class ReadIfExistsWatcher extends SingletonQueryWatcher
 	if (isVisible && (transition.getTxn() == null)) {
 	    /* B3 (site H): entitlement gate passed (getTxn() == null); evaluate the
 	     * CEL filter before resolving -- predicate-false / fail-closed => do NOT
-	     * resolve, keep waiting (this candidate is simply not a match, not
-	     * "locked"). EMPTY is a no-op. */
+	     * resolve. This candidate is not a match, and never will be. EMPTY is a
+	     * no-op. */
 	    final FilterSet filters = filters();
 	    if (!filters.isEmpty() && !FilterEval.matches(filters, rep)) {
-		return; // keep waiting
+		reject(rep.id());
+		return;
 	    }
 	    resolve(transition.getHandle(), null);
 	} else if (isVisible) { // && getTxn() != null
@@ -142,6 +140,13 @@ class ReadIfExistsWatcher extends SingletonQueryWatcher
 	}
     }
 
+    /** The filter rejected this entry: stop waiting for it. */
+    private void reject(Uuid id) {
+	lockedEntries.reject(id);
+	if (backlogFinished && lockedEntries.isEmpty())
+	    resolve(null, null);
+    }
+
     synchronized boolean catchUp(EntryTransition transition, long now) {
 	if (isResolved())
 	    return true; // Already done.
@@ -159,9 +164,10 @@ class ReadIfExistsWatcher extends SingletonQueryWatcher
 	 */
 	if (isVisible && (transition.getTxn() == null)) {
 	    /* B3 (site H): entitlement gate passed; evaluate the CEL filter before
-	     * resolving -- fail => keep waiting (return false). */
+	     * resolving -- fail => not a match, ever (return false). */
 	    final FilterSet filters = filters();
 	    if (!filters.isEmpty() && !FilterEval.matches(filters, rep)) {
+		lockedEntries.reject(rep.id());
 		return false;
 	    }
 	    resolve(handle, null);
