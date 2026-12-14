@@ -385,6 +385,53 @@ public class PrivateJarCopyTest {
     }
 
     /**
+     * The check on the written file: when the file read back does not hold the
+     * SHA-256 of the bytes vouched for, the copy is refused and nothing is left
+     * behind.  No caller can make this happen (the public method writes what it
+     * hashes), so the package-private form supplies other bytes to write.  The
+     * branch had no test: replacing the comparison with {@code false} survived
+     * (Opus review 2026-12-14, round 2, T4).
+     */
+    @Test
+    public void aFileThatDoesNotHoldTheVouchedForBytesIsRefusedAndRemoved() throws Exception {
+        String prefix = "jgdms-pjc-mismatch-";
+        List<String> before = entriesStartingWith(prefix);
+        try {
+            PrivateJarCopy.create(jar("a.txt", "vouched"), jar("a.txt", "written"), prefix, false);
+            fail("a copy that does not hold the vouched-for bytes was returned");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("does not hold the verified bytes"));
+        }
+        List<String> after = entriesStartingWith(prefix);
+        after.removeAll(before);
+        assertTrue(new StringBuilder("the refused copy was removed, left: ").append(after).toString(),
+                after.isEmpty());
+    }
+
+    /** The control: the same call with identical bytes gives a copy that reads back. */
+    @Test
+    public void aFileThatHoldsTheVouchedForBytesIsAccepted() throws Exception {
+        byte[] bytes = jar("a.txt", "same");
+        PrivateJarCopy copy = PrivateJarCopy.create(bytes, bytes, "jgdms-pjc-mismatch-", false);
+        try {
+            assertEquals("same", read(copy.jarFile(), "a.txt"));
+        } finally {
+            copy.close();
+        }
+    }
+
+    private static List<String> entriesStartingWith(String prefix) {
+        List<String> found = new java.util.ArrayList<String>();
+        String[] names = new File(System.getProperty("java.io.tmpdir")).list();
+        for (int i = 0; names != null && i < names.length; i++) {
+            if (names[i].startsWith(prefix)) {
+                found.add(names[i]);
+            }
+        }
+        return found;
+    }
+
+    /**
      * {@link PrivateJarCopy#create} is public in an exported package and writes
      * with this class's own file permissions, so a caller without
      * {@code RuntimePermission("createPrivateJarCopy")} is refused before

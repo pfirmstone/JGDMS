@@ -71,8 +71,13 @@ import java.util.logging.Logger;
  *     there with {@code CREATE_NEW};</li>
  * <li>opens the {@link JarFile} immediately and keeps that handle: the owner
  *     reads through it and never reopens the path;</li>
- * <li>hashes the file it opened and refuses it unless that is the SHA-256 of
- *     the bytes it was given;</li>
+ * <li>after opening the {@link JarFile}, reads the file at its path once more
+ *     (a second open, not the {@link JarFile}'s own handle) and refuses the copy
+ *     unless that holds the SHA-256 of the bytes it was given.  This is a check
+ *     that the path holds what was written, not a binding of the held handle to
+ *     those bytes: a file replaced by another and put back between the two opens
+ *     would pass it.  What keeps others from replacing the file is the owner-only
+ *     directory;</li>
  * <li>closes the handle, then deletes the file and the directory, on
  *     {@link #close()}, when the owner object is unreachable
  *     ({@link #closeWhenUnreachable}) and at JVM exit.</li>
@@ -130,14 +135,28 @@ public final class PrivateJarCopy implements Closeable {
      * @param verifySignatures whether the opened {@link JarFile} checks the
      *        signatures of a signed jar when an entry is read (the class
      *        loader does; an analysis that only reads the entries does not)
-     * @throws IOException if the copy cannot be written or opened, or the file
-     *         opened does not hold exactly {@code jarBytes}
+     * @throws IOException if the copy cannot be written or opened, or a second
+     *         read of the file at its path does not give the SHA-256 of
+     *         {@code jarBytes} (see the class description: this is not a
+     *         binding of the opened handle)
      * @throws IllegalArgumentException if {@code namePrefix} is not as above
      * @throws SecurityException if a SecurityManager is installed and the
      *         caller lacks {@code RuntimePermission("createPrivateJarCopy")}
      */
     public static PrivateJarCopy create(final byte[] jarBytes, String namePrefix,
             final boolean verifySignatures) throws IOException {
+        return create(jarBytes, jarBytes, namePrefix, verifySignatures);
+    }
+
+    /**
+     * The body of {@link #create(byte[], String, boolean)}, with the bytes that
+     * are vouched for ({@code expectedBytes}, hashed) separate from the bytes
+     * written.  They are the same for every caller; a test supplies different
+     * ones to show that the check on the written file refuses (T4, round 3).
+     * It checks the same permission, so it opens nothing the public method does not.
+     */
+    static PrivateJarCopy create(final byte[] expectedBytes, final byte[] writtenBytes,
+            String namePrefix, final boolean verifySignatures) throws IOException {
         SecurityManager sm = System.getSecurityManager();
         if (sm != null) {
             sm.checkPermission(new RuntimePermission("createPrivateJarCopy"));
@@ -151,7 +170,7 @@ public final class PrivateJarCopy implements Closeable {
             AccessController.doPrivileged(new PrivilegedExceptionAction<Void>() {
                 @Override
                 public Void run() throws IOException {
-                    state.write(jarBytes, verifySignatures);
+                    state.write(expectedBytes, writtenBytes, verifySignatures);
                     return null;
                 }
             }, null,
@@ -370,9 +389,12 @@ public final class PrivateJarCopy implements Closeable {
             this.file = new File(dir, "codebase.jar");
         }
 
-        /** Creates the private directory, writes and opens the jar, and hashes what was opened. */
-        void write(byte[] jarBytes, boolean verifySignatures) throws IOException {
-            byte[] expected = sha256(jarBytes);
+        /**
+         * Creates the private directory, writes {@code writtenBytes}, opens the jar, and
+         * checks that a second read of the file holds the hash of {@code expectedBytes}.
+         */
+        void write(byte[] expectedBytes, byte[] writtenBytes, boolean verifySignatures) throws IOException {
+            byte[] expected = sha256(expectedBytes);
             Path directory = dir.toPath();
             if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
                 FileAttribute<Set<PosixFilePermission>> ownerOnly =
@@ -384,8 +406,9 @@ public final class PrivateJarCopy implements Closeable {
                 dirCreated = true;
                 restrictToOwner(Files.getFileAttributeView(directory, AclFileAttributeView.class));
             }
-            Files.write(file.toPath(), jarBytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Files.write(file.toPath(), writtenBytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             jar = new JarFile(file, verifySignatures);
+            // A second open of the path, not the JarFile's handle (see the class description).
             byte[] actual = sha256(file.toPath());
             if (!Arrays.equals(expected, actual)) {
                 throw new IOException("The private copy of the jar does not hold the verified bytes");
