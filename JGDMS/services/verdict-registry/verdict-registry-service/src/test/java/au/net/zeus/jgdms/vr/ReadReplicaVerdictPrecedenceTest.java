@@ -156,6 +156,38 @@ public class ReadReplicaVerdictPrecedenceTest {
                 replica.getVerdictByHash(HASH).getVerdict());
     }
 
+    /**
+     * CL-ATOMICDER-0023: the primary retracts a COMPLIANT verdict by announcing a
+     * registry-signed INCONCLUSIVE one.  Signed in the same millisecond as the
+     * COMPLIANT, it must still replace it, in either arrival order.
+     */
+    @Test
+    public void aRetractionSignedInTheSameMillisecondReplacesCompliantInEitherOrder()
+            throws Exception {
+        deliver(signed(VerdictType.COMPLIANT, T, registryKeys.getPrivate()));
+        deliver(signed(VerdictType.INCONCLUSIVE, T, registryKeys.getPrivate()));
+        assertEquals(VerdictType.INCONCLUSIVE, replica.getVerdictByHash(HASH).getVerdict());
+
+        setUp();
+        deliver(signed(VerdictType.INCONCLUSIVE, T, registryKeys.getPrivate()));
+        deliver(signed(VerdictType.COMPLIANT, T, registryKeys.getPrivate()));
+        assertEquals(VerdictType.INCONCLUSIVE, replica.getVerdictByHash(HASH).getVerdict());
+    }
+
+    /** A later retraction replaces COMPLIANT; an older one does not. */
+    @Test
+    public void aRetractionReplacesAnEarlierCompliantButNotALaterOne() throws Exception {
+        deliver(signed(VerdictType.COMPLIANT, T, registryKeys.getPrivate()));
+        deliver(signed(VerdictType.INCONCLUSIVE, T + 1_000L, registryKeys.getPrivate()));
+        assertEquals(VerdictType.INCONCLUSIVE, replica.getVerdictByHash(HASH).getVerdict());
+
+        setUp();
+        deliver(signed(VerdictType.COMPLIANT, T + 1_000L, registryKeys.getPrivate()));
+        deliver(signed(VerdictType.INCONCLUSIVE, T, registryKeys.getPrivate()));
+        assertEquals("a COMPLIANT signed after the retraction is the newer fact",
+                VerdictType.COMPLIANT, replica.getVerdictByHash(HASH).getVerdict());
+    }
+
     @Test
     public void newerCompliantReplacesOlderCompliant() throws Exception {
         deliver(signed(VerdictType.COMPLIANT, T, registryKeys.getPrivate()));

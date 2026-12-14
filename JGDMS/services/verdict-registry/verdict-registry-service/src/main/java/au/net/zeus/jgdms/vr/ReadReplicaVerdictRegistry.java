@@ -524,10 +524,12 @@ public class ReadReplicaVerdictRegistry
      * is applied here because without it a replica can contradict its
      * primary.
      *
-     * <p>Not covered: the primary retracts a COMPLIANT verdict (engine
-     * revoked, vote revised) by removing it and sends no event, so this
-     * replica keeps serving a retracted COMPLIANT.  That needs a retraction
-     * event and is not solved here.
+     * <p>Retraction (CL-ATOMICDER-0023): when the primary retracts a COMPLIANT
+     * verdict (engine revoked, vote revised) it removes it and announces a
+     * registry-signed INCONCLUSIVE verdict for the digest, which replaces the
+     * COMPLIANT one here by the later timestamp.  At an equal timestamp (two
+     * verdicts signed in one millisecond) the more restrictive one is kept:
+     * INCONCLUSIVE over COMPLIANT, so a retraction is never lost to a tie.
      *
      * @param held    the verdict already stored for the key
      * @param offered the verified verdict just received for the same key
@@ -539,7 +541,13 @@ public class ReadReplicaVerdictRegistry
         if (heldCondemns != offeredCondemns) {
             return heldCondemns ? held : offered;
         }
-        return offered.getTimestamp() > held.getTimestamp() ? offered : held;
+        if (offered.getTimestamp() != held.getTimestamp()) {
+            return offered.getTimestamp() > held.getTimestamp() ? offered : held;
+        }
+        // Equal timestamps: the more restrictive verdict.
+        boolean heldCompliant = held.getVerdict() == VerdictType.COMPLIANT;
+        boolean offeredCompliant = offered.getVerdict() == VerdictType.COMPLIANT;
+        return (heldCompliant && !offeredCompliant) ? offered : held;
     }
 
     /**
