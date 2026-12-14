@@ -134,6 +134,12 @@ public class CodebaseVerificationResolveTest {
 
     @After
     public void tearDown() throws Exception {
+        for (ClassLoader held : HELD) {
+            if (held instanceof PreferredClassLoader) {
+                ((PreferredClassLoader) held).close();
+            }
+        }
+        HELD.clear();
         server.close();
         ResponseCache.setDefault(savedResponseCache);
         VerdictRegistryHolder.set(null);
@@ -271,12 +277,49 @@ public class CodebaseVerificationResolveTest {
                 new Class<?>[]{ CodebaseAccessor.class, RemoteMethodControl.class }, h);
     }
 
-    /** resolve() as the unmarshalling stream calls it. */
+    /**
+     * The service proxy of {@link #resolve}: records the loader that
+     * {@code resolve} unmarshals it with.
+     */
+    static final class LoaderCapture extends MarshalledInstance {
+        private static final long serialVersionUID = 1L;
+        volatile ClassLoader loader;
+
+        LoaderCapture() throws IOException {
+            super("service");
+        }
+
+        @Override
+        public Object get(ClassLoader defaultLoader, boolean verifyCodebaseIntegrity,
+                ClassLoader verifierLoader, Collection context) {
+            loader = defaultLoader;
+            return "service";
+        }
+    }
+
+    /**
+     * The loaders {@link #resolve} built, held strongly until the test ends.
+     * {@code PreferredProxyCodebaseProvider.CACHE} holds its loaders weakly, and a
+     * loader that becomes unreachable has its verified copies removed by the
+     * cleaner.  The tests looked at the copies, or called {@link #loaderFor}, some
+     * time after resolve() returned, and a collection in between removed the copy
+     * first ("resolve() wrote one verified copy expected:<1> but was:<0>", about
+     * 5 runs in 10 under load).  The loader is captured inside resolve(), where it
+     * is still reachable, so every test holds it from the moment it exists.
+     */
+    private static final List<ClassLoader> HELD =
+            Collections.synchronizedList(new ArrayList<ClassLoader>());
+
+    /** resolve() as the unmarshalling stream calls it; the loader it built is held until tearDown. */
     private static Object resolve(String path) throws Exception {
+        LoaderCapture capture = new LoaderCapture();
         Collection context = new ArrayList();
-        return new PreferredProxyCodebaseProvider().resolve(accessor(path),
-                new MarshalledInstance("service"),
+        Object proxy = new PreferredProxyCodebaseProvider().resolve(accessor(path), capture,
                 CodebaseVerificationResolveTest.class.getClassLoader(), null, context);
+        if (capture.loader != null) {
+            HELD.add(capture.loader);
+        }
+        return proxy;
     }
 
     /** resolve() for a given bootstrap proxy, so two calls can share one loader cache key. */
