@@ -1367,6 +1367,18 @@ public class AtomicSerialComplianceVisitorTest {
         assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
     }
 
+    /**
+     * A JDK type the bootstrap loader does not define: {@code java.sql} belongs
+     * to the platform loader, so asking the bootstrap loader alone answered
+     * "no such class" and a hostile {@code SQLException} got NA (Fable review
+     * 2026-12-14, round 2).  Runtime tier: fast.
+     */
+    @Test
+    public void testSubclassOfJdkTypeOfThePlatformLoader_isFlagged() {
+        byte[] c = buildShape("HostileSqlException", "java/sql/SQLException", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
     /** A super class of the same jar that is Serializable makes the subclass Serializable. */
     @Test
     public void testSubclassOfSerializableClassInTheSameJar_isFlagged() {

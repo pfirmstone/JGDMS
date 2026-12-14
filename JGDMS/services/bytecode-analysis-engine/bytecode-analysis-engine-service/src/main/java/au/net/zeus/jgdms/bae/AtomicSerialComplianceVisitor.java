@@ -17,6 +17,8 @@
  */
 package au.net.zeus.jgdms.bae;
 
+import java.security.AccessController;
+import java.security.PrivilegedAction;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -705,23 +707,67 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
     /**
      * Asks the JDK whether a {@code java.*} or {@code javax.*} type is
-     * Serializable, loading it from the bootstrap loader without initialising it.
+     * Serializable, loading it from the JDK's own loaders without initialising it.
      * An enum is not counted: its serialization ignores {@code readObject} and
      * resolves a constant by name, and it keeps the verdict it had before the
-     * hierarchy was resolved.  A type the bootstrap loader does not have is
-     * undecided and counts as not Serializable.
+     * hierarchy was resolved.  A type the JDK does not have is undecided and
+     * counts as not Serializable.
+     *
+     * <p>Two things here were fail-open (Fable review 2026-12-14, round 2):
+     * <ul>
+     * <li>The lookup was {@code Class.forName(name, false, null)} inside
+     *     {@code catch (Throwable)}.  With a SecurityManager that call checks
+     *     {@code RuntimePermission("getClassLoader")} against every caller on
+     *     the stack, and the refusal was caught and read as "not Serializable":
+     *     an exception or collection subclass got NA again, on exactly the
+     *     platform that installs a SecurityManager.  The lookup now runs in
+     *     {@code doPrivileged}, so only this engine's own domain needs the
+     *     permission, and a {@code SecurityException} is NOT caught: the
+     *     analysis fails and no verdict is issued.</li>
+     * <li>The bootstrap loader does not define every JDK module:
+     *     {@code java.sql}, {@code java.security.jgss}, {@code java.net.http}
+     *     and others belong to the platform loader, so a subclass of
+     *     {@code java.sql.SQLException} got NA.  The platform loader is asked;
+     *     it delegates to the bootstrap loader and sees no application class.</li>
+     * </ul>
+     *
+     * @throws SecurityException if this engine's domain may not reach the JDK's
+     *         loaders: the question cannot be answered, so it is not answered "no"
      */
     private static boolean jdkTypeIsSerializable(String internalName) {
         if (!internalName.startsWith("java/") && !internalName.startsWith("javax/")) {
             return false;
         }
-        try {
-            Class<?> type = Class.forName(internalName.replace('/', '.'), false, null);
-            return !Enum.class.isAssignableFrom(type)
-                    && java.io.Serializable.class.isAssignableFrom(type);
-        } catch (Throwable undecided) {
-            return false;
+        final String binaryName = internalName.replace('/', '.');
+        Class<?> type = AccessController.doPrivileged(new PrivilegedAction<Class<?>>() {
+            @Override
+            public Class<?> run() {
+                try {
+                    return Class.forName(binaryName, false, jdkLoader());
+                } catch (ClassNotFoundException absent) {
+                    return null;
+                } catch (LinkageError unloadable) {
+                    return null;
+                }
+            }
+        });
+        return type != null
+                && !Enum.class.isAssignableFrom(type)
+                && java.io.Serializable.class.isAssignableFrom(type);
+    }
+
+    /**
+     * The loader at the top of the system class loader's parent chain: the
+     * platform loader (the extension loader on Java 8, which this module still
+     * compiles for, so {@code ClassLoader.getPlatformClassLoader()} cannot be
+     * named).  Call inside {@code doPrivileged}.
+     */
+    private static ClassLoader jdkLoader() {
+        ClassLoader loader = ClassLoader.getSystemClassLoader();
+        for (ClassLoader parent = loader.getParent(); parent != null; parent = loader.getParent()) {
+            loader = parent;
         }
+        return loader;
     }
 
     /** Extracts the descriptor half of a {@code name + "\0" + descriptor} key. */
