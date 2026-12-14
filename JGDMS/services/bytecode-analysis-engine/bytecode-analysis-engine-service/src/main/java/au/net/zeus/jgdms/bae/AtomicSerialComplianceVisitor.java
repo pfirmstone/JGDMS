@@ -187,9 +187,10 @@ import au.net.zeus.jgdms.api.codebase.AtomicSerialVerdict;
  *       {@code serialForm()}).</li>
  * </ol>
  *
- * <p>If the class is <em>not</em> {@code Serializable} (as declared directly
- * on the class; an interface inherited through a superclass is not resolved
- * here) and does not have a {@code (GetArg)} constructor, the result is
+ * <p>If the class is <em>not</em> {@code Serializable} (declared directly on
+ * the class or inherited: {@code Serializable} and {@code Externalizable}
+ * are followed up the classes of the same jar and through JDK types, see
+ * {@link #inheritsSerializable}) and does not have a {@code (GetArg)} constructor, the result is
  * {@link AtomicSerialVerdict#NA}.  A class that <em>is</em> {@code Serializable},
  * has no {@code @AtomicSerial} annotation and no {@code (GetArg)} constructor
  * is {@link AtomicSerialVerdict#MISSING_CONSTRUCTOR}: it can only ride plain
@@ -226,6 +227,10 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     // Serializable internal name
     private static final String SERIALIZABLE_INTERNAL =
             "java/io/Serializable";
+    private static final String EXTERNALIZABLE_INTERNAL =
+            "java/io/Externalizable";
+    private static final String OBJECT_INTERNAL =
+            "java/lang/Object";
 
     // -------------------------------------------------------------------------
     // State accumulated during visiting
@@ -238,6 +243,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     private boolean hasSerialFormMethod             = false;
     private boolean hasSerializeMethod              = false;
     private boolean isInterface                     = false;
+    private String superInternal                    = null;
+    private String[] interfaceInternals             = new String[0];
+    private Map<String, ClassShape> jarShapes       = null;
 
     /** Internal (slash-separated) binary name of the class being analysed,
      *  captured from {@link #visit} — needed to build the expected
@@ -303,8 +311,46 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * @return the compliance verdict; never {@code null}
      */
     static AtomicSerialVerdict analyze(byte[] classBytes) {
+        return analyze(classBytes, null);
+    }
+
+    /**
+     * The parts of a class file that decide whether it is Serializable by
+     * inheritance: its super class and the interfaces it declares.
+     */
+    static final class ClassShape {
+        final String superName;
+        final String[] interfaces;
+
+        ClassShape(String superName, String[] interfaces) {
+            this.superName = superName;
+            this.interfaces = interfaces;
+        }
+    }
+
+    /** The {@link ClassShape} of each class of a jar, keyed by internal name; a class that cannot be read is left out. */
+    static Map<String, ClassShape> shapesOf(Map<String, byte[]> rawClasses) {
+        Map<String, ClassShape> shapes = new HashMap<String, ClassShape>(rawClasses.size() * 2);
+        for (Map.Entry<String, byte[]> e : rawClasses.entrySet()) {
+            try {
+                ClassReader cr = new ClassReader(e.getValue());
+                shapes.put(cr.getClassName(), new ClassShape(cr.getSuperName(), cr.getInterfaces()));
+            } catch (Throwable unreadable) {
+                // analysed (and failed) on its own; it contributes no hierarchy edge
+            }
+        }
+        return shapes;
+    }
+
+    /**
+     * As {@link #analyze(byte[])}, resolving a super class or interface that is
+     * not declared on the class through {@code jarShapes}, the classes of the
+     * same jar (may be {@code null}).
+     */
+    static AtomicSerialVerdict analyze(byte[] classBytes, Map<String, ClassShape> jarShapes) {
         if (classBytes == null) throw new NullPointerException("classBytes");
         AtomicSerialComplianceVisitor v = new AtomicSerialComplianceVisitor();
+        v.jarShapes = jarShapes;
         try {
             ClassReader cr = new ClassReader(classBytes);
             cr.accept(v, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
@@ -330,9 +376,11 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
                       String superName, String[] interfaces) {
         classInternalName = name;
         isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
+        superInternal = superName;
+        interfaceInternals = interfaces == null ? new String[0] : interfaces.clone();
         if (interfaces != null) {
             for (String iface : interfaces) {
-                if (SERIALIZABLE_INTERNAL.equals(iface)) {
+                if (SERIALIZABLE_INTERNAL.equals(iface) || EXTERNALIZABLE_INTERNAL.equals(iface)) {
                     implementsSerializable = true;
                 }
             }
@@ -531,8 +579,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             return AtomicSerialVerdict.NOT_ANNOTATED;
         }
 
-        // Not serializable and not annotated @AtomicSerial -> N/A
-        if (!implementsSerializable && !hasAtomicSerialAnnotation) {
+        // Not serializable (declared, or inherited through a super class or
+        // interface that can be resolved) and not annotated @AtomicSerial -> N/A
+        if (!implementsSerializable && !hasAtomicSerialAnnotation && !inheritsSerializable()) {
             return AtomicSerialVerdict.NA;
         }
 
@@ -614,6 +663,65 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             return AtomicSerialVerdict.NA;
         }
         return AtomicSerialVerdict.MISSING_CONSTRUCTOR;
+    }
+
+    /**
+     * Whether the class is Serializable through its super class or an interface
+     * it declares, followed up the hierarchy: through the classes of the same
+     * jar ({@link #jarShapes}) and through JDK types, which are asked of the
+     * JDK itself.  Iterative with a visited set, so a crafted cyclic or very
+     * deep hierarchy neither loops nor overflows the stack.  A super class that
+     * is in neither place cannot be decided and counts as not Serializable:
+     * reporting it INCONCLUSIVE needs a verdict the wire does not carry (STD-006
+     * s5.5 note).
+     */
+    private boolean inheritsSerializable() {
+        Deque<String> pending = new ArrayDeque<String>();
+        Set<String> seen = new HashSet<String>();
+        pending.add(superInternal);
+        for (String iface : interfaceInternals) {
+            pending.add(iface);
+        }
+        while (!pending.isEmpty()) {
+            String name = pending.poll();
+            if (name == null || OBJECT_INTERNAL.equals(name) || !seen.add(name)) {
+                continue;
+            }
+            if (SERIALIZABLE_INTERNAL.equals(name) || EXTERNALIZABLE_INTERNAL.equals(name)) {
+                return true;
+            }
+            ClassShape shape = jarShapes == null ? null : jarShapes.get(name);
+            if (shape != null) {
+                pending.add(shape.superName);
+                for (String iface : shape.interfaces) {
+                    pending.add(iface);
+                }
+            } else if (jdkTypeIsSerializable(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Asks the JDK whether a {@code java.*} or {@code javax.*} type is
+     * Serializable, loading it from the bootstrap loader without initialising it.
+     * An enum is not counted: its serialization ignores {@code readObject} and
+     * resolves a constant by name, and it keeps the verdict it had before the
+     * hierarchy was resolved.  A type the bootstrap loader does not have is
+     * undecided and counts as not Serializable.
+     */
+    private static boolean jdkTypeIsSerializable(String internalName) {
+        if (!internalName.startsWith("java/") && !internalName.startsWith("javax/")) {
+            return false;
+        }
+        try {
+            Class<?> type = Class.forName(internalName.replace('/', '.'), false, null);
+            return !Enum.class.isAssignableFrom(type)
+                    && java.io.Serializable.class.isAssignableFrom(type);
+        } catch (Throwable undecided) {
+            return false;
+        }
     }
 
     /** Extracts the descriptor half of a {@code name + "\0" + descriptor} key. */

@@ -339,6 +339,34 @@ public class JarAnalyzerTest {
     }
 
     /**
+     * A subclass of a Serializable class of the same jar is analysed as
+     * Serializable: it used to get NA because only an interface declared on the
+     * class itself was seen (Fable F4 / Opus 6).  Runtime tier: fast.
+     */
+    @Test
+    public void testSubclassOfSerializableClassInTheJarIsFlaggedEndToEnd() throws Exception {
+        String base = "au/net/zeus/jgdms/bae/test/InhBase";
+        String sub = "au/net/zeus/jgdms/bae/test/InhSub";
+        ClassWriter sw = new ClassWriter(0);
+        sw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, sub, null, base, null);
+        sw.visitEnd();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        JarOutputStream jos = new JarOutputStream(bytes);
+        jos.putNextEntry(new JarEntry(new StringBuilder(base).append(".class").toString()));
+        jos.write(plainSerializableClassBytes(base));
+        jos.closeEntry();
+        jos.putNextEntry(new JarEntry(new StringBuilder(sub).append(".class").toString()));
+        jos.write(sw.toByteArray());
+        jos.closeEntry();
+        jos.close();
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(bytes.toByteArray(), HASH, null));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, report.getResults().get(base).getAtomicVerdict());
+        assertEquals("the subclass inherits Serializable from the class in the jar",
+                AtomicSerialVerdict.MISSING_CONSTRUCTOR, report.getResults().get(sub).getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
      * The class the loader would load, a plain Serializable one stored at its
      * own path, is followed by a benign class file that declares the SAME class
      * name and is stored at another path, where no loader looks.  Results are

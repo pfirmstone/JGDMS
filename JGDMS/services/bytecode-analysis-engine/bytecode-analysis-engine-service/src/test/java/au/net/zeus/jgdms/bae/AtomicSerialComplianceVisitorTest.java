@@ -1311,6 +1311,124 @@ public class AtomicSerialComplianceVisitorTest {
         return cw.toByteArray();
     }
 
+    // -----------------------------------------------------------------------
+    // Fable F4 / Opus 6: Serializable by inheritance, and Externalizable
+    // -----------------------------------------------------------------------
+
+    private static final String EXTERNALIZABLE = "java/io/Externalizable";
+
+    /** A class with the given super class and interfaces, and no members: all the analysis reads here. */
+    private static byte[] buildShape(String simpleName, String superName, boolean isInterface,
+                                     String... interfaces) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11,
+                 Opcodes.ACC_PUBLIC | (isInterface
+                         ? (Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT) : Opcodes.ACC_SUPER),
+                 new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
+                 null, superName, interfaces);
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    private static String internal(String simpleName) {
+        return new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
+    }
+
+    private static AtomicSerialVerdict analyzeInJar(String simpleName, byte[]... jarClasses) {
+        java.util.Map<String, byte[]> raw = new java.util.LinkedHashMap<String, byte[]>();
+        byte[] subject = null;
+        for (byte[] c : jarClasses) {
+            raw.put(new org.objectweb.asm.ClassReader(c).getClassName(), c);
+            if (new org.objectweb.asm.ClassReader(c).getClassName().equals(internal(simpleName))) {
+                subject = c;
+            }
+        }
+        return AtomicSerialComplianceVisitor.analyze(subject, AtomicSerialComplianceVisitor.shapesOf(raw));
+    }
+
+    /** {@code Externalizable} declared directly is plain Java serialization too. */
+    @Test
+    public void testExternalizableDirect_isFlagged() {
+        byte[] c = buildShape("ExtDirect", "java/lang/Object", false, EXTERNALIZABLE);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** The {@code Throwable} family is Serializable by inheritance: a hostile exception class. */
+    @Test
+    public void testSubclassOfJdkThrowable_isFlagged() {
+        byte[] c = buildShape("HostileException", "java/lang/Exception", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** A java.util collection is Serializable by inheritance. */
+    @Test
+    public void testSubclassOfJdkCollection_isFlagged() {
+        byte[] c = buildShape("HostileList", "java/util/ArrayList", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** A super class of the same jar that is Serializable makes the subclass Serializable. */
+    @Test
+    public void testSubclassOfSerializableClassInTheSameJar_isFlagged() {
+        byte[] base = buildShape("Base", "java/lang/Object", false, SERIALIZABLE);
+        byte[] sub = buildShape("Sub", internal("Base"), false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, analyzeInJar("Sub", base, sub));
+    }
+
+    /** Two steps up the jar's own hierarchy, through an interface that extends Serializable. */
+    @Test
+    public void testImplementorOfSerializableInterfaceInTheSameJar_isFlagged() {
+        byte[] iface = buildShape("SerialIface", "java/lang/Object", true, SERIALIZABLE);
+        byte[] mid = buildShape("Mid", "java/lang/Object", false, internal("SerialIface"));
+        byte[] sub = buildShape("Leaf", internal("Mid"), false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, analyzeInJar("Leaf", iface, mid, sub));
+    }
+
+    /** A class whose super classes in the jar are not Serializable stays NA. */
+    @Test
+    public void testSubclassOfNonSerializableClassInTheSameJar_isNA() {
+        byte[] base = buildShape("PlainBase", "java/lang/Object", false);
+        byte[] sub = buildShape("PlainSub", internal("PlainBase"), false);
+        assertEquals(AtomicSerialVerdict.NA, analyzeInJar("PlainSub", base, sub));
+    }
+
+    /** A JDK super class that is not Serializable stays NA. */
+    @Test
+    public void testSubclassOfNonSerializableJdkClass_isNA() {
+        byte[] c = buildShape("PlainThread", "java/lang/Thread", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /**
+     * An enum's serialization ignores readObject and resolves by name, so an
+     * enum (java.lang.Enum is Serializable) is not flagged.  Design choice,
+     * reported: it keeps the verdict an enum already had.
+     */
+    @Test
+    public void testEnum_isNA() {
+        byte[] c = buildShape("Colour", "java/lang/Enum", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** A cyclic hierarchy (a crafted jar) terminates. */
+    @Test(timeout = 10000)
+    public void testCyclicHierarchy_terminates() {
+        byte[] a = buildShape("CycA", internal("CycB"), false);
+        byte[] b = buildShape("CycB", internal("CycA"), false);
+        assertEquals(AtomicSerialVerdict.NA, analyzeInJar("CycA", a, b));
+    }
+
+    /**
+     * A super class that is neither in the jar nor a JDK class cannot be
+     * resolved.  It is still NA: reporting it INCONCLUSIVE needs a verdict the
+     * wire does not have (see the STD-006 s5.5 note); this pins the limit.
+     */
+    @Test
+    public void testUnresolvableSuperclass_isStillNA_designQuestion() {
+        byte[] c = buildShape("Orphan", "some/unknown/Base", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
     /**
      * Generates a class that implements {@code Serializable} but has neither
      * the {@code @AtomicSerial} annotation nor a {@code (GetArg)} constructor.

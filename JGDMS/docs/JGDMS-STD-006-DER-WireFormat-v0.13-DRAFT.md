@@ -1460,12 +1460,18 @@ After the migration window, JOSS is removed from the wire entirely:
   classes as `NON_COMPLIANT` — precisely the classes that cannot ride the DER path — so the
   deprecation pressure and the safety pipeline point the same way. **As built (2026-12-14,
   fail-closed branch, CL-ATOMICDER-0020, RL-JGDMS-0358):** a class that declares
-  `java.io.Serializable` itself, has no `@AtomicSerial` and no `GetArg` constructor receives
-  `AtomicSerialVerdict.MISSING_CONSTRUCTOR`, so its jar derives `NON_COMPLIANT`. An
-  interface is excluded (`NA`); an abstract class and an enum are not. **Limit:** only a
-  `Serializable` declared directly on the class is seen, so a class that inherits
-  `Serializable` from a superclass or a super-interface without redeclaring it still receives
-  `NA`; resolving the hierarchy across the jar is not built.
+  `java.io.Serializable` or `java.io.Externalizable` itself, or inherits one of them, has no
+  `@AtomicSerial` and no `GetArg` constructor receives `AtomicSerialVerdict.MISSING_CONSTRUCTOR`,
+  so its jar derives `NON_COMPLIANT`. Inheritance is followed up the classes and interfaces of
+  the same jar, and through `java.*`/`javax.*` types by asking the JDK (so the `Throwable`
+  family and the `java.util` collections are seen). An interface is excluded (`NA`); an
+  abstract class is not; an enum is excluded because its serialization ignores `readObject` and
+  resolves a constant by name. **Limit:** a super class that is neither in the jar nor a JDK
+  type the analysing JVM can load (a `javax` type outside the bootstrap loader, a class the jar
+  expects from elsewhere) cannot be decided and still receives `NA`. Reporting it
+  `INCONCLUSIVE` needs a per-class verdict the wire does not have (the existing constant that
+  derives `INCONCLUSIVE`, `NOT_ANNOTATED`, means something else, and a new constant is a wire
+  change, STD-006 s7.4), so it is an open design question, not built.
 - The Atomic-JOSS engine is retained **read-only** solely to migrate 3.X-persisted state
   (JOSS-atomic streams, recognised by their `0xAC 0xED` magic vs DER's `0x30`). It belongs in
   a **one-shot offline migrator**, not the network-facing runtime, so the JOSS grammar parser

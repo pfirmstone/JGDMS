@@ -322,6 +322,10 @@ final class JarAnalyzer {
                     ConstrainableProxyComplianceVisitor.extract(e.getValue()));
         }
 
+        // ---- Phase 2a'': The jar's own class hierarchy, for Serializable by inheritance
+        Map<String, AtomicSerialComplianceVisitor.ClassShape> hierarchy =
+                AtomicSerialComplianceVisitor.shapesOf(rawClasses);
+
         // ---- Phase 2b: Per-class analysis ------------------------------------
         Map<String, ClassAnalysisResult> results =
                 new LinkedHashMap<String, ClassAnalysisResult>(
@@ -382,7 +386,7 @@ final class JarAnalyzer {
 
             // AtomicSerial compliance
             AtomicSerialVerdict atomicVerdict =
-                    AtomicSerialComplianceVisitor.analyze(classBytes);
+                    AtomicSerialComplianceVisitor.analyze(classBytes, hierarchy);
 
             // Constrainable-smart-proxy contract (resolved against the whole JAR)
             ConstrainableProxyVerdict proxyVerdict =
