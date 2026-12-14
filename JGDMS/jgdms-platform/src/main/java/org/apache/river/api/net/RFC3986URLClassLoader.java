@@ -512,7 +512,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
 
         @Override
         Class<?> findClass(String packageName, String name, String origName) {
-            String entryName = prefixName + name;
+            String entryName = new StringBuilder(prefixName.length() + name.length()).append(prefixName).append(name).toString();
             JarEntry entry = jf.getJarEntry(entryName);
             if (entry != null) {
                 /**
@@ -601,7 +601,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         }
 
         URL findResourceInOwn(String name) {
-            String entryName = prefixName + name;
+            String entryName = new StringBuilder(prefixName.length() + name.length()).append(prefixName).append(name).toString();
             if (jf.getEntry(entryName) != null) {
                 return targetURL(url, name);
             }
@@ -741,7 +741,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
 
         @Override
         Class<?> findClass(String packageName, String name, String origName) {
-            String filename = prefix + name;
+            String filename = new StringBuilder(prefix.length() + name.length()).append(prefix).append(name).toString();
             try {
                 filename = URLDecoder.decode(filename, "UTF-8"); //$NON-NLS-1$
             } catch (IllegalArgumentException e) {
@@ -782,7 +782,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             }
 
             try {
-                filename = URLDecoder.decode(prefix, "UTF-8") + name; //$NON-NLS-1$
+                filename = new StringBuilder().append(URLDecoder.decode(prefix, "UTF-8")).append(name).toString(); //$NON-NLS-1$
 
                 if (new File(filename).exists()) {
                     return targetURL(url, name);

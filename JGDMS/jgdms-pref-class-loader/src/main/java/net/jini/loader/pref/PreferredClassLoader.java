@@ -1598,7 +1598,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 			if (endIndex != -1) {
 			    path = path.substring(0, endIndex+1);
 			    if (path.endsWith(File.separator)) {
-				path += "-";
+				path = new StringBuilder(path).append('-').toString();
 			    }
 			    Permission p2 = new FilePermission(path, "read");
 			    if (!perms.implies(p2)) {
