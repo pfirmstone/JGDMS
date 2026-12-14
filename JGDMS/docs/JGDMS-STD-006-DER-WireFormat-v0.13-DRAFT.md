@@ -1470,7 +1470,8 @@ After the migration window, JOSS is removed from the wire entirely:
   every JDK module the analysing JVM has are seen (`java.sql.SQLException` as well as
   `java.lang.Exception`). Under a SecurityManager the engine's own domain needs
   `RuntimePermission("getClassLoader")` to ask; without it the analysis fails and no verdict is
-  issued (it does not answer `NA`). A super class that is neither in the jar nor a JDK type is
+  issued (it does not answer `NA`). A super class the JDK does not have (any name but `java.*`;
+  a `javax.*` extension on the class path included, Fable review 2026-12-14, round 3) is
   asked of the engine's own class loader, by name and without initialising it, so the JGDMS
   platform's Serializable types (`net.jini.core.entry.Entry` and its implementors) are decided
   and flagged; a type that loader has and cannot link fails the analysis (no verdict). A class

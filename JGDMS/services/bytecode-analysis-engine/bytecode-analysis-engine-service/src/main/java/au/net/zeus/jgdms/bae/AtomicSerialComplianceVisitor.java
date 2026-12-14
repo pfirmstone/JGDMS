@@ -724,11 +724,26 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     }
 
     /**
-     * Asks whether a super type outside the jar is Serializable, loading it
-     * without initialising it: a {@code java.*} or {@code javax.*} type from the
-     * JDK's own loaders, any other type from the engine's own class loader
-     * ({@link #ENGINE_LOADER}).
-     * An enum is not counted: its serialization ignores {@code readObject} and
+     * Asks whether a super type is Serializable as the JDK or the engine's own
+     * class path has it, loading it without initialising it: first from the
+     * JDK's own loaders, then, for any name but {@code java.*}, from the
+     * engine's own class loader ({@link #ENGINE_LOADER}).  Parent first, as the
+     * client's codebase loader resolves a name that is not preferred.
+     *
+     * <p>Only {@code java.*} is the JDK's alone (no other loader may define it).
+     * {@code javax.*} is not: an extension on the class path ({@code javax.jms},
+     * {@code javax.servlet}, ...) is in the engine's loader and not in the
+     * platform loader.  A {@code javax.*} name was asked of the platform loader
+     * only, so the subclass of a Serializable class-path {@code javax.*} type
+     * was NA and its jar derived COMPLIANT (Fable review 2026-12-14, round 3;
+     * measured, {@code SupertypeResolutionTest}).
+     *
+     * <p>The name is chosen by the jar under analysis and names a class of the
+     * engine's own class path, so it is never initialised: {@code initialize}
+     * stays {@code false} in {@link #loadOrNull}, or the jar's author picks
+     * which static initialisers run in the engine.
+     *
+     * <p>An enum is not counted: its serialization ignores {@code readObject} and
      * resolves a constant by name, and it keeps the verdict it had before the
      * hierarchy was resolved.  A type that is not there is undecided and counts
      * as not Serializable; a type that is there and cannot be linked fails the
@@ -757,11 +772,12 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      */
     private static boolean supertypeIsSerializable(String internalName) {
         final String binaryName = internalName.replace('/', '.');
-        final boolean jdk = internalName.startsWith("java/") || internalName.startsWith("javax/");
+        final boolean javaOnly = internalName.startsWith("java/");
         Class<?> type = AccessController.doPrivileged(new PrivilegedAction<Class<?>>() {
             @Override
             public Class<?> run() {
-                return loadOrNull(binaryName, jdk ? jdkLoader() : ENGINE_LOADER);
+                Class<?> found = loadOrNull(binaryName, jdkLoader());
+                return found != null || javaOnly ? found : loadOrNull(binaryName, ENGINE_LOADER);
             }
         });
         return type != null
@@ -771,8 +787,8 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
     /**
      * The loader that loaded this engine, taken once in {@code doPrivileged}.
-     * A super type that is in neither the jar nor the JDK is asked of it by
-     * name, so the JGDMS platform's own Serializable types
+     * A super type the JDK does not have (any name but {@code java.*}) is asked
+     * of it by name, so the JGDMS platform's own Serializable types
      * ({@code net.jini.core.entry.Entry} and its implementors) are decided
      * (Opus and Fable reviews 2026-12-14, round 2, T2).  An explicit loader,
      * never the thread context loader.  It may be {@code null} (the bootstrap

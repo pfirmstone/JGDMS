@@ -31,6 +31,7 @@ import au.net.zeus.jgdms.api.codebase.JarAnalysisReport;
 import au.net.zeus.jgdms.api.codebase.VerdictType;
 import org.junit.Test;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 import static org.junit.Assert.assertEquals;
@@ -225,6 +226,124 @@ public class SupertypeResolutionTest {
                 System.exit(1);
             } catch (AnalysisException expected) {
                 System.out.println("OK analysis failed");
+            }
+            System.exit(0);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Which loader is asked, and that asking runs no code (Fable review 2026-12-14, round 3)
+    // ------------------------------------------------------------------
+
+    /** Set by the static initialiser of the generated class {@code InitProbe}. */
+    static final String INIT_PROPERTY = "jgdms.bae.test.initProbeInitialised";
+
+    private static void writeClass(Path dir, String internalName, byte[] classBytes) throws Exception {
+        File classFile = new File(dir.toFile(), new StringBuilder(internalName).append(".class").toString());
+        classFile.getParentFile().mkdirs();
+        Files.write(classFile.toPath(), classBytes);
+    }
+
+    /** A Serializable class whose static initialiser sets {@link #INIT_PROPERTY}. */
+    private static byte[] initProbe() {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
+                "au/net/zeus/jgdms/bae/test/InitProbe", null, "java/lang/Object",
+                new String[]{ "java/io/Serializable" });
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+        mv.visitCode();
+        mv.visitLdcInsn(INIT_PROPERTY);
+        mv.visitLdcInsn("true");
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/System", "setProperty",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", false);
+        mv.visitInsn(Opcodes.POP);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(2, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /**
+     * A {@code javax.*} super type is not always the JDK's: an extension on the
+     * class path ({@code javax.jms}, {@code javax.servlet}, ...) is in the
+     * engine's loader and not in the platform loader.  Such a name was asked of
+     * the platform loader only, came back absent, and the class was NA although
+     * the engine could have decided it.  The child has a generated Serializable
+     * class {@code javax.jgdmstest.SerialBase} on its class path.
+     */
+    @Test
+    public void aJavaxSuperTypeTheJdkDoesNotHaveIsAskedOfTheEnginesLoader() throws Exception {
+        Path dir = Files.createTempDirectory("bae-r3-javax-");
+        try {
+            writeClass(dir, "javax/jgdmstest/SerialBase", shapeNamed("javax/jgdmstest/SerialBase",
+                    Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "java/lang/Object", "java/io/Serializable"));
+            String output = ForkedJvm.runWithExtraClasspath(dir.toString(), LoaderChild.class.getName(), "javax");
+            assertTrue(output, output.contains("OK javax type decided"));
+            assertTrue(output, output.contains("OK jar refused"));
+            assertTrue(output, output.contains("OK absent javax type undecided"));
+        } finally {
+            deleteTree(dir.toFile());
+        }
+    }
+
+    /**
+     * The super type's name comes from the jar under analysis, and the class it
+     * names is one of the engine's own class path.  It is loaded to be asked and
+     * must never be initialised: its static initialiser would run in the engine,
+     * chosen by whoever wrote the jar.  With {@code Class.forName(name, true,
+     * loader)} no test failed (mutant R8, r3/logs/mut_R8.log: 93 run, 0 failed).
+     */
+    @Test
+    public void aSuperTypeIsAskedWithoutBeingInitialised() throws Exception {
+        Path dir = Files.createTempDirectory("bae-r3-init-");
+        try {
+            writeClass(dir, "au/net/zeus/jgdms/bae/test/InitProbe", initProbe());
+            String output = ForkedJvm.runWithExtraClasspath(dir.toString(), LoaderChild.class.getName(), "init");
+            assertTrue(output, output.contains("OK probe decided"));
+            assertTrue(output, output.contains("OK not initialised"));
+            assertTrue(output, output.contains("OK control initialises"));
+        } finally {
+            deleteTree(dir.toFile());
+        }
+    }
+
+    /** See {@link #aJavaxSuperTypeTheJdkDoesNotHaveIsAskedOfTheEnginesLoader} and {@link #aSuperTypeIsAskedWithoutBeingInitialised}. */
+    public static final class LoaderChild {
+        public static void main(String[] args) throws Exception {
+            ClassLoader engineLoader = AtomicSerialComplianceVisitor.class.getClassLoader();
+            if ("javax".equals(args[0])) {
+                // the control: the fixture is on the engine's class path and is Serializable
+                Class<?> base = Class.forName("javax.jgdmstest.SerialBase", false, engineLoader);
+                if (!java.io.Serializable.class.isAssignableFrom(base)) {
+                    System.out.println("FAIL the fixture is not Serializable");
+                    System.exit(1);
+                }
+                byte[] hostile = shape("JavaxHostile", "javax/jgdmstest/SerialBase");
+                AtomicSerialVerdict verdict = AtomicSerialComplianceVisitor.analyze(hostile);
+                System.out.println(verdict == AtomicSerialVerdict.MISSING_CONSTRUCTOR ? "OK javax type decided"
+                        : new StringBuilder("FAIL the subclass of a Serializable javax type is ").append(verdict).toString());
+                JarAnalysisReport report = analyzer().analyze(
+                        new AnalysisRequest(jarOf("JavaxHostile", hostile), "abc123", null));
+                System.out.println(report.deriveVerdictType() == VerdictType.NON_COMPLIANT ? "OK jar refused"
+                        : new StringBuilder("FAIL the jar derives ").append(report.deriveVerdictType()).toString());
+                // the control: a javax name nobody has is still undecided, so not every javax name is flagged
+                AtomicSerialVerdict absent = AtomicSerialComplianceVisitor.analyze(
+                        shape("JavaxAbsent", "javax/jgdmstest/Absent"));
+                System.out.println(absent == AtomicSerialVerdict.NA ? "OK absent javax type undecided"
+                        : new StringBuilder("FAIL an absent javax type gave ").append(absent).toString());
+            } else {
+                AtomicSerialVerdict verdict = AtomicSerialComplianceVisitor.analyze(
+                        shape("InitHostile", "au/net/zeus/jgdms/bae/test/InitProbe"));
+                // MISSING_CONSTRUCTOR shows the probe class was found, loaded and asked
+                System.out.println(verdict == AtomicSerialVerdict.MISSING_CONSTRUCTOR ? "OK probe decided"
+                        : new StringBuilder("FAIL the subclass of the probe is ").append(verdict).toString());
+                System.out.println(System.getProperty(INIT_PROPERTY) == null ? "OK not initialised"
+                        : "FAIL the super type was initialised by the analysis");
+                // the control: initialising the probe does set the property, so the line above can fail
+                Class.forName("au.net.zeus.jgdms.bae.test.InitProbe", true, engineLoader);
+                System.out.println("true".equals(System.getProperty(INIT_PROPERTY)) ? "OK control initialises"
+                        : "FAIL the control did not initialise the probe");
             }
             System.exit(0);
         }
