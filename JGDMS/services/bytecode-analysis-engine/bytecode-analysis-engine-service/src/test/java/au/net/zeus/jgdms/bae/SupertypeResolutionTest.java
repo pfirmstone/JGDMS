@@ -232,6 +232,59 @@ public class SupertypeResolutionTest {
     }
 
     // ------------------------------------------------------------------
+    // What a jar's super type names may cost the engine (Fable review 2026-12-14, round 3)
+    // ------------------------------------------------------------------
+
+    private static String[] absentNames(int count) {
+        String[] names = new String[count];
+        for (int i = 0; i < count; i++) {
+            names[i] = new StringBuilder("zz/jgdmsbudget/N").append(i).toString();
+        }
+        return names;
+    }
+
+    /**
+     * A jar whose classes name more distinct super types than the budget gets no
+     * verdict.  Each name nobody has costs a failed class load and an entry the
+     * class loaders keep for good (measured: see
+     * {@code AtomicSerialComplianceVisitor.MAX_SUPERTYPE_NAMES_ASKED}); nothing
+     * bounded how many a jar could name, and this jar got a report.  Runtime
+     * tier: moderate (the budget's worth of failed class loads, about 2 s).
+     */
+    @Test
+    public void aJarNamingMoreDistinctSuperTypesThanTheBudgetGetsNoVerdict() throws Exception {
+        byte[] wide = shape("TooWide", "java/lang/Object",
+                absentNames(AtomicSerialComplianceVisitor.MAX_SUPERTYPE_NAMES_ASKED + 1));
+        try {
+            JarAnalysisReport report = analyzer().analyze(new AnalysisRequest(jarOf("TooWide", wide), "abc123", null));
+            fail(new StringBuilder("a jar over the super type budget got a report: ")
+                    .append(report.deriveVerdictType()).toString());
+        } catch (AnalysisException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("distinct super types"));
+        }
+    }
+
+    /**
+     * The control: the budget counts distinct names in the jar, not questions.
+     * Two classes that name the same 15,000 absent interfaces ask 30,000
+     * questions about 15,000 names, which is under the budget: the jar gets its
+     * report, so the refusal above is the budget's and a name is asked once.
+     */
+    @Test
+    public void theSuperTypeBudgetCountsDistinctNamesNotQuestions() throws Exception {
+        int shared = AtomicSerialComplianceVisitor.MAX_SUPERTYPE_NAMES_ASKED * 3 / 4;
+        byte[] one = shape("WideOne", "java/lang/Object", absentNames(shared));
+        byte[] two = shape("WideTwo", "java/lang/Object", absentNames(shared));
+        byte[] jar = jarOfEntries(
+                new String[]{ "au/net/zeus/jgdms/bae/test/WideOne.class", "au/net/zeus/jgdms/bae/test/WideTwo.class" },
+                new byte[][]{ one, two });
+        JarAnalysisReport report = analyzer().analyze(new AnalysisRequest(jar, "abc123", null));
+        assertEquals(AtomicSerialVerdict.NA,
+                report.getResults().get("au/net/zeus/jgdms/bae/test/WideTwo").getAtomicVerdict());
+        assertEquals(VerdictType.COMPLIANT, report.deriveVerdictType());
+    }
+
+    // ------------------------------------------------------------------
     // Which loader is asked, and that asking runs no code (Fable review 2026-12-14, round 3)
     // ------------------------------------------------------------------
 

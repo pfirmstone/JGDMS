@@ -1478,7 +1478,10 @@ After the migration window, JOSS is removed from the wire entirely:
   file of the jar does not settle a name by itself: the JDK and the engine's loader are asked
   about that name as well, and either one saying Serializable decides (a jar carrying its own
   class file named `java/util/ArrayList` or `net/jini/core/entry/Entry` otherwise hid that the
-  type the client's loader resolves is Serializable; Fable review 2026-12-14, round 3). **Limit:**
+  type the client's loader resolves is Serializable; Fable review 2026-12-14, round 3). Each
+  distinct super type name is asked once per jar, and a jar whose classes name more than 20,000
+  of them gets no verdict (an engine policy bound against a jar of absent names, not ruled; same
+  review). **Limit:**
   a super class that neither the jar, the JDK nor the engine's loader has (a `java.*`/`javax.*`
   type of a module the analysing JVM does not have, a class the jar expects from elsewhere)
   cannot be decided and still receives `NA`. Reporting it

@@ -248,7 +248,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     private boolean isInterface                     = false;
     private String superInternal                    = null;
     private String[] interfaceInternals             = new String[0];
-    private Map<String, ClassShape> jarShapes       = null;
+    private JarShapes jarShapes                     = null;
 
     /** Internal (slash-separated) binary name of the class being analysed,
      *  captured from {@link #visit} — needed to build the expected
@@ -331,8 +331,48 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         }
     }
 
-    /** The {@link ClassShape} of each class of a jar, keyed by internal name; a class that cannot be read is left out. */
-    static Map<String, ClassShape> shapesOf(Map<String, byte[]> rawClasses) {
+    /**
+     * The classes of ONE jar by internal name, and what that jar's analysis has
+     * already asked the JDK and the engine's loader about a super type name.
+     * Each distinct name is asked once and the answer kept, and the number of
+     * distinct names is bounded ({@link #MAX_SUPERTYPE_NAMES_ASKED}, which says
+     * why).  One instance per analysis of one jar; not thread-safe.
+     */
+    static final class JarShapes {
+        private final Map<String, ClassShape> shapes;
+        /** Internal name to the answer of {@link #supertypeIsSerializable}, for every name asked so far. */
+        private final Map<String, Boolean> asked = new HashMap<String, Boolean>();
+
+        JarShapes(Map<String, ClassShape> shapes) {
+            this.shapes = shapes;
+        }
+
+        /** The jar's own class of that name, or {@code null}. */
+        ClassShape get(String internalName) {
+            return shapes.get(internalName);
+        }
+
+        /**
+         * Whether the JDK or the engine's loader has {@code internalName} as a
+         * Serializable type.  A failure to answer is not kept: it fails the analysis.
+         *
+         * @throws SupertypeBudgetException if this would be one distinct name too many
+         */
+        boolean serializableOutsideTheJar(String internalName) {
+            Boolean known = asked.get(internalName);
+            if (known == null) {
+                if (asked.size() >= MAX_SUPERTYPE_NAMES_ASKED) {
+                    throw new SupertypeBudgetException();
+                }
+                known = Boolean.valueOf(supertypeIsSerializable(internalName));
+                asked.put(internalName, known);
+            }
+            return known.booleanValue();
+        }
+    }
+
+    /** The {@link JarShapes} of a jar: the {@link ClassShape} of each of its classes, keyed by internal name; a class that cannot be read is left out. */
+    static JarShapes shapesOf(Map<String, byte[]> rawClasses) {
         Map<String, ClassShape> shapes = new HashMap<String, ClassShape>(rawClasses.size() * 2);
         for (Map.Entry<String, byte[]> e : rawClasses.entrySet()) {
             try {
@@ -342,18 +382,21 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
                 // analysed (and failed) on its own; it contributes no hierarchy edge
             }
         }
-        return shapes;
+        return new JarShapes(shapes);
     }
 
     /**
      * As {@link #analyze(byte[])}, resolving a super class or interface that is
      * not declared on the class through {@code jarShapes}, the classes of the
-     * same jar (may be {@code null}).
+     * same jar ({@code null} for a class analysed on its own).  Pass the same
+     * {@code jarShapes} for every class of the jar: it carries the jar's budget
+     * of super type names.
      */
-    static AtomicSerialVerdict analyze(byte[] classBytes, Map<String, ClassShape> jarShapes) {
+    static AtomicSerialVerdict analyze(byte[] classBytes, JarShapes jarShapes) {
         if (classBytes == null) throw new NullPointerException("classBytes");
         AtomicSerialComplianceVisitor v = new AtomicSerialComplianceVisitor();
-        v.jarShapes = jarShapes;
+        v.jarShapes = jarShapes != null ? jarShapes
+                : new JarShapes(java.util.Collections.<String, ClassShape>emptyMap());
         try {
             ClassReader cr = new ClassReader(classBytes);
             cr.accept(v, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
@@ -708,7 +751,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             if (SERIALIZABLE_INTERNAL.equals(name) || EXTERNALIZABLE_INTERNAL.equals(name)) {
                 return true;
             }
-            ClassShape shape = jarShapes == null ? null : jarShapes.get(name);
+            ClassShape shape = jarShapes.get(name);
             if (shape != null) {
                 pending.add(shape.superName);
                 for (String iface : shape.interfaces) {
@@ -716,7 +759,8 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
                 }
             }
             // Not "else": see above, the jar's own class of this name is not the last word.
-            if (supertypeIsSerializable(name)) {
+            // Through jarShapes, so a name is asked once for the whole jar and the names are bounded.
+            if (jarShapes.serializableOutsideTheJar(name)) {
                 return true;
             }
         }
@@ -725,10 +769,10 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
     /**
      * Asks whether a super type is Serializable as the JDK or the engine's own
-     * class path has it, loading it without initialising it: first from the
-     * JDK's own loaders, then, for any name but {@code java.*}, from the
-     * engine's own class loader ({@link #ENGINE_LOADER}).  Parent first, as the
-     * client's codebase loader resolves a name that is not preferred.
+     * class path has it, loading it without initialising it: a {@code java.*}
+     * type from the JDK's own loaders only; a {@code javax.*} type from the
+     * JDK's loaders and, when they do not have it, from the engine's own class
+     * loader ({@link #ENGINE_LOADER}); any other type from the engine's loader.
      *
      * <p>Only {@code java.*} is the JDK's alone (no other loader may define it).
      * {@code javax.*} is not: an extension on the class path ({@code javax.jms},
@@ -736,7 +780,10 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * platform loader.  A {@code javax.*} name was asked of the platform loader
      * only, so the subclass of a Serializable class-path {@code javax.*} type
      * was NA and its jar derived COMPLIANT (Fable review 2026-12-14, round 3;
-     * measured, {@code SupertypeResolutionTest}).
+     * measured, {@code SupertypeResolutionTest}).  The JDK's loaders are not
+     * asked first for every name: that second question cost 243 bytes of held
+     * heap for each absent name instead of 179 (same review, same measurement
+     * as {@link #MAX_SUPERTYPE_NAMES_ASKED}).
      *
      * <p>The name is chosen by the jar under analysis and names a class of the
      * engine's own class path, so it is never initialised: {@code initialize}
@@ -772,12 +819,16 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      */
     private static boolean supertypeIsSerializable(String internalName) {
         final String binaryName = internalName.replace('/', '.');
-        final boolean javaOnly = internalName.startsWith("java/");
+        final boolean javaName = internalName.startsWith("java/");
+        final boolean javaxName = internalName.startsWith("javax/");
         Class<?> type = AccessController.doPrivileged(new PrivilegedAction<Class<?>>() {
             @Override
             public Class<?> run() {
-                Class<?> found = loadOrNull(binaryName, jdkLoader());
-                return found != null || javaOnly ? found : loadOrNull(binaryName, ENGINE_LOADER);
+                if (javaName) {
+                    return loadOrNull(binaryName, jdkLoader());
+                }
+                Class<?> found = javaxName ? loadOrNull(binaryName, jdkLoader()) : null;
+                return found != null ? found : loadOrNull(binaryName, ENGINE_LOADER);
             }
         });
         return type != null
@@ -786,9 +837,35 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     }
 
     /**
+     * The most distinct super type names one jar's analysis asks of the JDK and
+     * the engine's loader; one more and the analysis fails with no verdict.
+     *
+     * <p>Why there is a bound.  The names come from the jar.  A name nobody has
+     * costs a failed class load, and the JVM's class loaders keep an entry for
+     * every name they were ever asked, for the life of the loader.  Measured
+     * (Fable review 2026-12-14, round 3; branch commit 7371b26b6, DirtyChai JDK
+     * 27-internal, the surefire JVM of this module; 10 class files of 30,000
+     * absent interface names each, 8.29 MB in all): 27.4 s, and 53.7 MB of heap
+     * still held after GC, 179 bytes a name; analysing the same names again
+     * held no more.  Nothing bounded the number of names (a class file may name
+     * 65,535 interfaces), and each class asked about its super types afresh:
+     * a 107 KB jar of one class naming 15,000 absent interfaces and 20
+     * subclasses of it took 29.6 s, and 1.6 s once an answer is kept for the
+     * jar ({@link JarShapes}); the time grew with every further subclass.
+     *
+     * <p>Why 20,000.  A POLICY bound, not a measured need: four times
+     * {@code JarAnalyzer}'s cap of 5,000 class entries, so a jar would have to
+     * average more than four super types per class that no other class of it
+     * shares.  At the measured cost that is at most about 2 s and 5 MB a jar.
+     * Not ruled by the operator; change it here if it refuses a real jar.
+     */
+    static final int MAX_SUPERTYPE_NAMES_ASKED = 20_000;
+
+    /**
      * The loader that loaded this engine, taken once in {@code doPrivileged}.
-     * A super type the JDK does not have (any name but {@code java.*}) is asked
-     * of it by name, so the JGDMS platform's own Serializable types
+     * A super type that is not {@code java.*} is asked of it by name (a
+     * {@code javax.*} one when the JDK's own loaders do not have it), so the
+     * JGDMS platform's own Serializable types
      * ({@code net.jini.core.entry.Entry} and its implementors) are decided
      * (Opus and Fable reviews 2026-12-14, round 2, T2).  An explicit loader,
      * never the thread context loader.  It may be {@code null} (the bootstrap
@@ -834,6 +911,20 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             super(new StringBuilder("The super type ").append(binaryName)
                     .append(" exists and cannot be linked, so whether it is Serializable cannot be decided")
                     .toString(), cause);
+        }
+    }
+
+    /**
+     * The classes of a jar name more distinct super types than
+     * {@link #MAX_SUPERTYPE_NAMES_ASKED}: the analysis fails and no verdict is
+     * issued ({@link JarAnalyzer#analyze} reports an {@code AnalysisException}).
+     */
+    static final class SupertypeBudgetException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        SupertypeBudgetException() {
+            super(new StringBuilder("The jar's classes name more than ").append(MAX_SUPERTYPE_NAMES_ASKED)
+                    .append(" distinct super types").toString());
         }
     }
 

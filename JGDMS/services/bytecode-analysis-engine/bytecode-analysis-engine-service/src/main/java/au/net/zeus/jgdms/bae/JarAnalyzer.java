@@ -326,7 +326,8 @@ final class JarAnalyzer {
         }
 
         // ---- Phase 2a'': The jar's own class hierarchy, for Serializable by inheritance
-        Map<String, AtomicSerialComplianceVisitor.ClassShape> hierarchy =
+        // One for the whole jar: it also carries the jar's budget of super type names.
+        AtomicSerialComplianceVisitor.JarShapes hierarchy =
                 AtomicSerialComplianceVisitor.shapesOf(rawClasses);
 
         // ---- Phase 2b: Per-class analysis ------------------------------------
@@ -395,6 +396,10 @@ final class JarAnalyzer {
                 // A super type that exists and cannot be linked: no verdict, rather than "not Serializable".
                 throw new AnalysisException(new StringBuilder("JAR analysis aborted: class ")
                         .append(className).append(" has a super type that cannot be resolved").toString(), unlinkable);
+            } catch (AtomicSerialComplianceVisitor.SupertypeBudgetException tooMany) {
+                // The same whole-jar refusal as a decompression cap: no verdict.
+                throw new AnalysisException(new StringBuilder("JAR analysis aborted: ")
+                        .append(tooMany.getMessage()).toString(), tooMany);
             }
 
             // Constrainable-smart-proxy contract (resolved against the whole JAR)
