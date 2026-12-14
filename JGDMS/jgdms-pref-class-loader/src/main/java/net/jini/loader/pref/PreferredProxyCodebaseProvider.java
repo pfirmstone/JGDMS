@@ -35,6 +35,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLPermission;
 import java.rmi.RemoteException;
+import java.rmi.UnmarshalException;
 import java.rmi.server.ExportException;
 import java.security.AccessController;
 import java.security.CodeSource;
@@ -1824,8 +1825,26 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     if (result != null) {
                         VERDICT_CACHE.put(contentHash,
                                 new CachedVerdict(result, System.currentTimeMillis()));
+                    } else {
+                        // The registry answered "no verdict" (withdrawn): a
+                        // later outage must not serve the verdict it withdrew
+                        // (CL-ATOMICDER-0016).
+                        VERDICT_CACHE.remove(contentHash);
                     }
                     return result;
+                } catch (UnmarshalException e) {
+                    // The registry ANSWERED but the reply cannot be decoded, as
+                    // for a verdict constant this client does not know.  That
+                    // is a refusal, not "registry unreachable": no failover to
+                    // a replica's answer, no cached fallback, and the cached
+                    // entry is dropped (CL-ATOMICDER-0016, CL-ATOMICDER-0021).
+                    VERDICT_CACHE.remove(contentHash);
+                    logger.log(Level.SEVERE,
+                            "VerdictRegistry reply could not be decoded for codebase: {0};"
+                            + " refusing (no failover, no cache)", path);
+                    throw new IOException(new StringBuilder(128)
+                            .append("VerdictRegistry reply could not be decoded; refusing codebase: ")
+                            .append(path).toString(), e);
                 } catch (RemoteException e) {
                     lastRemoteException = e;
                     if (attempt == VERDICT_RETRY_ATTEMPTS) {
