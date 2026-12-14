@@ -75,8 +75,12 @@ public enum AtomicSerialVerdict {
     NOT_ANNOTATED,
 
     /**
-     * The class is annotated {@code @AtomicSerial} but lacks the required
-     * {@code (GetArg)} deserialization constructor.
+     * The class lacks the required {@code (GetArg)} deserialization
+     * constructor, and either is annotated {@code @AtomicSerial} or implements
+     * {@code java.io.Serializable} without the annotation.  The second case is
+     * plain Java serialization, which cannot ride the DER path
+     * (CL-ATOMICDER-0020, RL-JGDMS-0358); it is also the verdict for a class
+     * whose bytes could not be parsed.
      */
     MISSING_CONSTRUCTOR,
 
@@ -131,9 +135,9 @@ public enum AtomicSerialVerdict {
     UNTYPED_GET,
 
     /**
-     * The class is either not {@code Serializable}, or is annotated
-     * {@code @Stateless}, so {@code @AtomicSerial} compliance analysis is
-     * not applicable.
+     * The class does not itself declare {@code Serializable} (and has no
+     * {@code (GetArg)} constructor), or it is an interface, so
+     * {@code @AtomicSerial} compliance analysis is not applicable.
      */
     NA
 }

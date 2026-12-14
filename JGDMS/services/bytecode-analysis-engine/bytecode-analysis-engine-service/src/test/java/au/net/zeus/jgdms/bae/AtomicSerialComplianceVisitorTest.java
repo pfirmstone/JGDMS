@@ -506,6 +506,42 @@ public class AtomicSerialComplianceVisitorTest {
     }
 
     /**
+     * CL-ATOMICDER-0020 / RL-JGDMS-0358: a {@code Serializable} class with no
+     * {@code @AtomicSerial} annotation and no {@code (GetArg)} constructor can
+     * only ride plain Java serialization.  It used to yield {@code NA}, so its
+     * jar could derive COMPLIANT; it must yield {@code MISSING_CONSTRUCTOR}.
+     */
+    @Test
+    public void testSerializableWithoutAnnotationOrGetArgCtor_isFlagged() {
+        byte[] classBytes = buildPlainSerializableClass("TestPlainSerializable", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     AtomicSerialComplianceVisitor.analyze(classBytes));
+    }
+
+    /** An abstract Serializable class is flagged too: its readObject runs for a subclass. */
+    @Test
+    public void testAbstractSerializableWithoutAnnotation_isFlagged() {
+        byte[] classBytes = buildPlainSerializableClass("TestAbstractSerializable", true);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     AtomicSerialComplianceVisitor.analyze(classBytes));
+    }
+
+    /** An interface that extends {@code Serializable} has no constructor or readObject: NA. */
+    @Test
+    public void testSerializableInterface_isNA() {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V11,
+                 Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+                 "au/net/zeus/jgdms/bae/test/TestSerializableInterface",
+                 null,
+                 "java/lang/Object",
+                 new String[]{ SERIALIZABLE });
+        cw.visitEnd();
+        assertEquals(AtomicSerialVerdict.NA,
+                     AtomicSerialComplianceVisitor.analyze(cw.toByteArray()));
+    }
+
+    /**
      * Synthetic child class whose static check method constructs a private
      * copy, reads an inherited {@code Object}-typed field via GETFIELD, and
      * then uses {@code instanceof} to verify the type before a conditional
@@ -1271,6 +1307,24 @@ public class AtomicSerialComplianceVisitorTest {
 
         addGetArgCtor(cw, simpleName);
         // NO serialForm() added
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /**
+     * Generates a class that implements {@code Serializable} but has neither
+     * the {@code @AtomicSerial} annotation nor a {@code (GetArg)} constructor.
+     */
+    private static byte[] buildPlainSerializableClass(String simpleName, boolean isAbstract) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V11,
+                 Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER
+                         | (isAbstract ? Opcodes.ACC_ABSTRACT : 0),
+                 "au/net/zeus/jgdms/bae/test/" + simpleName,
+                 null,
+                 "java/lang/Object",
+                 new String[]{ SERIALIZABLE });
+        addDefaultCtor(cw);
         cw.visitEnd();
         return cw.toByteArray();
     }

@@ -284,6 +284,37 @@ public class JarAnalyzerTest {
         assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
     }
 
+    /**
+     * CL-ATOMICDER-0020: a jar holding a {@code Serializable} class with no
+     * {@code @AtomicSerial} annotation and no {@code (GetArg)} constructor must
+     * derive {@link VerdictType#NON_COMPLIANT} through the whole analyser, not
+     * COMPLIANT (it used to receive {@code AtomicSerialVerdict.NA}).
+     */
+    @Test
+    public void testPlainSerializableClass_jarIsNonCompliant()
+            throws IOException, AnalysisException {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11,
+                 Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
+                 "au/net/zeus/jgdms/bae/test/MinimalClass",
+                 null, "java/lang/Object", new String[]{ "java/io/Serializable" });
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        mv.visitCode();
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(1, 1);
+        mv.visitEnd();
+        cw.visitEnd();
+        byte[] jarBytes = buildJar(cw.toByteArray(), null);
+        JarAnalysisReport report = analyzer.analyze(
+                new AnalysisRequest(jarBytes, HASH, null));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                report.getResults().get("au/net/zeus/jgdms/bae/test/MinimalClass")
+                        .getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
     // =========================================================================
     // PERMISSIONS.LIST — signature covers declared permissions
     // =========================================================================

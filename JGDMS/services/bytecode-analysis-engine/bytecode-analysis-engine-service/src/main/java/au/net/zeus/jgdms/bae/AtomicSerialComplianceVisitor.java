@@ -187,9 +187,13 @@ import au.net.zeus.jgdms.api.codebase.AtomicSerialVerdict;
  *       {@code serialForm()}).</li>
  * </ol>
  *
- * <p>If the class is <em>not</em> {@code Serializable} and does not have a
- * {@code (GetArg)} constructor, the result is
- * {@link AtomicSerialVerdict#NA}.
+ * <p>If the class is <em>not</em> {@code Serializable} (as declared directly
+ * on the class; an interface inherited through a superclass is not resolved
+ * here) and does not have a {@code (GetArg)} constructor, the result is
+ * {@link AtomicSerialVerdict#NA}.  A class that <em>is</em> {@code Serializable},
+ * has no {@code @AtomicSerial} annotation and no {@code (GetArg)} constructor
+ * is {@link AtomicSerialVerdict#MISSING_CONSTRUCTOR}: it can only ride plain
+ * Java serialization (CL-ATOMICDER-0020).  An interface is {@code NA}.
  *
  * <p>Thread safety: a new {@code AtomicSerialComplianceVisitor} must be
  * created for each class to analyse.
@@ -233,6 +237,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     private boolean hasGetArgConstructor            = false;
     private boolean hasSerialFormMethod             = false;
     private boolean hasSerializeMethod              = false;
+    private boolean isInterface                     = false;
 
     /** Internal (slash-separated) binary name of the class being analysed,
      *  captured from {@link #visit} — needed to build the expected
@@ -324,6 +329,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     public void visit(int version, int access, String name, String signature,
                       String superName, String[] interfaces) {
         classInternalName = name;
+        isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
         if (interfaces != null) {
             for (String iface : interfaces) {
                 if (SERIALIZABLE_INTERNAL.equals(iface)) {
@@ -596,8 +602,18 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             return AtomicSerialVerdict.COMPLIANT;
         }
 
-        // Serializable but no @AtomicSerial annotation -> N/A
-        return AtomicSerialVerdict.NA;
+        // Serializable, no @AtomicSerial annotation and no (GetArg) constructor
+        // (the NOT_ANNOTATED case returned above): plain Java serialization,
+        // which cannot ride the DER path and is an unvalidated deserialization
+        // path.  Flagged (CL-ATOMICDER-0020, RL-JGDMS-0358).  Only an interface
+        // is excluded: it has no constructor or readObject to run.  An abstract
+        // class, an enum and a class that is a subclass of a Serializable one
+        // are NOT excluded: a superclass's readObject runs when a concrete
+        // subclass is read, and nothing here proves JGDMS never reads them.
+        if (isInterface) {
+            return AtomicSerialVerdict.NA;
+        }
+        return AtomicSerialVerdict.MISSING_CONSTRUCTOR;
     }
 
     /** Extracts the descriptor half of a {@code name + "\0" + descriptor} key. */

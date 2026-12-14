@@ -1456,13 +1456,16 @@ After the migration window, JOSS is removed from the wire entirely:
 
 - New and migrated deployments are DER-only; there is no `WireFormat.JAVA` negotiation to
   attack.
-- The SCAP `AtomicSerialComplianceVisitor` is intended to flag non-`@AtomicSerial`
+- The SCAP `AtomicSerialComplianceVisitor` flags non-`@AtomicSerial`
   classes as `NON_COMPLIANT` — precisely the classes that cannot ride the DER path — so the
-  deprecation pressure and the safety pipeline point the same way. **Note (2026-12-13, as
-  built; gap):** it does not yet. A `Serializable` class without `@AtomicSerial` and without a
-  `GetArg` constructor receives `AtomicSerialVerdict.NA`, and the jar can derive `COMPLIANT`.
-  RL-JGDMS-0358 requires the analysis to flag such classes, on the fail-closed branch; until
-  that lands, do not rely on the SCAP verdict to exclude them.
+  deprecation pressure and the safety pipeline point the same way. **As built (2026-12-14,
+  fail-closed branch, CL-ATOMICDER-0020, RL-JGDMS-0358):** a class that declares
+  `java.io.Serializable` itself, has no `@AtomicSerial` and no `GetArg` constructor receives
+  `AtomicSerialVerdict.MISSING_CONSTRUCTOR`, so its jar derives `NON_COMPLIANT`. An
+  interface is excluded (`NA`); an abstract class and an enum are not. **Limit:** only a
+  `Serializable` declared directly on the class is seen, so a class that inherits
+  `Serializable` from a superclass or a super-interface without redeclaring it still receives
+  `NA`; resolving the hierarchy across the jar is not built.
 - The Atomic-JOSS engine is retained **read-only** solely to migrate 3.X-persisted state
   (JOSS-atomic streams, recognised by their `0xAC 0xED` magic vs DER's `0x30`). It belongs in
   a **one-shot offline migrator**, not the network-facing runtime, so the JOSS grammar parser
