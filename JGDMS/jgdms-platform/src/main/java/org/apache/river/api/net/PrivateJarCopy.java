@@ -65,9 +65,10 @@ import java.util.logging.Logger;
  * behind when {@code deleteOnExit} could not remove a file that was still open
  * (Opus review 2026-12-14, finding F6; Windows).  This class therefore
  * <ul>
- * <li>makes a new directory of its own, owner-only where the platform allows
- *     (POSIX permissions; an owner-only ACL where the file system has ACLs),
- *     and writes the jar there with {@code CREATE_NEW};</li>
+ * <li>makes a new directory of its own, owner-only (POSIX permissions; an
+ *     owner-only ACL, read back, where the file system has ACLs instead) and
+ *     refuses to make the copy where it can do neither, then writes the jar
+ *     there with {@code CREATE_NEW};</li>
  * <li>opens the {@link JarFile} immediately and keeps that handle: the owner
  *     reads through it and never reopens the path;</li>
  * <li>hashes the file it opened and refuses it unless that is the SHA-256 of
@@ -244,6 +245,46 @@ public final class PrivateJarCopy implements Closeable {
         }
     }
 
+    /**
+     * Gives the directory an ACL of its owner alone, for a file system that has
+     * ACLs and no POSIX view (Windows), and reads the ACL back.
+     *
+     * <p>A directory that cannot be made owner-only is REFUSED.  This was best
+     * effort: no ACL view, or a failed {@code setAcl}, was logged at FINE and the
+     * jar was written to a directory other users could still write, although
+     * the hash check and the held handle only keep their promise when nobody
+     * else can replace the file between the write and the open (Fable review
+     * 2026-12-14, round 2).  Consequence: with {@code java.io.tmpdir} on a file
+     * system that has neither POSIX permissions nor ACLs, no copy is made and
+     * the caller refuses the codebase.
+     *
+     * @param view the ACL view of the directory just created, or {@code null}
+     *        if the file system has none
+     * @throws IOException if there is no view, the ACL cannot be set, or what
+     *         is read back allows anybody but the owner
+     */
+    static void restrictToOwner(AclFileAttributeView view) throws IOException {
+        if (view == null) {
+            throw new IOException(
+                    "The private jar directory cannot be made owner-only: no POSIX permissions and no ACLs");
+        }
+        UserPrincipal owner = view.getOwner();
+        AclEntry entry = AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(owner)
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
+                .build();
+        view.setAcl(Collections.singletonList(entry));
+        for (AclEntry set : view.getAcl()) {
+            if (set.type() == AclEntryType.ALLOW && !owner.equals(set.principal())) {
+                throw new IOException(new StringBuilder(
+                        "The private jar directory is not owner-only: its ACL still allows ")
+                        .append(set.principal().getName()).toString());
+            }
+        }
+    }
+
     private static String tmpdir() {
         return AccessController.doPrivileged(new java.security.PrivilegedAction<String>() {
             @Override
@@ -324,33 +365,13 @@ public final class PrivateJarCopy implements Closeable {
             } else {
                 Files.createDirectory(directory);
                 dirCreated = true;
-                restrictToOwner(directory);
+                restrictToOwner(Files.getFileAttributeView(directory, AclFileAttributeView.class));
             }
             Files.write(file.toPath(), jarBytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             jar = new JarFile(file, verifySignatures);
             byte[] actual = sha256(file.toPath());
             if (!Arrays.equals(expected, actual)) {
                 throw new IOException("The private copy of the jar does not hold the verified bytes");
-            }
-        }
-
-        /** Best effort: an ACL of the owner alone, where the file system has ACLs and no POSIX view. */
-        private static void restrictToOwner(Path directory) {
-            try {
-                AclFileAttributeView view = Files.getFileAttributeView(directory, AclFileAttributeView.class);
-                if (view == null) {
-                    return;
-                }
-                UserPrincipal owner = view.getOwner();
-                AclEntry entry = AclEntry.newBuilder()
-                        .setType(AclEntryType.ALLOW)
-                        .setPrincipal(owner)
-                        .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-                        .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
-                        .build();
-                view.setAcl(Collections.singletonList(entry));
-            } catch (IOException | RuntimeException e) {
-                logger.log(Level.FINE, "Cannot restrict the private jar directory to its owner", e);
             }
         }
 

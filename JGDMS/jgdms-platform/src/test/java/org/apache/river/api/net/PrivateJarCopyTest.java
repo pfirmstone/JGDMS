@@ -24,10 +24,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.security.Permission;
 import java.security.Policy;
 import java.security.ProtectionDomain;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
@@ -119,6 +126,134 @@ public class PrivateJarCopyTest {
                     PosixFilePermissions.toString(Files.getPosixFilePermissions(copy.directory().toPath())));
         } finally {
             copy.close();
+        }
+    }
+
+    /**
+     * The same on a file system with ACLs and no POSIX view (Windows), where
+     * the test above is skipped: every ALLOW entry of the directory and of the
+     * jar in it names the owner.  Runtime tier: fast.
+     */
+    @Test
+    public void theDirectoryIsOwnerOnlyWhereTheFileSystemHasAclsInstead() throws Exception {
+        Assume.assumeFalse(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        Assume.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("acl"));
+        PrivateJarCopy copy = PrivateJarCopy.create(jar("a.txt", "x"), "jgdms-pjc-test-", false);
+        try {
+            UserPrincipal owner = Files.getOwner(copy.directory().toPath());
+            for (File f : new File[]{ copy.directory(), copy.file() }) {
+                List<AclEntry> acl = Files.getFileAttributeView(f.toPath(), AclFileAttributeView.class).getAcl();
+                assertFalse(new StringBuilder("an ACL was set on ").append(f).toString(), acl.isEmpty());
+                for (AclEntry entry : acl) {
+                    if (entry.type() == AclEntryType.ALLOW) {
+                        assertEquals(new StringBuilder("only the owner is allowed on ").append(f).toString(),
+                                owner, entry.principal());
+                    }
+                }
+            }
+        } finally {
+            copy.close();
+        }
+    }
+
+    /** An {@link AclFileAttributeView} whose owner is {@code owner} and which answers as the test sets it up. */
+    private static final class StubAclView implements AclFileAttributeView {
+        final UserPrincipal owner = principal("owner");
+        boolean setAclFails;
+        UserPrincipal alsoAllowed;
+        List<AclEntry> acl = new ArrayList<AclEntry>();
+
+        static UserPrincipal principal(final String name) {
+            return new UserPrincipal() {
+                @Override
+                public String getName() {
+                    return name;
+                }
+            };
+        }
+
+        @Override
+        public String name() {
+            return "acl";
+        }
+
+        @Override
+        public List<AclEntry> getAcl() {
+            List<AclEntry> answer = new ArrayList<AclEntry>(acl);
+            if (alsoAllowed != null) {
+                answer.add(AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(alsoAllowed)
+                        .setPermissions(AclEntryPermission.WRITE_DATA).build());
+            }
+            return answer;
+        }
+
+        @Override
+        public void setAcl(List<AclEntry> entries) throws IOException {
+            if (setAclFails) {
+                throw new IOException("setAcl refused by the file system");
+            }
+            acl = new ArrayList<AclEntry>(entries);
+        }
+
+        @Override
+        public UserPrincipal getOwner() {
+            return owner;
+        }
+
+        @Override
+        public void setOwner(UserPrincipal newOwner) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** The control for the three refusals below: a view that takes the ACL is accepted, with the owner alone. */
+    @Test
+    public void aDirectoryWhoseAclTakesTheOwnerAloneIsAccepted() throws Exception {
+        StubAclView view = new StubAclView();
+        PrivateJarCopy.restrictToOwner(view);
+        assertEquals(1, view.acl.size());
+        assertEquals(view.owner, view.acl.get(0).principal());
+        assertEquals(AclEntryType.ALLOW, view.acl.get(0).type());
+    }
+
+    /**
+     * A directory that cannot be made owner-only is refused, not used as it is
+     * (Fable review 2026-12-14, round 2: the failure used to be logged at FINE
+     * and the jar written all the same).  No ACL view at all.
+     */
+    @Test
+    public void aDirectoryWithNoAclViewIsRefused() throws Exception {
+        try {
+            PrivateJarCopy.restrictToOwner(null);
+            fail("a directory that cannot be restricted to its owner must be refused");
+        } catch (IOException expected) {
+            // refused
+        }
+    }
+
+    /** As above: the file system refuses the ACL. */
+    @Test
+    public void aDirectoryWhoseAclCannotBeSetIsRefused() throws Exception {
+        StubAclView view = new StubAclView();
+        view.setAclFails = true;
+        try {
+            PrivateJarCopy.restrictToOwner(view);
+            fail("a failed setAcl must refuse the directory");
+        } catch (IOException expected) {
+            // refused
+        }
+    }
+
+    /** As above: setAcl returned, but what is read back still allows somebody else. */
+    @Test
+    public void aDirectoryWhoseAclStillAllowsSomebodyElseIsRefused() throws Exception {
+        StubAclView view = new StubAclView();
+        view.alsoAllowed = StubAclView.principal("somebody-else");
+        try {
+            PrivateJarCopy.restrictToOwner(view);
+            fail("an ACL that still allows another principal must refuse the directory");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("somebody-else"));
         }
     }
 
