@@ -1793,16 +1793,19 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
 
     /**
      * Whether the verdict's signed URL set is the content address
-     * {@code urn:sha256:<contentHash>} of the jar.  Compared case-insensitively
-     * on the hex digits, and the verdict must name no other URL: a verdict
-     * that also covers other content says nothing exact about this jar.
+     * {@code urn:sha256:<contentHash>} of the jar.  Compared exactly: STD-006
+     * 7.4 key rule point 4 says the key equals the digest, and the canonical
+     * spelling is lower-case hex (10b8df3c7), so an upper-case spelling is a
+     * different string and does not bind (CL-ATOMICDER-0025).  The verdict must
+     * also name no other URL: a verdict that also covers other content says
+     * nothing exact about this jar.
      */
     static boolean bindsContentHash(RegistryVerdict verdict, String contentHash) {
         if (verdict == null || contentHash == null) return false;
         Set<Uri> urls = verdict.getCodebaseUrls();
         if (urls.size() != 1) return false;
         return urls.iterator().next().toString()
-                .equalsIgnoreCase("urn:sha256:" + contentHash);
+                .equals(new StringBuilder("urn:sha256:").append(contentHash).toString());
     }
 
     /**

@@ -758,10 +758,28 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         }
     }
 
+    /**
+     * CL-ATOMICDER-0025: STD-006 7.4 key rule point 4 says the key equals the
+     * digest, and the canonical spelling is lower-case hex (10b8df3c7), so a
+     * verdict for the upper-case spelling of the digest does not bind the jar.
+     * (This test used to pin the opposite, as verdictHashComparisonIgnoresHexCase.)
+     */
     @Test
-    public void verdictHashComparisonIgnoresHexCase() throws Exception {
+    public void verdictHashComparisonIsExact_upperCaseVerdictDoesNotBind() throws Exception {
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(newVerdictForHash(VerdictType.COMPLIANT, FAKE_HASH.toUpperCase()));
+        try {
+            PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
+            fail("a verdict for the upper-case spelling of the digest must not bind the jar");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("was not issued for JAR"));
+        }
+    }
+
+    @Test
+    public void verdictHashComparisonIsExact_sameSpellingBinds() throws Exception {
+        StubVerdictRegistry stub = new StubVerdictRegistry();
+        stub.setVerdictToReturn(newVerdictForHash(VerdictType.COMPLIANT, FAKE_HASH));
         assertFalse(PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH));
     }
 
