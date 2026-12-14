@@ -321,6 +321,14 @@ public final class PrivateJarCopy implements Closeable {
         }
     }
 
+    /**
+     * Creates {@code file} and writes {@code bytes}; a file or link already at the
+     * path is an error, never followed or overwritten ({@code CREATE_NEW}).
+     */
+    static void writeNew(Path file, byte[] bytes) throws IOException {
+        Files.write(file, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+    }
+
     private static String tmpdir() {
         return AccessController.doPrivileged(new java.security.PrivilegedAction<String>() {
             @Override
@@ -406,7 +414,7 @@ public final class PrivateJarCopy implements Closeable {
                 dirCreated = true;
                 restrictToOwner(Files.getFileAttributeView(directory, AclFileAttributeView.class));
             }
-            Files.write(file.toPath(), writtenBytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            writeNew(file.toPath(), writtenBytes);
             jar = new JarFile(file, verifySignatures);
             // A second open of the path, not the JarFile's handle (see the class description).
             byte[] actual = sha256(file.toPath());

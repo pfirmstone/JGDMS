@@ -70,6 +70,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -313,13 +314,18 @@ public class CodebaseVerificationResolveTest {
     /** resolve() as the unmarshalling stream calls it; the loader it built is held until tearDown. */
     private static Object resolve(String path) throws Exception {
         LoaderCapture capture = new LoaderCapture();
-        Collection context = new ArrayList();
-        Object proxy = new PreferredProxyCodebaseProvider().resolve(accessor(path), capture,
-                CodebaseVerificationResolveTest.class.getClassLoader(), null, context);
+        Object proxy = resolveInto(path, capture);
         if (capture.loader != null) {
             HELD.add(capture.loader);
         }
         return proxy;
+    }
+
+    /** resolve() with {@code capture} as the service proxy: the caller decides how long the loader is held. */
+    private static Object resolveInto(String path, LoaderCapture capture) throws Exception {
+        Collection context = new ArrayList();
+        return new PreferredProxyCodebaseProvider().resolve(accessor(path), capture,
+                CodebaseVerificationResolveTest.class.getClassLoader(), null, context);
     }
 
     /** resolve() for a given bootstrap proxy, so two calls can share one loader cache key. */
@@ -779,7 +785,13 @@ public class CodebaseVerificationResolveTest {
     /** Records every PermissionGrant handed to it. */
     private static final class RecordingPolicy extends Policy implements RevocablePolicy {
         final List<PermissionGrant> grants = new ArrayList<PermissionGrant>();
-        public boolean grant(PermissionGrant p) { grants.add(p); return true; }
+        /** When set, grant(PermissionGrant) throws it: a failure after the codebase was verified. */
+        volatile RuntimeException failure;
+        public boolean grant(PermissionGrant p) {
+            if (failure != null) throw failure;
+            grants.add(p);
+            return true;
+        }
         public boolean revokeSupported() { return true; }
         public boolean grantSupported() { return true; }
         public void grant(Class cl, Principal[] principals, Permission[] permissions) { }
@@ -822,6 +834,125 @@ public class CodebaseVerificationResolveTest {
         verdicts.put(sha256(app), VerdictType.COMPLIANT);
         assertEquals("service", resolve(server.url("/app.jar")));
         assertEquals(2, policy.grants.size());
+    }
+
+    // ------------------------------------------------------------------
+    // T6 (round 3): the verified copies are removed on every path that does not use them
+    // ------------------------------------------------------------------
+
+    private static boolean anyExists(List<File> files) {
+        for (File f : files) {
+            if (f.exists()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * A loader that is no longer reachable has its verified copies removed by
+     * the cleaner ({@code copy.closeWhenUnreachable(this)} in the
+     * {@code PreferredClassLoader} constructor).  With that call removed the
+     * copies stayed until JVM exit and no test failed (mutant, Opus review
+     * 2026-12-14, round 2).  Runtime tier: moderate (waits for collections,
+     * normally well under a second).
+     */
+    @Test
+    public void aLoaderThatBecomesUnreachableHasItsVerifiedCopiesRemoved() throws Exception {
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        List<File> before = verifiedCopyEntries();
+
+        LoaderCapture capture = new LoaderCapture();
+        assertEquals("service", resolveInto(server.url("/app.jar"), capture));
+        List<File> created = verifiedCopyEntries();
+        created.removeAll(before);
+        assertFalse("while the loader is held its copy exists", created.isEmpty());
+
+        capture.loader = null;
+        for (int i = 0; i < 200 && anyExists(created); i++) {
+            System.gc();
+            Thread.sleep(50);
+        }
+        assertFalse(new StringBuilder("the copy of an unreachable loader was removed by the cleaner, left: ")
+                .append(created).toString(), anyExists(created));
+    }
+
+    /**
+     * The first jar is verified and copied, the second is refused by its verdict:
+     * the copy of the first is removed (the {@code IOException} path of
+     * {@code verifyCodebase}).
+     */
+    @Test
+    public void aRefusedSecondJarRemovesTheCopyOfTheFirst() throws Exception {
+        byte[] good = jar("a", null, null);
+        byte[] bad = jar("b", null, null);
+        server.serve("/good.jar", good);
+        server.serve("/bad.jar", bad);
+        verdicts.put(sha256(good), VerdictType.COMPLIANT);
+        verdicts.put(sha256(bad), VerdictType.NON_COMPLIANT);
+        List<File> before = verifiedCopyEntries();
+        URL[] codebase = { new URL(server.url("/good.jar")), new URL(server.url("/bad.jar")) };
+        try {
+            PreferredProxyCodebaseProvider.verifyCodebase(registry(), codebase, "test codebase");
+            fail("a NON_COMPLIANT second jar must be refused");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("NON_COMPLIANT"));
+        }
+        List<File> after = verifiedCopyEntries();
+        after.removeAll(before);
+        assertTrue(new StringBuilder("the copy of the first jar was removed, left: ").append(after).toString(),
+                after.isEmpty());
+    }
+
+    /** As above, for a {@code RuntimeException} from the second jar's URL (the other catch of {@code verifyCodebase}). */
+    @Test
+    public void aFailingSecondUrlRemovesTheCopyOfTheFirst() throws Exception {
+        byte[] good = jar("a", null, null);
+        server.serve("/good.jar", good);
+        verdicts.put(sha256(good), VerdictType.COMPLIANT);
+        List<File> before = verifiedCopyEntries();
+        java.net.URLStreamHandler failing = new java.net.URLStreamHandler() {
+            @Override
+            protected java.net.URLConnection openConnection(URL u) {
+                throw new IllegalStateException("the second URL fails");
+            }
+        };
+        URL[] codebase = { new URL(server.url("/good.jar")), new URL(null, "boom://host/second.jar", failing) };
+        try {
+            PreferredProxyCodebaseProvider.verifyCodebase(registry(), codebase, "test codebase");
+            fail("the second URL must fail");
+        } catch (IllegalStateException expected) {
+            // the failure propagates
+        }
+        List<File> after = verifiedCopyEntries();
+        after.removeAll(before);
+        assertTrue(new StringBuilder("the copy of the first jar was removed, left: ").append(after).toString(),
+                after.isEmpty());
+    }
+
+    /**
+     * A failure after the codebase was verified and copied, before a loader
+     * owns the copies (here the policy fails the download grant), removes them:
+     * the {@code finally} block of {@code resolve}.
+     */
+    @Test
+    public void aFailureAfterVerificationRemovesTheCopies() throws Exception {
+        RecordingPolicy policy = installRecordingPolicy();
+        policy.failure = new IllegalStateException("the policy failed the grant");
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        List<File> before = verifiedCopyEntries();
+        try {
+            resolve(server.url("/app.jar"));
+            fail("the failing grant must fail resolve()");
+        } catch (IllegalStateException expected) {
+            assertEquals("the policy failed the grant", expected.getMessage());
+        }
+        List<File> after = verifiedCopyEntries();
+        after.removeAll(before);
+        assertTrue(new StringBuilder("the verified copies were removed, left: ").append(after).toString(),
+                after.isEmpty());
     }
 
     // ------------------------------------------------------------------

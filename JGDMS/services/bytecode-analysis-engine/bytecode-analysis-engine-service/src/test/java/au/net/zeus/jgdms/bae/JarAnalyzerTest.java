@@ -905,6 +905,40 @@ public class JarAnalyzerTest {
                 .append(after).toString(), after.isEmpty());
     }
 
+    /**
+     * The engine closes its copy of the jar when the analysis is over.  The
+     * check above runs after the child JVM has exited, when the copy's shutdown
+     * hook has removed whatever was left, so an engine that never called
+     * {@code close()} passed it (mutant, Opus review 2026-12-14, round 2, T6).
+     * The child looks inside its own JVM, before it exits.
+     */
+    @Test
+    public void theEngineClosesItsCopyWhenTheAnalysisIsOver() throws Exception {
+        String output = ForkedJvm.run(CloseChild.class.getName());
+        org.junit.Assert.assertTrue(output, output.contains("OK none left"));
+    }
+
+    /** Analyses a jar and lists the engine's copies still present before the JVM exits. */
+    public static final class CloseChild {
+        public static void main(String[] args) throws Exception {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(1024);
+            JarAnalyzer analyzer = new JarAnalyzer(kpg.generateKeyPair().getPrivate(), SIG_ALGORITHM);
+            byte[] jarBytes = buildJar(minimalClassBytes(), null);
+            List<String> before = engineCopies();
+            JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jarBytes, HASH, null));
+            if (report.getResults().isEmpty()) {
+                System.out.println("FAIL no class was analysed");
+                System.exit(1);
+            }
+            List<String> left = engineCopies();
+            left.removeAll(before);
+            System.out.println(left.isEmpty() ? "OK none left"
+                    : new StringBuilder("FAIL copies left before the JVM exits: ").append(left).toString());
+            System.exit(left.isEmpty() ? 0 : 1);
+        }
+    }
+
     /** Analyses a jar with a SecurityManager whose Policy denies FilePermission to the engine and test domains. */
     public static final class SmChild {
         public static void main(String[] args) throws Exception {

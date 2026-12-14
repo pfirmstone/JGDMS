@@ -420,6 +420,67 @@ public class PrivateJarCopyTest {
         }
     }
 
+    /**
+     * The jar is written with {@code CREATE_NEW}: a file already at the path is
+     * an error and is left as it was.  The directory is new and owner-only, so no
+     * caller can make a file appear in it first; with {@code CREATE} the mutant
+     * survived (Opus review 2026-12-14, round 2, T6).  The test plants the file.
+     */
+    @Test
+    public void theJarIsNeverWrittenOverAFileThatIsAlreadyThere() throws Exception {
+        File dir = Files.createTempDirectory("jgdms-pjc-writenew-").toFile();
+        File existing = new File(dir, "codebase.jar");
+        try {
+            Files.write(existing.toPath(), new byte[]{ 1, 2, 3 });
+            try {
+                PrivateJarCopy.writeNew(existing.toPath(), new byte[]{ 9 });
+                fail("a file that was already there was overwritten");
+            } catch (java.nio.file.FileAlreadyExistsException expected) {
+                // refused
+            }
+            assertEquals("the planted file is as it was", 3, Files.readAllBytes(existing.toPath()).length);
+            File fresh = new File(dir, "fresh.jar");
+            PrivateJarCopy.writeNew(fresh.toPath(), new byte[]{ 9 });
+            assertEquals("control: a path with nothing at it is written", 1, Files.readAllBytes(fresh.toPath()).length);
+        } finally {
+            for (File f : dir.listFiles()) {
+                f.delete();
+            }
+            dir.delete();
+        }
+    }
+
+    /**
+     * A copy nobody closed, in a JVM that exits, is removed by the shutdown hook
+     * ({@code installShutdownHook()} in {@code create}); with the call removed the
+     * directories stayed (mutant, Opus review 2026-12-14, round 2, T6).
+     */
+    @Test
+    public void aCopyThatIsNeverClosedIsRemovedWhenTheJvmExits() throws Exception {
+        String output = ForkedJvm.run(ExitChild.class.getName());
+        for (String line : output.split("\\R")) {
+            if (line.startsWith("DIR ")) {
+                File dir = new File(line.substring(4));
+                assertFalse(new StringBuilder("the shutdown hook removed ").append(dir).toString(), dir.exists());
+                return;
+            }
+        }
+        fail(new StringBuilder("the child reported no directory\n").append(output).toString());
+    }
+
+    /** Makes a copy, reports its directory, and exits without closing it. */
+    public static final class ExitChild {
+        public static void main(String[] args) throws Exception {
+            PrivateJarCopy copy = PrivateJarCopy.create(jar("a.txt", "exit"), "jgdms-pjc-exit-", false);
+            if (!copy.directory().isDirectory()) {
+                System.out.println("FAIL the copy has no directory");
+                System.exit(1);
+            }
+            System.out.println(new StringBuilder("DIR ").append(copy.directory().getPath()).toString());
+            System.exit(0);
+        }
+    }
+
     private static List<String> entriesStartingWith(String prefix) {
         List<String> found = new java.util.ArrayList<String>();
         String[] names = new File(System.getProperty("java.io.tmpdir")).list();
