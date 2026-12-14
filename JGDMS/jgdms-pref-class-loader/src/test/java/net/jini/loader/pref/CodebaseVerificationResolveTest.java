@@ -90,12 +90,12 @@ import static org.junit.Assert.fail;
  */
 public class CodebaseVerificationResolveTest {
 
-    private static final String SIG_ALG = "SHA256withRSA";
-    private static KeyPair keys;
+    static final String SIG_ALG = "SHA256withRSA";
+    static KeyPair keys;
     private static File classesDir;
 
     private JarServer server;
-    private final Map<String, VerdictType> verdicts =
+    final Map<String, VerdictType> verdicts =
             new ConcurrentHashMap<String, VerdictType>();
     private Policy savedPolicy;
     private ResponseCache savedResponseCache;
@@ -104,8 +104,8 @@ public class CodebaseVerificationResolveTest {
     // fixtures
     // ------------------------------------------------------------------
 
-    @Before
-    public void setUp() throws Exception {
+    /** The registry key pair and the compiled classes; shared with the forked-JVM tests of this package. */
+    static synchronized void initFixtures() throws Exception {
         if (keys == null) {
             KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
             kpg.initialize(2048);
@@ -114,6 +114,11 @@ public class CodebaseVerificationResolveTest {
         if (classesDir == null) {
             classesDir = compile();
         }
+    }
+
+    @Before
+    public void setUp() throws Exception {
+        initFixtures();
         server = new JarServer();
         VerdictRegistryHolder.set(registry());
         PreferredProxyCodebaseProvider.clearVerdictCache();
@@ -177,7 +182,7 @@ public class CodebaseVerificationResolveTest {
     }
 
     /** A jar of the classes under {@code classes/<variant>}, plus the given extra entries. */
-    private static byte[] jar(String variant, Manifest manifest, String indexList) throws Exception {
+    static byte[] jar(String variant, Manifest manifest, String indexList) throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         JarOutputStream jos = manifest != null
                 ? new JarOutputStream(bytes, manifest) : new JarOutputStream(bytes);
@@ -212,7 +217,7 @@ public class CodebaseVerificationResolveTest {
         return m;
     }
 
-    private static String sha256(byte[] bytes) throws Exception {
+    static String sha256(byte[] bytes) throws Exception {
         byte[] d = MessageDigest.getInstance("SHA-256").digest(bytes);
         StringBuilder sb = new StringBuilder();
         for (byte b : d) {
@@ -222,7 +227,7 @@ public class CodebaseVerificationResolveTest {
     }
 
     /** Answers getVerdictByHash from {@link #verdicts}: a signed verdict, or null. */
-    private VerdictRegistry registry() {
+    VerdictRegistry registry() {
         return (VerdictRegistry) Proxy.newProxyInstance(
                 VerdictRegistry.class.getClassLoader(),
                 new Class<?>[]{ VerdictRegistry.class },
@@ -647,7 +652,7 @@ public class CodebaseVerificationResolveTest {
      * Serves, per path, a list of bodies: the n-th GET gets the n-th body, the
      * last repeating.  Counts GETs per path.
      */
-    private static final class JarServer implements Closeable {
+    static final class JarServer implements Closeable {
         private final ServerSocket socket;
         private final Map<String, List<byte[]>> bodies = new ConcurrentHashMap<String, List<byte[]>>();
         private final Map<String, AtomicInteger> gets = new ConcurrentHashMap<String, AtomicInteger>();

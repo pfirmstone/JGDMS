@@ -843,7 +843,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    throw new IOException(new StringBuilder("no verified copy of codebase URL ")
 		    .append(url).toString());
 	}
-	JarFile jar = new JarFile(file);
+	JarFile jar = openVerifiedCopy(file);
 	try {
 	    JarEntry entry = jar.getJarEntry(resource);
 	    if (entry == null) {
@@ -874,6 +874,33 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
     }
 
     /**
+     * Opens the verified local copy of a jar from this loader's own protection
+     * domain, limited to reading that one file.  The loader opens a jar while it
+     * loads a class, inside {@code doPrivileged(..., creationContext)}, the
+     * domain of the remote codebase; that domain holds no permission on the
+     * temporary copy and must not be given one, since downloaded code would then
+     * read the temporary directory (Opus review 2026-12-14, R1).  Under a
+     * SecurityManager the loader's own domain therefore needs
+     * {@code FilePermission} to read the copy.
+     */
+    private static JarFile openVerifiedCopy(final File file) throws IOException {
+	try {
+	    return AccessController.doPrivileged(new PrivilegedExceptionAction<JarFile>() {
+		@Override
+		public JarFile run() throws IOException {
+		    return new JarFile(file);
+		}
+	    }, null, new FilePermission(file.getPath(), "read"));
+	} catch (PrivilegedActionException e) {
+	    Exception cause = e.getException();
+	    if (cause instanceof IOException) {
+		throw (IOException) cause;
+	    }
+	    throw new IOException(cause);
+	}
+    }
+
+    /**
      * For a loader built on verified jars, opens the verified local copy
      * instead of downloading the jar again (CL-ATOMICDER-0015); a jar with no
      * verified copy is refused.  Otherwise as the superclass.
@@ -888,7 +915,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    throw new IOException(new StringBuilder("no verified copy of jar ")
 		    .append(jarFileURL).toString());
 	}
-	return new JarFile(file);
+	return openVerifiedCopy(file);
     }
 
     /**
