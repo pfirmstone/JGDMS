@@ -135,9 +135,17 @@ public enum AtomicSerialVerdict {
     UNTYPED_GET,
 
     /**
-     * The class does not itself declare {@code Serializable} (and has no
-     * {@code (GetArg)} constructor), or it is an interface, so
-     * {@code @AtomicSerial} compliance analysis is not applicable.
+     * {@code @AtomicSerial} compliance analysis is not applicable: the class is
+     * an interface, or it is not {@code Serializable} (or {@code Externalizable})
+     * either by declaration or by inheritance, and it is not annotated
+     * {@code @AtomicSerial} and has no {@code (GetArg)} constructor.
+     * Inheritance is followed up the classes of the same jar, through JDK types,
+     * and through the types of the analysing engine's own class loader (the JGDMS
+     * platform's).  An enum is NA too.  A super type that none of these has
+     * cannot be decided and also yields NA, so NA does not prove that the class
+     * is not Serializable (an open design question, STD-006 s5.5).  A
+     * {@code Serializable} class with no annotation and no {@code (GetArg)}
+     * constructor is {@link #MISSING_CONSTRUCTOR}, not NA.
      */
     NA
 }
