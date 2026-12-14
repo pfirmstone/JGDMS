@@ -20,16 +20,24 @@ package au.net.zeus.jgdms.bae;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.AccessController;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.PrivilegedAction;
+import java.security.PrivilegedActionException;
+import java.security.PrivilegedExceptionAction;
 import java.security.Signature;
 import java.security.SignatureException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -37,7 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
+import java.util.zip.ZipFile;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import au.net.zeus.jgdms.api.codebase.AnalysisException;
@@ -189,66 +197,105 @@ final class JarAnalyzer {
         Set<String>              parseFailures = new HashSet<String>();
         List<String>             permissionLines = new ArrayList<String>();
 
-        // NOTE on decompression-cap enforcement: a ZipInputStream that is
-        // abandoned mid-entry (i.e. read() is stopped before EOF) will, on
-        // the *next* getNextEntry() call, silently inflate and discard the
-        // remainder of the abandoned entry inside closeEntry() — with no
-        // size check of its own.  That means once ANY cap below is exceeded
-        // we must NOT loop back around to read another entry (that would
-        // immediately re-open the exact bypass these caps close); instead we
-        // abort the whole JAR by throwing, which propagates out through the
-        // catch blocks below to an AnalysisException — the same fail-secure,
-        // whole-JAR-rejection outcome already used for an unreadable JAR
-        // stream.
+        // NOTE on decompression-cap enforcement: once ANY cap below is
+        // exceeded the whole JAR is abandoned by throwing, which propagates
+        // out through the catch blocks below to an AnalysisException — the
+        // same fail-secure, whole-JAR-rejection outcome already used for an
+        // unreadable JAR.  (When this loop read a ZipInputStream, looping on
+        // after a cap would also have let its closeEntry() inflate the rest
+        // of the abandoned entry unchecked.)
+        //
+        // WHICH ENTRIES ARE ANALYSED (Fable review 2026-12-14).  The client's
+        // class loader opens a verified jar with java.util.jar.JarFile, which
+        // reads the CENTRAL DIRECTORY at the end of the file.  Until that
+        // review this loop read the jar with ZipInputStream, which walks the
+        // local headers from the start of the file and stops at the first
+        // thing that is not one.  The two views of one byte array can differ:
+        // a jar of benign classes with a second jar appended is "the benign
+        // classes" to ZipInputStream and "the appended jar" to JarFile, so the
+        // appended classes were loaded on a COMPLIANT verdict that never saw
+        // them.  The jar is therefore read here through the same central
+        // directory the loader uses, which needs a file: java.util.zip.ZipFile
+        // has no in-memory form.
         try {
-            ZipInputStream zis = new ZipInputStream(
-                    new ByteArrayInputStream(jarBytes));
-            CapCounters counters = new CapCounters();
+            final File jarFile = writeTempJar(jarBytes);
             try {
-                ZipEntry entry;
-                while ((entry = zis.getNextEntry()) != null) {
-                    counters.entries++;
-                    if (counters.entries > MAX_ENTRIES) {
-                        throw new CapExceededException(
-                                "JAR contains more than " + MAX_ENTRIES + " entries");
+                ZipFile zip = openZip(jarFile);
+                CapCounters counters = new CapCounters();
+                Set<String> declaredClassNames = new HashSet<String>();
+                try {
+                    Enumeration<? extends ZipEntry> entries = zip.entries();
+                    while (entries.hasMoreElements()) {
+                        ZipEntry entry = entries.nextElement();
+                        counters.entries++;
+                        if (counters.entries > MAX_ENTRIES) {
+                            throw new CapExceededException(new StringBuilder()
+                                    .append("JAR contains more than ").append(MAX_ENTRIES)
+                                    .append(" entries").toString());
+                        }
+                        String entryName = entry.getName();
+                        InputStream in = zip.getInputStream(entry);
+                        if (in == null) {
+                            throw new IOException(new StringBuilder()
+                                    .append("JAR entry '").append(entryName)
+                                    .append("' is listed but cannot be opened").toString());
+                        }
+                        try {
+                            if ("META-INF/PERMISSIONS.LIST".equals(entryName)) {
+                                byte[] data = readEntry(in, entryName, counters);
+                                parsePermissionsList(data, permissionLines);
+                                continue;
+                            }
+                            if (!entryName.endsWith(".class")) {
+                                // Not a class entry: still read under the same
+                                // caps, so the caps describe the whole jar.
+                                drainEntry(in, entryName, counters);
+                                continue;
+                            }
+                            counters.classEntries++;
+                            if (counters.classEntries > MAX_CLASS_ENTRIES) {
+                                throw new CapExceededException(new StringBuilder()
+                                        .append("JAR contains more than ")
+                                        .append(MAX_CLASS_ENTRIES)
+                                        .append(" .class entries").toString());
+                            }
+                            byte[] classBytes = readEntry(in, entryName, counters);
+                            String[] clinitOwner = new String[1];
+                            boolean indexed = ClinitBlockingVisitor.indexClass(
+                                    classBytes, callGraph, isNativeMap, clinitOwner);
+                            String className = clinitOwner[0];
+                            if (!indexed || className == null || className.isEmpty()) {
+                                // ASM could not fully index the class — either it
+                                // could not determine the class name at all, or
+                                // indexClass caught a Throwable partway through
+                                // parsing (see ClinitBlockingVisitor#indexClass).
+                                // Either way, fail-secure: treat as parse failure.
+                                parseFailures.add(entryNameToClassName(entryName));
+                            } else if (!declaredClassNames.add(className)) {
+                                // A second entry declares a class already seen.
+                                // Results are keyed by the class's own name, so
+                                // the later entry replaced the earlier one: a
+                                // benign class file stored under any other path
+                                // hid the one the loader loads by its path
+                                // (Fable review 2026-12-14).  The analysis
+                                // cannot say which the loader would define, so
+                                // the class is failed and the jar refused.  A
+                                // multi-release jar's versioned copy of a class
+                                // lands here too.
+                                rawClasses.remove(className);
+                                parseFailures.add(className);
+                            } else {
+                                rawClasses.put(className, classBytes);
+                            }
+                        } finally {
+                            in.close();
+                        }
                     }
-                    String entryName = entry.getName();
-                    if ("META-INF/PERMISSIONS.LIST".equals(entryName)) {
-                        byte[] data = readEntry(zis, entryName, counters);
-                        parsePermissionsList(data, permissionLines);
-                        continue;
-                    }
-                    if (!entryName.endsWith(".class")) {
-                        // Not a class entry — still must be drained under the
-                        // same caps rather than left for the next
-                        // getNextEntry() call to inflate unbounded.
-                        drainEntry(zis, entryName, counters);
-                        continue;
-                    }
-                    counters.classEntries++;
-                    if (counters.classEntries > MAX_CLASS_ENTRIES) {
-                        throw new CapExceededException(
-                                "JAR contains more than " + MAX_CLASS_ENTRIES
-                                + " .class entries");
-                    }
-                    byte[] classBytes = readEntry(zis, entryName, counters);
-                    String[] clinitOwner = new String[1];
-                    boolean indexed = ClinitBlockingVisitor.indexClass(
-                            classBytes, callGraph, isNativeMap, clinitOwner);
-                    String className = clinitOwner[0];
-                    if (!indexed || className == null || className.isEmpty()) {
-                        // ASM could not fully index the class — either it
-                        // could not determine the class name at all, or
-                        // indexClass caught a Throwable partway through
-                        // parsing (see ClinitBlockingVisitor#indexClass).
-                        // Either way, fail-secure: treat as parse failure.
-                        parseFailures.add(entryNameToClassName(entryName));
-                    } else {
-                        rawClasses.put(className, classBytes);
-                    }
+                } finally {
+                    zip.close();
                 }
             } finally {
-                zis.close();
+                deleteTempJar(jarFile);
             }
         } catch (CapExceededException e) {
             throw new AnalysisException(
@@ -292,7 +339,7 @@ final class JarAnalyzer {
                     ClinitVerdict.BLOCKING,
                     AtomicSerialVerdict.MISSING_CONSTRUCTOR,
                     ConstrainableProxyVerdict.UNREADABLE,
-                    Collections.singletonList(failedClass + " (parse failure)"),
+                    Collections.singletonList(new StringBuilder().append(failedClass).append(" (parse failure)").toString()),
                     Collections.<String>emptyList()));
         }
 
@@ -418,7 +465,7 @@ final class JarAnalyzer {
      *                               exceeded while reading
      * @throws IOException if a genuine I/O error occurs
      */
-    private static byte[] readEntry(ZipInputStream zis, String entryName,
+    private static byte[] readEntry(InputStream zis, String entryName,
                                     CapCounters counters) throws IOException {
         return readCapped(zis, entryName, counters, true);
     }
@@ -429,12 +476,11 @@ final class JarAnalyzer {
      * entries) — while still enforcing the same per-entry and aggregate
      * decompression caps as {@link #readEntry}.
      *
-     * <p>This closes Bypass 2 of the zip-bomb guard: without it, an entry
-     * skipped via {@code continue} would be silently inflated in full by the
-     * next {@code getNextEntry()} call (inside {@code ZipInputStream}'s
-     * internal {@code closeEntry()}), with no size check at all — an
-     * unbounded-CPU-time bypass even though the bytes are immediately
-     * discarded and never pose a memory-exhaustion risk.
+     * <p>Every entry is read, so the caps describe the whole jar the client
+     * will hold, not only its classes.  (Bypass 2 of the zip-bomb guard: when
+     * the jar was read with {@code ZipInputStream}, an entry skipped via
+     * {@code continue} was inflated in full, unchecked, by the next
+     * {@code getNextEntry()} call.)
      *
      * @param zis       the stream positioned at the entry to drain
      * @param entryName the entry's name, for diagnostics
@@ -444,7 +490,7 @@ final class JarAnalyzer {
      *                               exceeded while draining
      * @throws IOException if a genuine I/O error occurs
      */
-    private static void drainEntry(ZipInputStream zis, String entryName,
+    private static void drainEntry(InputStream zis, String entryName,
                                    CapCounters counters) throws IOException {
         readCapped(zis, entryName, counters, false);
     }
@@ -462,7 +508,7 @@ final class JarAnalyzer {
      * @return the entry's bytes if {@code capture} is {@code true};
      *         {@code null} otherwise
      */
-    private static byte[] readCapped(ZipInputStream zis, String entryName,
+    private static byte[] readCapped(InputStream zis, String entryName,
                                      CapCounters counters, boolean capture)
             throws IOException {
         ByteArrayOutputStream buf = capture
@@ -474,21 +520,79 @@ final class JarAnalyzer {
             entryTotal += n;
             counters.totalInflated += n;
             if (entryTotal > MAX_ENTRY_UNCOMPRESSED_SIZE) {
-                throw new CapExceededException("JAR entry '" + entryName
-                        + "' exceeds the per-entry uncompressed size cap of "
-                        + MAX_ENTRY_UNCOMPRESSED_SIZE + " bytes");
+                throw new CapExceededException(new StringBuilder()
+                        .append("JAR entry '").append(entryName)
+                        .append("' exceeds the per-entry uncompressed size cap of ")
+                        .append(MAX_ENTRY_UNCOMPRESSED_SIZE).append(" bytes").toString());
             }
             if (counters.totalInflated > MAX_TOTAL_INFLATED_SIZE) {
-                throw new CapExceededException(
-                        "Aggregate uncompressed size of JAR exceeds "
-                        + MAX_TOTAL_INFLATED_SIZE
-                        + " bytes (while reading entry '" + entryName + "')");
+                throw new CapExceededException(new StringBuilder()
+                        .append("Aggregate uncompressed size of JAR exceeds ")
+                        .append(MAX_TOTAL_INFLATED_SIZE)
+                        .append(" bytes (while reading entry '").append(entryName)
+                        .append("')").toString());
             }
             if (capture) {
                 buf.write(tmp, 0, n);
             }
         }
         return capture ? buf.toByteArray() : null;
+    }
+
+    /**
+     * Writes the jar under analysis to a new temporary file, readable by this
+     * process only where the platform allows it.  The engine needs write
+     * access to {@code java.io.tmpdir} for this; with none, the analysis fails
+     * and no verdict is issued.  doPrivileged: the file is the engine's own.
+     */
+    private static File writeTempJar(final byte[] jarBytes) throws IOException {
+        try {
+            return AccessController.doPrivileged(new PrivilegedExceptionAction<File>() {
+                @Override
+                public File run() throws IOException {
+                    File file = Files.createTempFile("jgdms-bae-", ".jar").toFile();
+                    boolean written = false;
+                    try {
+                        Files.write(file.toPath(), jarBytes);
+                        written = true;
+                    } finally {
+                        if (!written && !file.delete()) {
+                            file.deleteOnExit();
+                        }
+                    }
+                    return file;
+                }
+            });
+        } catch (PrivilegedActionException e) {
+            throw (IOException) e.getException();
+        }
+    }
+
+    /** Opens the temporary jar through its central directory, as the class loader's JarFile does. */
+    private static ZipFile openZip(final File jarFile) throws IOException {
+        try {
+            return AccessController.doPrivileged(new PrivilegedExceptionAction<ZipFile>() {
+                @Override
+                public ZipFile run() throws IOException {
+                    return new ZipFile(jarFile);
+                }
+            });
+        } catch (PrivilegedActionException e) {
+            throw (IOException) e.getException();
+        }
+    }
+
+    /** Removes the temporary jar; at JVM exit if it cannot be removed now. */
+    private static void deleteTempJar(final File jarFile) {
+        AccessController.doPrivileged(new PrivilegedAction<Void>() {
+            @Override
+            public Void run() {
+                if (!jarFile.delete() && jarFile.exists()) {
+                    jarFile.deleteOnExit();
+                }
+                return null;
+            }
+        });
     }
 
     /**
@@ -573,7 +677,7 @@ final class JarAnalyzer {
         int hashIdx = permEntry.indexOf('#');
         if (hashIdx < 0) {
             // class-only match (original behaviour)
-            String prefix = "permission " + permEntry;
+            String prefix = new StringBuilder("permission ").append(permEntry).toString();
             for (String line : declaredPermissions) {
                 if (line.startsWith(prefix)) {
                     int len = prefix.length();
@@ -590,8 +694,8 @@ final class JarAnalyzer {
         // appear on the same PERMISSIONS.LIST line.
         String className    = permEntry.substring(0, hashIdx);
         String action       = permEntry.substring(hashIdx + 1);
-        String classPrefix  = "permission " + className;
-        String quotedAction = "\"" + action + "\"";
+        String classPrefix  = new StringBuilder("permission ").append(className).toString();
+        String quotedAction = new StringBuilder("\"").append(action).append("\"").toString();
         for (String line : declaredPermissions) {
             if (line.startsWith(classPrefix)) {
                 int len = classPrefix.length();

@@ -17,9 +17,18 @@
  */
 package au.net.zeus.jgdms.bae;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
@@ -306,6 +315,113 @@ public class JarAnalyzerTest {
         assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
                 report.getResults().get("au/net/zeus/jgdms/bae/test/MinimalClass")
                         .getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    // =========================================================================
+    // Fable review 2026-12-14: the analysis covers the classes the loader loads
+    // =========================================================================
+
+    /** A class that implements java.io.Serializable and nothing else: MISSING_CONSTRUCTOR. */
+    private static byte[] plainSerializableClassBytes(String internalName) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, internalName,
+                 null, "java/lang/Object", new String[]{ "java/io/Serializable" });
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        mv.visitCode();
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(1, 1);
+        mv.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /**
+     * The class the loader would load, a plain Serializable one stored at its
+     * own path, is followed by a benign class file that declares the SAME class
+     * name and is stored at another path, where no loader looks.  Results are
+     * keyed by the declared name, so the decoy used to replace the real class
+     * and the jar derived COMPLIANT.  Runtime tier: fast.
+     */
+    @Test
+    public void testClassHiddenBehindADecoyDeclaringTheSameName_jarIsNonCompliant()
+            throws IOException, AnalysisException {
+        String name = "au/net/zeus/jgdms/bae/test/MinimalClass";
+        assertEquals("control: the decoy alone is COMPLIANT", VerdictType.COMPLIANT,
+                analyzer.analyze(new AnalysisRequest(buildJar(minimalClassBytes(), null), HASH, null))
+                        .deriveVerdictType());
+        assertEquals("control: the real class alone is NON_COMPLIANT", VerdictType.NON_COMPLIANT,
+                analyzer.analyze(new AnalysisRequest(
+                        buildJar(plainSerializableClassBytes(name), null), HASH, null))
+                        .deriveVerdictType());
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (JarOutputStream jos = new JarOutputStream(baos)) {
+            jos.putNextEntry(new JarEntry("au/net/zeus/jgdms/bae/test/MinimalClass.class"));
+            jos.write(plainSerializableClassBytes(name));
+            jos.closeEntry();
+            jos.putNextEntry(new JarEntry("zz/Decoy.class"));
+            jos.write(minimalClassBytes());
+            jos.closeEntry();
+        }
+        JarAnalysisReport report = analyzer.analyze(
+                new AnalysisRequest(baos.toByteArray(), HASH, null));
+        assertEquals("a decoy entry must not stand in for the class the loader loads",
+                VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
+     * A benign jar with a second jar appended.  A reader that walks the local
+     * headers from the start (ZipInputStream) sees only the benign jar's class;
+     * a reader of the central directory at the end (JarFile, which the class
+     * loader uses) sees only the appended jar's class.  Both views are checked
+     * here first, so the fixture is known to split them.  The analysis must
+     * cover what the loader loads.  Runtime tier: fast.
+     */
+    @Test
+    public void testAnalysisCoversTheCentralDirectoryViewTheLoaderUses()
+            throws IOException, AnalysisException {
+        String hidden = "au/net/zeus/jgdms/bae/test/Hidden";
+        byte[] benignJar = buildJar(minimalClassBytes(), null);
+        byte[] hiddenJar = buildJar(plainSerializableClassBytes(hidden),
+                "au/net/zeus/jgdms/bae/test/Hidden.class", null);
+        byte[] both = new byte[benignJar.length + hiddenJar.length];
+        System.arraycopy(benignJar, 0, both, 0, benignJar.length);
+        System.arraycopy(hiddenJar, 0, both, benignJar.length, hiddenJar.length);
+
+        List<String> streamView = new ArrayList<String>();
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(both))) {
+            for (ZipEntry e = zis.getNextEntry(); e != null; e = zis.getNextEntry()) {
+                if (e.getName().endsWith(".class")) streamView.add(e.getName());
+            }
+        }
+        List<String> loaderView = new ArrayList<String>();
+        File file = Files.createTempFile("jgdms-bae-test-", ".jar").toFile();
+        try {
+            Files.write(file.toPath(), both);
+            try (JarFile jar = new JarFile(file)) {
+                for (Enumeration<JarEntry> en = jar.entries(); en.hasMoreElements();) {
+                    String entryName = en.nextElement().getName();
+                    if (entryName.endsWith(".class")) loaderView.add(entryName);
+                }
+            }
+        } finally {
+            file.delete();
+        }
+        assertEquals("control: the stream view is the benign jar",
+                Collections.singletonList("au/net/zeus/jgdms/bae/test/MinimalClass.class"),
+                streamView);
+        assertEquals("control: the loader's view is the appended jar",
+                Collections.singletonList("au/net/zeus/jgdms/bae/test/Hidden.class"),
+                loaderView);
+
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(both, HASH, null));
+        assertNotNull("the class the loader would load was analysed",
+                report.getResults().get(hidden));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                report.getResults().get(hidden).getAtomicVerdict());
         assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
     }
 
