@@ -24,6 +24,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InvalidObjectException;
+import java.nio.file.Files;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationHandler;
@@ -46,6 +47,8 @@ import java.security.Permission;
 import java.security.Policy;
 import java.security.Principal;
 import java.security.PrivilegedAction;
+import java.security.PrivilegedActionException;
+import java.security.PrivilegedExceptionAction;
 import java.security.ProtectionDomain;
 import java.security.PublicKey;
 import java.security.UnresolvedPermission;
@@ -58,10 +61,12 @@ import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -118,7 +123,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
     private static final Logger logger =
             Logger.getLogger(PreferredProxyCodebaseProvider.class.getName());
 
-    private static final ConcurrentMap<Key,ClassLoader> CACHE;
+    static final ConcurrentMap<Key,ClassLoader> CACHE;
     private static final ConcurrentMap<Key,ClassLoader> SERVICES_EXP;
 
     /**
@@ -1072,8 +1077,14 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * @throws IOException if the JAR cannot be read or SHA-256 is unavailable
      */
     static String computeJarHash(URL jarUrl) throws IOException {
-        byte[] rawJarBytes = readJarBytesBounded(jarUrl);
+        return sha256Hex(readJarBytesBounded(jarUrl));
+    }
 
+    /**
+     * The SCAP content hash of bytes already downloaded: the lower-case hex
+     * SHA-256 of {@code rawJarBytes}.  See {@link #computeJarHash}.
+     */
+    static String sha256Hex(byte[] rawJarBytes) throws IOException {
         // SCAP v1.3: client hashes the RAW downloaded bytes.  Producers
         // pre-normalise codebase JARs at build time (pack200-normalize-maven-plugin),
         // so for any properly-shipped JAR rawBytes == canonical C and this hash
@@ -1086,6 +1097,102 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             throw new IOException("SHA-256 MessageDigest not available", e);
         }
         return bytesToHex(digest.digest(rawJarBytes));
+    }
+
+    /**
+     * What {@link #verifyCodebase} establishes about a codebase: whether any jar
+     * drew an INCONCLUSIVE verdict, and the local file that holds the verified
+     * bytes of each jar.  The class loader is built on those files, so what it
+     * loads is what was hashed.
+     */
+    static final class VerifiedCodebase {
+        final boolean inconclusive;
+        /** Verified bytes of each jar, keyed by the jar URL's external form. */
+        final Map<String, File> jarFiles;
+
+        VerifiedCodebase(boolean inconclusive, Map<String, File> jarFiles) {
+            this.inconclusive = inconclusive;
+            this.jarFiles = jarFiles;
+        }
+
+        /** Deletes the local copies, for a codebase that was not used. */
+        void discard() {
+            for (File file : jarFiles.values()) {
+                if (!file.delete() && file.exists()) {
+                    file.deleteOnExit();
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks every jar of {@code codebase} against the verdict registry and
+     * returns the verified bytes (CL-ATOMICDER-0012, CL-ATOMICDER-0015).
+     *
+     * <p>A codebase URL that names a directory (its file part, query included,
+     * ends in {@code '/'}, as for {@code http://h/a.jar?x=/} and
+     * {@code jar:...!/}) is refused: it has no bytes to hash, so no verdict can
+     * bind what it would load, yet a class loader would still search it.  Each
+     * jar is downloaded once; its SHA-256 is checked against the registry and
+     * the same bytes are written to a private local file for the loader to open.
+     *
+     * @throws IOException if a URL is a directory, a jar cannot be read, a
+     *         verdict refuses it, or the verified copy cannot be written
+     */
+    static VerifiedCodebase verifyCodebase(VerdictRegistry vr, URL[] codebase, String path)
+            throws IOException {
+        for (int index = 0; index < codebase.length; index++) {
+            if (isDirectory(codebase[index])) {
+                logger.log(Level.SEVERE,
+                        "Codebase URL {0} names a directory, so no verdict can bind what it"
+                        + " would load; codebase refused: {1}",
+                        new Object[]{codebase[index], path});
+                throw new IOException(new StringBuilder(256)
+                        .append("Codebase URL ").append(codebase[index])
+                        .append(" names a directory, so no verdict can bind what it would load;")
+                        .append(" codebase refused: ").append(path).toString());
+            }
+        }
+        boolean inconclusive = false;
+        Map<String, File> jarFiles = new HashMap<String, File>();
+        VerifiedCodebase result = new VerifiedCodebase(false, jarFiles);
+        try {
+            for (int index = 0; index < codebase.length; index++) {
+                byte[] jarBytes = readJarBytesBounded(codebase[index]);
+                String contentHash = sha256Hex(jarBytes);
+                inconclusive |= checkVerdictForJar(vr, contentHash, path);
+                jarFiles.put(codebase[index].toExternalForm(), writeVerifiedJar(jarBytes));
+            }
+        } catch (IOException ex) {
+            result.discard();
+            throw ex;
+        } catch (RuntimeException ex) {
+            result.discard();
+            throw ex;
+        }
+        return new VerifiedCodebase(inconclusive, jarFiles);
+    }
+
+    /**
+     * Writes verified jar bytes to a new temporary file, readable by this
+     * process only where the platform allows it, removed at exit.  Requires
+     * write access to {@code java.io.tmpdir}; with none, the codebase is
+     * refused.
+     */
+    private static File writeVerifiedJar(final byte[] jarBytes) throws IOException {
+        try {
+            return AccessController.doPrivileged(new PrivilegedExceptionAction<File>() {
+                @Override
+                public File run() throws IOException {
+                    File file = Files.createTempFile("jgdms-verified-", ".jar").toFile();
+                    file.deleteOnExit();
+                    Files.write(file.toPath(), jarBytes);
+                    return file;
+                }
+            });
+        } catch (PrivilegedActionException ex) {
+            throw new IOException("Cannot write the verified copy of a codebase jar", ex.getCause());
+        }
     }
 
     /**
@@ -2195,6 +2302,8 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         }
         if (loader == null){ // Create a new loader.
             boolean jarPermitAcquired = acquireJarLoadPermitIfNeeded(codebase, path);
+            VerifiedCodebase verified = null;
+            boolean success = false;
             try {
                 byte [] encodedCerts = bootstrapProxy.getEncodedCerts();
                 if ((encodedCerts == null 
@@ -2256,61 +2365,6 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     }
                 }
 
-                // The codebase has now been authenticated (server identity) and, where
-                // required, signature/integrity verified above.  Grant DownloadPermission
-                // + URLPermission (+ LoadClassPermission) per codebase URL so the
-                // PreferredClassLoader created below can fetch and define its own classes.
-                // The content digest is not known until the codebase is downloaded, so the
-                // grant is scoped to the verified codebase URI (not the digest); this
-                // replaces the removed blanket URLClassLoader auto-grant.
-                for (int gi = 0, gl = codebase.length; gi < gl; gi++) {
-                    final URL grantUrl = codebase[gi];
-                    if (isDirectory(grantUrl)) continue;
-                    // Grant each permission in its OWN Security.grant call.
-                    // GrantPermission is checked per call against this provider's
-                    // policy authority, which covers DownloadPermission and
-                    // URLPermission individually; a single combined grant would
-                    // require one GrantPermission entry implying the whole set at
-                    // once.  doPrivileged so the check is made against the trusted
-                    // provider's own domain, not the constrained unmarshalling
-                    // callers up the stack -- issuing the dynamic codebase grant is
-                    // the provider's responsibility once it has authenticated the
-                    // server and verified the codebase.
-                    final Permission[] toGrant = new Permission[] {
-                        new DownloadPermission(),
-                        new URLPermission(grantUrl.toString())
-                    };
-                    for (int pgi = 0; pgi < toGrant.length; pgi++) {
-                        final Permission perm = toGrant[pgi];
-                        try {
-                            // Formerly Security.doPrivileged, which retained the current
-                            // Subject's principals through the privileged block so a grant
-                            // to the authenticated principal applied to the grant
-                            // facility's frames.  This one-argument doPrivileged drops the
-                            // Subject (the combiner runs only in getContext); review if the
-                            // grant must still be coupled to the Subject.
-                            AccessController.doPrivileged(new PrivilegedAction<Void>() {
-                                public Void run() {
-                                    Security.grant(PermissionGrantBuilder.newBuilder()
-                                        .context(PermissionGrantBuilder.URI)
-                                        .uri(grantUrl.toString())
-                                        .permissions(new Permission[]{perm})
-                                        .build());
-                                    return null;
-                                }
-                            });
-                        } catch (UnsupportedOperationException uoe) {
-                            logger.log(Level.FINE,
-                                "Codebase download grant skipped (policy not revocable): {0}",
-                                perm);
-                        } catch (SecurityException se) {
-                            logger.log(Level.SEVERE,
-                                "DIAG codebase grant denied for {0} perm {1}: {2}",
-                                new Object[]{grantUrl, perm, se.getMessage()});
-                        }
-                    }
-                }
-
                 // ----------------------------------------------------------------
                 // Verdict check — query VerdictRegistry before creating a new
                 // ClassLoader.  When verdictRegistry is null (boot-time permissive
@@ -2320,15 +2374,12 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 VerdictRegistry vr = VerdictRegistryHolder.get();
                 boolean inconclusiveVerdictSeen = false;
                 if (vr != null) {
-                    for (int verdictIndex = 0, verdictLength = codebase.length;
-                            verdictIndex < verdictLength;
-                            verdictIndex++) {
-                        URL jarUrl = codebase[verdictIndex];
-                        if (!isDirectory(jarUrl)) {
-                            String contentHash = computeJarHash(jarUrl);
-                            inconclusiveVerdictSeen |= checkVerdictForJar(vr, contentHash, path);
-                        }
-                    }
+                    // Every jar is downloaded ONCE, hashed, checked against a
+                    // verdict, and the loader is then built on those same bytes
+                    // (CL-ATOMICDER-0015); a directory codebase is refused
+                    // (CL-ATOMICDER-0012).
+                    verified = verifyCodebase(vr, codebase, path);
+                    inconclusiveVerdictSeen = verified.inconclusive;
                 } else {
                     // VerdictRegistry not yet set: boot-time window.
                     // Build per-JAR hash log for audit purposes.
@@ -2469,6 +2520,64 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     }
                 }
 
+                // Every refusal gate has run: server identity, signature/integrity, the
+                // verdict check (or the explicit no-registry opt-out) and the boot-window
+                // gates.  Only now are download permissions granted (CL-ATOMICDER-0022).
+                // The codebase has now been authenticated (server identity) and, where
+                // required, signature/integrity verified above.  Grant DownloadPermission
+                // + URLPermission (+ LoadClassPermission) per codebase URL so the
+                // PreferredClassLoader created below can fetch and define its own classes.
+                // The content digest is not known until the codebase is downloaded, so the
+                // grant is scoped to the verified codebase URI (not the digest); this
+                // replaces the removed blanket URLClassLoader auto-grant.
+                for (int gi = 0, gl = codebase.length; gi < gl; gi++) {
+                    final URL grantUrl = codebase[gi];
+                    if (isDirectory(grantUrl)) continue;
+                    // Grant each permission in its OWN Security.grant call.
+                    // GrantPermission is checked per call against this provider's
+                    // policy authority, which covers DownloadPermission and
+                    // URLPermission individually; a single combined grant would
+                    // require one GrantPermission entry implying the whole set at
+                    // once.  doPrivileged so the check is made against the trusted
+                    // provider's own domain, not the constrained unmarshalling
+                    // callers up the stack -- issuing the dynamic codebase grant is
+                    // the provider's responsibility once it has authenticated the
+                    // server and verified the codebase.
+                    final Permission[] toGrant = new Permission[] {
+                        new DownloadPermission(),
+                        new URLPermission(grantUrl.toString())
+                    };
+                    for (int pgi = 0; pgi < toGrant.length; pgi++) {
+                        final Permission perm = toGrant[pgi];
+                        try {
+                            // Formerly Security.doPrivileged, which retained the current
+                            // Subject's principals through the privileged block so a grant
+                            // to the authenticated principal applied to the grant
+                            // facility's frames.  This one-argument doPrivileged drops the
+                            // Subject (the combiner runs only in getContext); review if the
+                            // grant must still be coupled to the Subject.
+                            AccessController.doPrivileged(new PrivilegedAction<Void>() {
+                                public Void run() {
+                                    Security.grant(PermissionGrantBuilder.newBuilder()
+                                        .context(PermissionGrantBuilder.URI)
+                                        .uri(grantUrl.toString())
+                                        .permissions(new Permission[]{perm})
+                                        .build());
+                                    return null;
+                                }
+                            });
+                        } catch (UnsupportedOperationException uoe) {
+                            logger.log(Level.FINE,
+                                "Codebase download grant skipped (policy not revocable): {0}",
+                                perm);
+                        } catch (SecurityException se) {
+                            logger.log(Level.SEVERE,
+                                "DIAG codebase grant denied for {0} perm {1}: {2}",
+                                new Object[]{grantUrl, perm, se.getMessage()});
+                        }
+                    }
+                }
+
                 /**
                  * The next section of code previously 
                  * called ClassLoading.getClassLoader(path).
@@ -2482,24 +2591,36 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                  * use maven to provision codebases, and use maven central for
                  * their codebase.
                  */
+                final Map<String, File> verifiedJars =
+                        verified != null ? verified.jarFiles : null;
                 loader = AccessController.doPrivileged(
                         new PrivilegedAction<ClassLoader>() {
                             @Override
                             public ClassLoader run() {
                                 return new PreferredClassLoader(
-                                    codebase, parent, null, false,
+                                    codebase, parent, null, false, null,
                                     PreferredClassLoader.getLoaderAccessControlContext(codebase),
-                                    serverPrincipals
+                                    serverPrincipals, verifiedJars
                                 );
                             }
                         }
                 );
                 ClassLoader existed = CACHE.putIfAbsent(loaderKey, loader);
-                if (existed != null) loader = existed;
+                if (existed != null) {
+                    // Another thread built the loader first: ours was never used,
+                    // so its verified copies are not needed.
+                    loader = existed;
+                    if (verified != null) verified.discard();
+                    verified = null;
+                }
                 if (inconclusiveVerdictSeen) {
                     Security.markInconclusiveProxyClassLoader(loader);
                 }
+                success = true;
             } finally {
+                if (!success && verified != null) {
+                    verified.discard();
+                }
                 if (jarPermitAcquired) {
                     JAR_LOAD_SEMAPHORE.release();
                 }

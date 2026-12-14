@@ -19,6 +19,8 @@
 package net.jini.loader.pref;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FilePermission;
@@ -50,12 +52,16 @@ import java.security.PrivilegedExceptionAction;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import net.jini.loader.ClassAnnotation;
@@ -261,6 +267,16 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 
     /** URLStreamHandler to use when creating new "jar:" URLs */
     private final URLStreamHandler jarHandler;
+
+    /**
+     * The local file that holds the verified bytes of each jar, keyed by the
+     * jar URL's external form, or {@code null} for a loader that downloads its
+     * own jars.  See the package-private constructor.
+     */
+    private final Map<String, File> verifiedJars;
+
+    /** Upper bound on one preferred-list or permission-list entry read from a verified jar. */
+    private static final int MAX_LIST_ENTRY_BYTES = 4 * 1024 * 1024;
 
     /** PreferredResources for this loader (null if no preferred list) */
     private final PreferredResources preferredResources;
@@ -546,7 +562,36 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
                                 AccessControlContext context,
                                 Principal[] serverPrincipals)
     {
+	this(urls, parent, exportAnnotation, requireDlPerm, factory, context,
+		serverPrincipals, null);
+    }
+
+    /**
+     * As the seven-argument constructor, for a loader whose jars have already
+     * been downloaded, hashed and checked against a verdict.  Every jar of
+     * {@code urls} is opened from the local file in {@code verifiedJars}, never
+     * downloaded again, so the loader serves the bytes that were verified
+     * (CL-ATOMICDER-0015).  The preferred list and the advisory permissions are
+     * read from those files too.  A loader built this way does not follow a jar's
+     * {@code Class-Path} or {@code INDEX.LIST} to jars outside {@code urls}
+     * (CL-ATOMICDER-0013), and refuses a jar that has no entry in the map.
+     *
+     * @param verifiedJars the local file holding the verified bytes of each jar,
+     *        keyed by the jar URL's {@link URL#toExternalForm() external form};
+     *        {@code null} for an ordinary loader.  Copied.
+     */
+    PreferredClassLoader(URL[] urls,
+			 ClassLoader parent,
+			 String exportAnnotation,
+			 boolean requireDlPerm,
+			 URLStreamHandlerFactory factory,
+			 AccessControlContext context,
+			 Principal[] serverPrincipals,
+			 Map<String, File> verifiedJars)
+    {
 	super(urls, parent, factory, context, serverPrincipals);
+	this.verifiedJars = (verifiedJars == null)
+		? null : new HashMap<String, File>(verifiedJars);
 	firstURL = (urls.length > 0 ? urls[0] : null);
 	if (exportAnnotation != null) {
 	    this.exportAnnotation = exportAnnotation;
@@ -598,7 +643,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	if (firstURL != null) {
             try {
                 pref = AccessController.doPrivileged(
-                    new PreferredResourcesPrivilegedExceptionAction(firstURL, jarHandler)
+                    new PreferredResourcesPrivilegedExceptionAction(firstURL, jarHandler,
+                            this.verifiedJars)
                 );
             } catch (PrivilegedActionException ex) {
                 Exception e = ex.getException();
@@ -614,7 +660,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    */
 	    perms = AccessController.doPrivileged(
 		new PreferredPermissionsPrivilegedAction(
-				urls, jarHandler, parent));
+				urls, jarHandler, parent, this.verifiedJars));
 	}
         exceptionWhileLoadingPreferred = except;
         preferredResources = pref;
@@ -721,9 +767,13 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      * existence of a preferred list relative to the specified URL
      * cannot be definitely determined.
      **/
-    private static InputStream getPreferredInputStream(URL firstURL, String resource, URLStreamHandler jarHandler)
+    private static InputStream getPreferredInputStream(URL firstURL, String resource,
+		URLStreamHandler jarHandler, Map<String, File> verifiedJars)
 	throws IOException
     {
+	if (verifiedJars != null) {
+	    return verifiedJarEntry(verifiedJars, firstURL, resource);
+	}
 	URL prefListURL;
 	try {
 	    URL baseURL;	// base URL to load PREF_NAME relative to
@@ -776,6 +826,78 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 		throw e;
 	    }
 	}
+    }
+
+    /**
+     * Reads {@code resource} from the verified local copy of the jar at
+     * {@code url}.  Returns {@code null} when the jar has no such entry (there
+     * is definitely no list), and throws when {@code url} has no verified copy
+     * or the entry is too large, so a loader built on verified bytes never falls
+     * back to downloading.
+     */
+    private static InputStream verifiedJarEntry(Map<String, File> verifiedJars,
+	    URL url, String resource) throws IOException
+    {
+	File file = verifiedJars.get(url.toExternalForm());
+	if (file == null) {
+	    throw new IOException(new StringBuilder("no verified copy of codebase URL ")
+		    .append(url).toString());
+	}
+	JarFile jar = new JarFile(file);
+	try {
+	    JarEntry entry = jar.getJarEntry(resource);
+	    if (entry == null) {
+		return null;
+	    }
+	    InputStream in = jar.getInputStream(entry);
+	    try {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		byte[] buf = new byte[4096];
+		int total = 0;
+		for (int n = in.read(buf); n > 0; n = in.read(buf)) {
+		    total += n;
+		    if (total > MAX_LIST_ENTRY_BYTES) {
+			throw new IOException(new StringBuilder(resource)
+				.append(" in ").append(url)
+				.append(" exceeds ").append(MAX_LIST_ENTRY_BYTES)
+				.append(" bytes").toString());
+		    }
+		    out.write(buf, 0, n);
+		}
+		return new ByteArrayInputStream(out.toByteArray());
+	    } finally {
+		in.close();
+	    }
+	} finally {
+	    jar.close();
+	}
+    }
+
+    /**
+     * For a loader built on verified jars, opens the verified local copy
+     * instead of downloading the jar again (CL-ATOMICDER-0015); a jar with no
+     * verified copy is refused.  Otherwise as the superclass.
+     */
+    @Override
+    protected JarFile openJarFile(URL jarFileURL) throws IOException {
+	if (verifiedJars == null) {
+	    return super.openJarFile(jarFileURL);
+	}
+	File file = verifiedJars.get(jarFileURL.toExternalForm());
+	if (file == null) {
+	    throw new IOException(new StringBuilder("no verified copy of jar ")
+		    .append(jarFileURL).toString());
+	}
+	return new JarFile(file);
+    }
+
+    /**
+     * A loader built on verified jars follows no jar to a jar that was not
+     * verified (CL-ATOMICDER-0013); an ordinary loader follows as before.
+     */
+    @Override
+    protected boolean followsEmbeddedJarReferences() {
+	return verifiedJars == null;
     }
 
     /* cache existence of jar files referenced by codebase urls */
@@ -1572,15 +1694,18 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	private final URL[] urls;
 	private final URLStreamHandler jarHandler;
 	private final ClassLoader loader;
+	private final Map<String, File> verifiedJars;
 
 	PreferredPermissionsPrivilegedAction(
 		URL[] urls,
 		URLStreamHandler jarHandler,
-		ClassLoader loader) 
+		ClassLoader loader,
+		Map<String, File> verifiedJars)
 	{
 	    this.urls = urls;
 	    this.jarHandler = jarHandler;
 	    this.loader = loader;
+	    this.verifiedJars = verifiedJars;
 	}
 
 	@Override
@@ -1590,7 +1715,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    InputStream in = null;
 	    for (int i = 0, l = urls.length; i < l; i++) {
 		try {
-		    in = getPreferredInputStream(urls[i], resource, jarHandler);
+		    in = getPreferredInputStream(urls[i], resource, jarHandler, verifiedJars);
 		    if (in != null) {
 			BufferedReader reader = new BufferedReader(
 				    new InputStreamReader(in, "UTF-8"));
@@ -1629,10 +1754,13 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
         
         private final URL firstURL;
 	private final URLStreamHandler jarHandler;
-        
-        PreferredResourcesPrivilegedExceptionAction(URL first, URLStreamHandler jarHandler){
+	private final Map<String, File> verifiedJars;
+
+        PreferredResourcesPrivilegedExceptionAction(URL first, URLStreamHandler jarHandler,
+                Map<String, File> verifiedJars){
             firstURL = first;
 	    this.jarHandler = jarHandler;
+	    this.verifiedJars = verifiedJars;
         }
 
         @Override
@@ -1640,7 +1768,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
             PreferredResources pref = null;
             InputStream prefIn = null;
             try {
-                prefIn = getPreferredInputStream(firstURL, PREF_NAME, jarHandler);
+                prefIn = getPreferredInputStream(firstURL, PREF_NAME, jarHandler, verifiedJars);
                 if (prefIn != null) pref = new PreferredResources(prefIn);
             } catch (IOException ex) {
                 Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.CONFIG, "Unable to access preferred resources", ex);

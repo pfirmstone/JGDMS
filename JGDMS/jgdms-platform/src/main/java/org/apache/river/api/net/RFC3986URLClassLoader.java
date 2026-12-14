@@ -467,7 +467,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             this.jf = jf;
             this.prefixName = prefixName;
             final JarEntry je = jf.getJarEntry("META-INF/INDEX.LIST"); //$NON-NLS-1$
-            this.index = (je == null ? null : IndexFile.readIndexFile(jf, je, url));
+            this.index = (je == null || !loader.followsEmbeddedJarReferences()
+                    ? null : IndexFile.readIndexFile(jf, je, url));
         }
 
         public URLJarHandler(URL url, URL jarURL, JarFile jf, String prefixName, IndexFile index, RFC3986URLClassLoader loader) {
@@ -682,10 +683,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 URL jarURL = ((JarURLConnection) url
                         .openConnection()).getJarFileURL();
-                JarURLConnection juc = (JarURLConnection) new URL(
-                        "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                        jarURL.toExternalForm() + "!/").openConnection(); //$NON-NLS-1$
-                JarFile jfile = juc.getJarFile();
+                JarFile jfile = loader.openJarFile(jarURL);
                 URLJarHandler jarH = new URLJarHandler(url, jarURL, jfile, prfixName, loader);
                 // TODO : to think what we should do with indexes & manifest.class file here
                 return jarH;
@@ -1414,6 +1412,40 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         return new URLFileHandler(url, this);
     }
 
+    /**
+     * Opens the jar that {@code jarFileURL} names, for the handler that serves
+     * its classes and resources.  The default fetches it through the JDK's
+     * {@code jar:} URL connection, which downloads it on its own, apart from any
+     * earlier read of the same URL.  A subclass that has already verified the
+     * bytes of a jar overrides this to open exactly those bytes, so that what is
+     * loaded is what was verified (CL-ATOMICDER-0015).
+     *
+     * @param jarFileURL the URL of the jar file itself, without the
+     *        {@code jar:} prefix or the {@code !/} suffix
+     * @return the opened jar, never {@code null}
+     * @throws IOException if the jar cannot be opened
+     */
+    protected JarFile openJarFile(URL jarFileURL) throws IOException {
+        JarURLConnection juc = (JarURLConnection) new URL(
+                "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
+                jarFileURL.toExternalForm() + "!/").openConnection(); //$NON-NLS-1$
+        return juc.getJarFile();
+    }
+
+    /**
+     * Whether this loader adds to its search path the jars that a loaded jar
+     * names itself: through the {@code Class-Path} manifest attribute and the
+     * {@code META-INF/INDEX.LIST} entry.  The default is {@code true}.  A
+     * loader whose search path was verified up front returns {@code false}: a
+     * jar named only by another jar's manifest has no verdict
+     * (CL-ATOMICDER-0013).
+     *
+     * @return {@code true} to follow the references
+     */
+    protected boolean followsEmbeddedJarReferences() {
+        return true;
+    }
+
     private URLHandler createURLJarHandler(URL url) {
         String prefixName;
         String file = url.getFile();
@@ -1431,13 +1463,10 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         try {
             URL jarURL = ((JarURLConnection) url
                     .openConnection()).getJarFileURL();
-            JarURLConnection juc = (JarURLConnection) new URL(
-                    "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                    jarURL.toExternalForm() + "!/").openConnection(); //$NON-NLS-1$
-            JarFile jf = juc.getJarFile();
+            JarFile jf = openJarFile(jarURL);
             URLJarHandler jarH = new URLJarHandler(url, jarURL, jf, prefixName, this);
 
-            if (jarH.getIndex() == null) {
+            if (jarH.getIndex() == null && followsEmbeddedJarReferences()) {
                 try {
                     Manifest manifest = jf.getManifest();
                     if (manifest != null) {
