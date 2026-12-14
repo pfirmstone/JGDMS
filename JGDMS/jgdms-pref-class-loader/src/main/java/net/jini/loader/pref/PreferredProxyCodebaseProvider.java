@@ -2591,14 +2591,13 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                             }
                         }
                 );
-                ClassLoader existed = CACHE.putIfAbsent(loaderKey, loader);
-                if (existed != null) {
-                    // Another thread built the loader first: ours was never used,
-                    // so its verified copies are not needed.
-                    loader = existed;
-                    if (verified != null) verified.discard();
-                    verified = null;
-                }
+                // The loader is marked BEFORE it is published in CACHE, and only
+                // the loader THIS call built is marked verified (Fable review
+                // 2026-12-14).  Marked after publication, another thread could take
+                // an INCONCLUSIVE loader from CACHE while it was still unmarked, and
+                // a refusal to mark (no RuntimePermission under a SecurityManager)
+                // left a published loader whose verified copies the finally block
+                // then deleted.
                 if (inconclusiveVerdictSeen) {
                     Security.markInconclusiveProxyClassLoader(loader);
                 } else if (vr != null) {
@@ -2613,6 +2612,22 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                             return null;
                         }
                     });
+                }
+                ClassLoader existed = CACHE.putIfAbsent(loaderKey, loader);
+                if (existed != null) {
+                    // Another thread built the loader first: ours was never used,
+                    // so its verified copies are not needed.  The loader that won
+                    // serves the bytes ITS builder fetched, which this call never
+                    // hashed (that builder may have seen no registry at all), so a
+                    // COMPLIANT result here says nothing about it and it is NOT
+                    // marked verified.  An INCONCLUSIVE result is passed on: that
+                    // direction only restricts.
+                    loader = existed;
+                    if (verified != null) verified.discard();
+                    verified = null;
+                    if (inconclusiveVerdictSeen) {
+                        Security.markInconclusiveProxyClassLoader(loader);
+                    }
                 }
                 success = true;
             } finally {

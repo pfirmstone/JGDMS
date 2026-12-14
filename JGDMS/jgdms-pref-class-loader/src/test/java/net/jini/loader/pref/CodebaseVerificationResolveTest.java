@@ -50,6 +50,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -273,6 +274,14 @@ public class CodebaseVerificationResolveTest {
                 CodebaseVerificationResolveTest.class.getClassLoader(), null, context);
     }
 
+    /** resolve() for a given bootstrap proxy, so two calls can share one loader cache key. */
+    private static Object resolveWith(CodebaseAccessor bootstrap) throws Exception {
+        Collection context = new ArrayList();
+        return new PreferredProxyCodebaseProvider().resolve(bootstrap,
+                new MarshalledInstance("service"),
+                CodebaseVerificationResolveTest.class.getClassLoader(), null, context);
+    }
+
     /** The loader resolve() built for the codebase whose first URL is {@code firstUrl}. */
     private static ClassLoader loaderFor(String firstUrl) {
         for (ClassLoader loader : PreferredProxyCodebaseProvider.CACHE.values()) {
@@ -481,6 +490,101 @@ public class CodebaseVerificationResolveTest {
         assertEquals("service", resolve(url));
         Class<?> marker = loaderFor(url).loadClass("p.Marker");
         assertEquals("not verified", verifiedCheck(marker, url));
+    }
+
+    /**
+     * Two resolve() calls build a loader for one codebase at once.  The first
+     * saw no registry (the boot window) and wins the loader cache with a loader
+     * that downloads its own jar; the second verified the codebase COMPLIANT
+     * and finds the first one's loader already cached.  Its COMPLIANT result is
+     * about bytes that loader does not serve, so the cached loader must stay
+     * unmarked.  The race is made deterministic: the registry stub runs the
+     * no-registry resolve() while the verifying one waits for its verdict.
+     * Before the fix (Fable review 2026-12-14) the verifying call marked the
+     * other builder's loader verified.
+     */
+    @Test
+    public void aCompliantResultDoesNotMarkALoaderAnotherCallBuiltUnverified() throws Exception {
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        final String url = server.url("/app.jar");
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        final VerdictRegistry answering = registry();
+        final AtomicBoolean raced = new AtomicBoolean();
+        // ONE bootstrap proxy for both calls: the loader cache key includes the
+        // proxy's invocation handler, so two proxies would get two cache
+        // entries and the second call would never meet the first one's loader.
+        final CodebaseAccessor bootstrap = accessor(url);
+        VerdictRegistry racing = (VerdictRegistry) Proxy.newProxyInstance(
+                VerdictRegistry.class.getClassLoader(),
+                new Class<?>[]{ VerdictRegistry.class },
+                new InvocationHandler() {
+                    public Object invoke(Object proxy, Method method, Object[] args)
+                            throws Throwable {
+                        if (!"getVerdictByHash".equals(method.getName())) {
+                            throw new UnsupportedOperationException(method.getName());
+                        }
+                        if (raced.compareAndSet(false, true)) {
+                            VerdictRegistryHolder.set(null);
+                            try {
+                                assertEquals("service", resolveWith(bootstrap));
+                            } finally {
+                                VerdictRegistryHolder.set((VerdictRegistry) proxy);
+                            }
+                        }
+                        return answering.getVerdictByHash((String) args[0]);
+                    }
+                });
+        VerdictRegistryHolder.set(racing);
+
+        assertEquals("service", resolveWith(bootstrap));
+
+        assertTrue("control: the no-registry resolve() ran inside the verifying one", raced.get());
+        int cached = 0;
+        for (ClassLoader l : PreferredProxyCodebaseProvider.CACHE.values()) {
+            if (l instanceof PreferredClassLoader) {
+                URL[] urls = ((PreferredClassLoader) l).getURLs();
+                if (urls.length > 0 && urls[0].toString().equals(url)) {
+                    cached++;
+                }
+            }
+        }
+        assertEquals("control: both calls met in ONE cache entry", 1, cached);
+        Class<?> marker = loaderFor(url).loadClass("p.Marker");
+        assertEquals("the cached loader was built with no verdict check",
+                "not verified", verifiedCheck(marker, url));
+    }
+
+    /**
+     * A verified jar's manifest Class-Path names a DIRECTORY.  A directory is
+     * searched class by class over the network and has no jar to open, so the
+     * "no verified copy" refusal in openJarFile never sees it: only not
+     * following the Class-Path keeps it out.  The jar-valued Class-Path test
+     * above passes whether or not the Class-Path is followed (mutant M16 of the
+     * Fable review 2026-12-14 survived it); this one does not.
+     */
+    @Test
+    public void aDirectoryNamedByTheManifestClassPathIsNotSearched() throws Exception {
+        byte[] app = jar("a", manifestWithClassPath("extra/"), null);
+        byte[] extraClass = Files.readAllBytes(
+                new File(classesDir, "e/p2/Extra2.class").toPath());
+        server.serve("/app.jar", app);
+        server.serve("/extra/p2/Extra2.class", extraClass);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+
+        assertEquals("service", resolve(url));
+        ClassLoader loader = loaderFor(url);
+        assertNotNull(loader);
+        assertEquals("A", origin(loader));
+        try {
+            loader.loadClass("p2.Extra2");
+            fail("p2.Extra2 comes from a directory no verdict covers, and must not load");
+        } catch (ClassNotFoundException expected) {
+            // refused
+        }
+        assertEquals("the directory was never searched",
+                0, server.gets("/extra/p2/Extra2.class"));
     }
 
     // ------------------------------------------------------------------
