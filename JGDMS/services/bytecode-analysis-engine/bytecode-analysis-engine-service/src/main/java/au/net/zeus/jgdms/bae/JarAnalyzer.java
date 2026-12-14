@@ -20,19 +20,13 @@ package au.net.zeus.jgdms.bae;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.security.AccessController;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
-import java.security.PrivilegedAction;
-import java.security.PrivilegedActionException;
-import java.security.PrivilegedExceptionAction;
 import java.security.Signature;
 import java.security.SignatureException;
 import java.util.ArrayList;
@@ -48,6 +42,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import org.apache.river.api.net.PrivateJarCopy;
 import au.net.zeus.jgdms.api.codebase.AnalysisException;
 import au.net.zeus.jgdms.api.codebase.AnalysisRequest;
 import au.net.zeus.jgdms.api.codebase.AtomicSerialVerdict;
@@ -218,9 +213,9 @@ final class JarAnalyzer {
         // directory the loader uses, which needs a file: java.util.zip.ZipFile
         // has no in-memory form.
         try {
-            final File jarFile = writeTempJar(jarBytes);
+            final PrivateJarCopy copy = PrivateJarCopy.create(jarBytes, "jgdms-bae-", false);
             try {
-                ZipFile zip = openZip(jarFile);
+                ZipFile zip = copy.jarFile();
                 CapCounters counters = new CapCounters();
                 Set<String> declaredClassNames = new HashSet<String>();
                 try {
@@ -295,7 +290,7 @@ final class JarAnalyzer {
                     zip.close();
                 }
             } finally {
-                deleteTempJar(jarFile);
+                copy.close();
             }
         } catch (CapExceededException e) {
             throw new AnalysisException(
@@ -537,62 +532,6 @@ final class JarAnalyzer {
             }
         }
         return capture ? buf.toByteArray() : null;
-    }
-
-    /**
-     * Writes the jar under analysis to a new temporary file, readable by this
-     * process only where the platform allows it.  The engine needs write
-     * access to {@code java.io.tmpdir} for this; with none, the analysis fails
-     * and no verdict is issued.  doPrivileged: the file is the engine's own.
-     */
-    private static File writeTempJar(final byte[] jarBytes) throws IOException {
-        try {
-            return AccessController.doPrivileged(new PrivilegedExceptionAction<File>() {
-                @Override
-                public File run() throws IOException {
-                    File file = Files.createTempFile("jgdms-bae-", ".jar").toFile();
-                    boolean written = false;
-                    try {
-                        Files.write(file.toPath(), jarBytes);
-                        written = true;
-                    } finally {
-                        if (!written && !file.delete()) {
-                            file.deleteOnExit();
-                        }
-                    }
-                    return file;
-                }
-            });
-        } catch (PrivilegedActionException e) {
-            throw (IOException) e.getException();
-        }
-    }
-
-    /** Opens the temporary jar through its central directory, as the class loader's JarFile does. */
-    private static ZipFile openZip(final File jarFile) throws IOException {
-        try {
-            return AccessController.doPrivileged(new PrivilegedExceptionAction<ZipFile>() {
-                @Override
-                public ZipFile run() throws IOException {
-                    return new ZipFile(jarFile);
-                }
-            });
-        } catch (PrivilegedActionException e) {
-            throw (IOException) e.getException();
-        }
-    }
-
-    /** Removes the temporary jar; at JVM exit if it cannot be removed now. */
-    private static void deleteTempJar(final File jarFile) {
-        AccessController.doPrivileged(new PrivilegedAction<Void>() {
-            @Override
-            public Void run() {
-                if (!jarFile.delete() && jarFile.exists()) {
-                    jarFile.deleteOnExit();
-                }
-                return null;
-            }
-        });
     }
 
     /**

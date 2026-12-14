@@ -713,7 +713,7 @@ public class JarAnalyzerTest {
      * The class has no fields, no methods other than an implicit default
      * constructor supplied by the JVM, and no {@code <clinit>}.
      */
-    private static byte[] minimalClassBytes() {
+    static byte[] minimalClassBytes() {
         ClassWriter cw = new ClassWriter(0);
         cw.visit(Opcodes.V11,
                  Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
@@ -743,7 +743,7 @@ public class JarAnalyzerTest {
      *                           {@code null} to omit the entry
      * @return raw JAR bytes
      */
-    private static byte[] buildJar(byte[] classBytes, String permissionsContent)
+    static byte[] buildJar(byte[] classBytes, String permissionsContent)
             throws IOException {
         return buildJar(classBytes,
                 "au/net/zeus/jgdms/bae/test/MinimalClass.class",
@@ -836,5 +836,71 @@ public class JarAnalyzerTest {
         mv.visitEnd();
         cw.visitEnd();
         return cw.toByteArray();
+    }
+
+    // =========================================================================
+    // R3: the jar is written to a private directory by the shared helper
+    // =========================================================================
+
+    /** Entries of java.io.tmpdir that the engine's copy would leave. */
+    private static List<String> engineCopies() {
+        String[] names = new File(System.getProperty("java.io.tmpdir")).list();
+        List<String> found = new ArrayList<String>();
+        if (names != null) {
+            for (String name : names) {
+                if (name.startsWith("jgdms-bae-")) found.add(name);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Analysis needs a file (the loader reads the central directory, see
+     * {@link JarAnalyzer#analyze}); the engine writes it through
+     * {@code PrivateJarCopy}, whose own domain holds the file permissions
+     * (Fable review 2026-12-14, R3).  The child denies every
+     * {@code FilePermission} to the engine's domain and to the test's, so this
+     * fails if the engine touches the temporary directory itself.  Nothing is
+     * left behind.  Runtime tier: moderate (one JVM start).
+     */
+    @Test
+    public void theEngineNeedsNoFilePermissionToAnalyseAJarUnderASecurityManager() throws Exception {
+        List<String> before = engineCopies();
+        String output = ForkedJvm.run(SmChild.class.getName());
+        org.junit.Assert.assertTrue(output, output.contains("OK"));
+        List<String> after = engineCopies();
+        after.removeAll(before);
+        org.junit.Assert.assertTrue(new StringBuilder("no copy of the jar is left behind: ")
+                .append(after).toString(), after.isEmpty());
+    }
+
+    /** Analyses a jar with a SecurityManager whose Policy denies FilePermission to the engine and test domains. */
+    public static final class SmChild {
+        public static void main(String[] args) throws Exception {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(1024);
+            final JarAnalyzer analyzer = new JarAnalyzer(kpg.generateKeyPair().getPrivate(), SIG_ALGORITHM);
+            byte[] jarBytes = buildJar(minimalClassBytes(), null);
+            final String engine = JarAnalyzer.class.getProtectionDomain().getCodeSource().getLocation().toString();
+            final String tests = SmChild.class.getProtectionDomain().getCodeSource().getLocation().toString();
+            java.security.Policy.setPolicy(new java.security.Policy() {
+                @Override
+                public boolean implies(java.security.ProtectionDomain domain, java.security.Permission permission) {
+                    java.security.CodeSource source = domain.getCodeSource();
+                    String where = source == null || source.getLocation() == null
+                            ? "" : source.getLocation().toString();
+                    boolean denied = where.equals(engine) || where.equals(tests);
+                    return !(denied && permission instanceof java.io.FilePermission);
+                }
+            });
+            System.setSecurityManager(new SecurityManager());
+            JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jarBytes, HASH, null));
+            if (report.getResults().isEmpty()) {
+                System.out.println("FAIL no class was analysed");
+                System.exit(1);
+            }
+            System.out.println("OK");
+            System.exit(0);
+        }
     }
 }
