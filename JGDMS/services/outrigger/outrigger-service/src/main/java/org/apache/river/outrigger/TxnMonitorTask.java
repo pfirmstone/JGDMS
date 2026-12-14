@@ -461,6 +461,16 @@ class TxnMonitorTask extends RetryTask
 		 * transaction.
 		 */
 		synchronized (txn) {
+		    /* abort() waits for the operations under the
+		     * transaction, and waiting releases this monitor, so
+		     * a prepare from the manager could get in between
+		     * the check and the abort. Wait first, then read the
+		     * state: with no operation left, abort() keeps the
+		     * monitor throughout.
+		     */
+		    if (txn.getState() == ACTIVE)
+			txn.makeInactive();
+
 		    switch (txn.getState()) {
 		      case ACTIVE:
 			// Safe to abort, give up
@@ -494,6 +504,7 @@ class TxnMonitorTask extends RetryTask
 			return false;
 	 	      case ABORTED:
 		      case COMMITTED:
+		      case NOTCHANGED:
 			// done
 			return true;
 		      default:
