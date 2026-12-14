@@ -244,8 +244,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 // Add mappings from resource to jar file
                 String parentURLString = getParentURL(url).toExternalForm();
-                String prefix = "jar:" //$NON-NLS-1$
-                        + parentURLString + "/"; //$NON-NLS-1$
+                String prefix = new StringBuilder("jar:") //$NON-NLS-1$
+                        .append(parentURLString).append("/").toString(); //$NON-NLS-1$
                 is = jf.getInputStream(indexEntry);
                 in = new BufferedReader(new InputStreamReader(is, "UTF8"));
                 HashMap<String, List<URL>> pre_map = new HashMap<String, List<URL>>();
@@ -258,7 +258,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     if (line == null) {
                         break;
                     }
-                    URL jar = new URL(prefix + line + "!/"); //$NON-NLS-1$
+                    URL jar = new URL(new StringBuilder().append(prefix).append(line).append("!/").toString()); //$NON-NLS-1$
                     while (true) {
                         line = in.readLine();
                         if (line == null) {
@@ -308,7 +308,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             String parentFile = new File(file).getParent();
             parentFile = parentFile.replace(File.separatorChar, '/');
             if (parentFile.charAt(0) != '/') {
-                parentFile = "/" + parentFile; //$NON-NLS-1$
+                parentFile = new StringBuilder("/").append(parentFile).toString(); //$NON-NLS-1$
             }
             URL parentURL = new URL(fileURL.getProtocol(), fileURL
                     .getHost(), fileURL.getPort(), parentFile);
@@ -438,8 +438,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
 
         URL targetURL(URL base, String name) {
             try {
-                String file = base.getFile() + URIEncoderDecoder.quoteIllegal(name,
-                        "/@" + Uri.someLegal);
+                String file = new StringBuilder().append(base.getFile()).append(URIEncoderDecoder.quoteIllegal(name,
+                        new StringBuilder("/@").append(Uri.someLegal).toString())).toString();
 
                 return new URL(base.getProtocol(), base.getHost(), base.getPort(),
                         file, null);
@@ -582,7 +582,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 } else {
                     boolean exception = packageObj.isSealed();
                     if (manifest != null) {
-                        if (loader.isSealed(manifest, packageName + "/")) {
+                        if (loader.isSealed(manifest, new StringBuilder().append(packageName).append("/").toString())) {
                             exception = !packageObj
                                     .isSealed(codeSourceUrl);
                         }
@@ -644,7 +644,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 key = Uri.urlToUri(url);
             } catch (URISyntaxException ex) {
-                logger.log(Level.WARNING, "Unable to create Uri from URL" + url.toString(), ex);
+                logger.log(Level.WARNING, new StringBuilder("Unable to create Uri from URL").append(url.toString()).toString(), ex);
             }
             synchronized (subHandlers){
                 URLHandler sub = subHandlers.get(key);
@@ -1295,11 +1295,11 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         }
         if (factory == null) {
             return new URL("jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                    -1, url.toString() + "!/"); //$NON-NLS-1$
+                    -1, new StringBuilder().append(url.toString()).append("!/").toString()); //$NON-NLS-1$
         }
         // use jar protocol as the stream handler protocol
         return new URL("jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                -1, url.toString() + "!/", //$NON-NLS-1$
+                -1, new StringBuilder().append(url.toString()).append("!/").toString(), //$NON-NLS-1$
                 factory.createURLStreamHandler("jar"));//$NON-NLS-1$
     }
 
@@ -1383,7 +1383,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 candidateKey = Uri.urlToUri(nextCandidate);
             } catch (URISyntaxException ex) {
-                logger.log(Level.WARNING, "Unable to parse URL" + nextCandidate.toString(), ex);
+                logger.log(Level.WARNING, new StringBuilder("Unable to parse URL").append(nextCandidate.toString()).toString(), ex);
             }
             if (!handlerMap.containsKey(candidateKey)) {
                 URLHandler result;
@@ -1428,7 +1428,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
     protected JarFile openJarFile(URL jarFileURL) throws IOException {
         JarURLConnection juc = (JarURLConnection) new URL(
                 "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                jarFileURL.toExternalForm() + "!/").openConnection(); //$NON-NLS-1$
+                new StringBuilder().append(jarFileURL.toExternalForm()).append("!/").toString()).openConnection(); //$NON-NLS-1$
         return juc.getJarFile();
     }
 
@@ -1504,7 +1504,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
     protected Package definePackage(String packageName, Manifest manifest,
                                     URL url) throws IllegalArgumentException {
         Attributes mainAttributes = manifest.getMainAttributes();
-        String dirName = packageName.replace('.', '/') + "/"; //$NON-NLS-1$
+        String dirName = new StringBuilder().append(packageName.replace('.', '/')).append("/").toString(); //$NON-NLS-1$
         Attributes packageAttributes = manifest.getAttributes(dirName);
         boolean noEntry = false;
         if (packageAttributes == null) {

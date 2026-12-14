@@ -191,7 +191,7 @@ public final class AnalysisRequest {
                 }
                 total += n;
                 if (total > MAX_UNPACKED_SIZE)
-                    throw new IOException("inflated size exceeds " + MAX_UNPACKED_SIZE + " bytes");
+                    throw new IOException(new StringBuilder("inflated size exceeds ").append(MAX_UNPACKED_SIZE).append(" bytes").toString());
                 baos.write(buf, 0, n);
             }
         } finally {
@@ -256,7 +256,7 @@ public final class AnalysisRequest {
             jarBytes = unpackJar(packedJarBytes);
         } catch (IOException e) {
             throw new InvalidObjectException(
-                    "packedJarBytes could not be decompressed: " + e.getMessage());
+                    new StringBuilder("packedJarBytes could not be decompressed: ").append(e.getMessage()).toString());
         }
         if (jarBytes.length == 0)
             throw new InvalidObjectException("jarBytes must not be empty after decompression");
@@ -281,7 +281,7 @@ public final class AnalysisRequest {
                 new Uri(uriStr);
             } catch (URISyntaxException e) {
                 throw new InvalidObjectException(
-                        "originalUri is not a valid RFC3986 URI: " + e.getMessage());
+                        new StringBuilder("originalUri is not a valid RFC3986 URI: ").append(e.getMessage()).toString());
             }
         }
         int maxBfsDepth = arg.get(MAX_BFS_DEPTH, DEFAULT_MAX_BFS_DEPTH);
@@ -289,7 +289,7 @@ public final class AnalysisRequest {
             throw new InvalidObjectException("maxBfsDepth must be positive");
         if (maxBfsDepth > MAX_MAX_BFS_DEPTH)
             throw new InvalidObjectException(
-                    "maxBfsDepth must not exceed " + MAX_MAX_BFS_DEPTH);
+                    new StringBuilder("maxBfsDepth must not exceed ").append(MAX_MAX_BFS_DEPTH).toString());
         return jarBytes;
     }
 
@@ -375,7 +375,7 @@ public final class AnalysisRequest {
                 originalUriCache = new Uri(originalUri);
             } catch (URISyntaxException e) {
                 throw new InvalidObjectException(
-                        "originalUri is not a valid RFC3986 URI: " + e.getMessage());
+                        new StringBuilder("originalUri is not a valid RFC3986 URI: ").append(e.getMessage()).toString());
             }
         } else {
             originalUriCache = null;
@@ -411,7 +411,7 @@ public final class AnalysisRequest {
         // at both sites to actually bound the BFS.
         if (maxBfsDepth > MAX_MAX_BFS_DEPTH)
             throw new IllegalArgumentException(
-                    "maxBfsDepth must not exceed " + MAX_MAX_BFS_DEPTH);
+                    new StringBuilder("maxBfsDepth must not exceed ").append(MAX_MAX_BFS_DEPTH).toString());
 
         this.jarBytes         = jarBytes.clone();
         this.packedJarBytes   = packJar(this.jarBytes);
@@ -483,9 +483,9 @@ public final class AnalysisRequest {
 
     @Override
     public String toString() {
-        return "AnalysisRequest{contentHash='" + contentHash
-                + "', jarBytes.length=" + jarBytes.length
-                + ", originalUri=" + originalUri
-                + ", maxBfsDepth=" + maxBfsDepth + '}';
+        return new StringBuilder("AnalysisRequest{contentHash='").append(contentHash)
+                .append("', jarBytes.length=").append(jarBytes.length)
+                .append(", originalUri=").append(originalUri)
+                .append(", maxBfsDepth=").append(maxBfsDepth).append('}').toString();
     }
 }

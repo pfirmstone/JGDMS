@@ -221,7 +221,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
     // AtomicSerial GetArg constructor descriptor
     private static final String GET_ARG_CTOR_DESC =
-            "(" + GET_ARG_TYPE_DESC + ")V";
+            "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)V";
 
     // Serializable internal name
     private static final String SERIALIZABLE_INTERNAL =
@@ -401,7 +401,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         // constructor.  COMPLIANT's own javadoc requires both.
         if ("serialize".equals(name)
                 && classInternalName != null
-                && ("(" + PUT_ARG_TYPE_DESC + "L" + classInternalName + ";)V").equals(descriptor)
+                && (new StringBuilder("(").append(PUT_ARG_TYPE_DESC).append("L").append(classInternalName).append(";)V").toString()).equals(descriptor)
                 && (access & Opcodes.ACC_STATIC) != 0
                 && (access & Opcodes.ACC_PUBLIC) != 0) {
             hasSerializeMethod = true;
@@ -420,7 +420,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             int trackedSlot = staticGetArgParamSlot(descriptor);
             if (trackedSlot >= 0) {
                 CheckMethodAnalyzer cma = new CheckMethodAnalyzer(ASM_API, trackedSlot, false);
-                checkMethodAnalyzers.put(name + "\0" + descriptor, cma);
+                checkMethodAnalyzers.put(new StringBuilder().append(name).append("\0").append(descriptor).toString(), cma);
                 return cma;
             }
         }
@@ -746,7 +746,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             // constructor's body.
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             if (opcode == Opcodes.INVOKESTATIC && descriptor.contains(GET_ARG_TYPE_DESC)) {
-                preSuperCandidateKeys.add(name + "\0" + descriptor);
+                preSuperCandidateKeys.add(new StringBuilder().append(name).append("\0").append(descriptor).toString());
             }
             if (lastInitCallWasTerminal) {
                 // The terminal call itself is handled by the shared
@@ -932,8 +932,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
         // JVM descriptor of GetArg.validateInvariants
         private static final String VALIDATE_INVARIANTS_DESC =
-                "([Ljava/lang/String;[Ljava/lang/Class;[Z)" +
-                "Lorg/apache/river/api/io/AtomicSerial$GetArg;";
+                "([Ljava/lang/String;[Ljava/lang/Class;[Z)Lorg/apache/river/api/io/AtomicSerial$GetArg;";
 
         /** Local slot holding the {@code GetArg}-typed value this analyser
          *  is tracking reads/receivers against. */

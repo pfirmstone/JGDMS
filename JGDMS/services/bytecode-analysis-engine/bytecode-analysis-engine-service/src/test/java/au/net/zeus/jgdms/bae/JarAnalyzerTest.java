@@ -123,8 +123,7 @@ public class JarAnalyzerTest {
     public void testDeclaredPermissions_TwoLines()
             throws IOException, AnalysisException {
         String content =
-                "permission java.awt.AWTPermission \"showWindowWithoutWarningBanner\";\n"
-                + "permission java.net.SocketPermission \"db.internal:5432\", \"connect\";\n";
+                "permission java.awt.AWTPermission \"showWindowWithoutWarningBanner\";\npermission java.net.SocketPermission \"db.internal:5432\", \"connect\";\n";
         byte[] jarBytes = buildJar(minimalClassBytes(), content);
         JarAnalysisReport report = analyzer.analyze(
                 new AnalysisRequest(jarBytes, HASH, null));
@@ -150,12 +149,7 @@ public class JarAnalyzerTest {
     public void testDeclaredPermissions_BlankAndCommentLinesFiltered()
             throws IOException, AnalysisException {
         String content =
-                "# This is a comment\n"
-                + "\n"
-                + "   \n"
-                + "permission javax.security.auth.AuthPermission \"getSubject\";\n"
-                + "# another comment\n"
-                + "permission java.lang.RuntimePermission \"createVirtualThread\";\n";
+                "# This is a comment\n\n   \npermission javax.security.auth.AuthPermission \"getSubject\";\n# another comment\npermission java.lang.RuntimePermission \"createVirtualThread\";\n";
         byte[] jarBytes = buildJar(minimalClassBytes(), content);
         JarAnalysisReport report = analyzer.analyze(
                 new AnalysisRequest(jarBytes, HASH, null));
@@ -491,7 +485,7 @@ public class JarAnalyzerTest {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (JarOutputStream jos = new JarOutputStream(baos)) {
             for (int i = 0; i < count; i++) {
-                JarEntry entry = new JarEntry("e" + i + ".txt");
+                JarEntry entry = new JarEntry(new StringBuilder("e").append(i).append(".txt").toString());
                 jos.putNextEntry(entry);
                 jos.closeEntry();
             }

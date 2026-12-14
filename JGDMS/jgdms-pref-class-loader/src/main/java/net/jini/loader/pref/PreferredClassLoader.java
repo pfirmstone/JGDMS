@@ -940,8 +940,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
                 // NullPointerException is thrown instead of MalformedURLException
                 // Case is the same as above, we have no definite answer on
                 // whether the JAR file and therefore the PREFERRED.LIST exists.
-                System.err.println("NPE thrown while trying to open connection :" +
-                        baseURL);
+                System.err.println(new StringBuilder("NPE thrown while trying to open connection :").append(
+                        baseURL).toString());
                 e.printStackTrace(System.err);
             }
 
@@ -965,14 +965,14 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      **/
     private static URL getBaseJarURL(final URL url, final URLStreamHandler jarHandler) throws MalformedURLException {
 	if (jarHandler == null) {
-	    return new URL("jar", "", -1, url + "!/");
+	    return new URL("jar", "", -1, new StringBuilder().append(url).append("!/").toString());
 	} else {
 	    try {
 		return AccessController.doPrivileged(
 		    new PrivilegedExceptionAction<URL>() {
 			@Override
 			public URL run() throws MalformedURLException {
-			    return new URL("jar", "", -1, url + "!/",
+			    return new URL("jar", "", -1, new StringBuilder().append(url).append("!/").toString(),
 					   jarHandler);
 			}
 		    });
@@ -1039,9 +1039,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 		    break;
 		default:
 		    /* indefinite response code */
-		    throw new IOException("Indefinite http response for " +
-			"preferred list request:" +
-			hconn.getResponseMessage());
+		    throw new IOException(new StringBuilder("Indefinite http response for preferred list request:").append(
+			hconn.getResponseMessage()).toString());
 		}
 	    }
         } catch (RuntimeException e){
@@ -1149,7 +1148,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	String resourceName = name;
 	if (isClass) {
 	    /* class name -> resource name */
-	    resourceName = name.replace('.', '/') + ".class";
+	    resourceName = new StringBuilder().append(name.replace('.', '/')).append(".class").toString();
 	}
 
 	/*
@@ -1190,8 +1189,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    resourcePreferred =
 		findResourceUpdateState(name, resourceName);
 	    if (!resourcePreferred) {
-		throw new IOException("no resource found for " +
-				      "complete preferred name");
+		throw new IOException("no resource found for complete preferred name");
 	    }
 	    break;
 
@@ -1282,11 +1280,11 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    try {
 		preferred = isPreferredResource(name, true);
 	    } catch (IOException e) {
-		throw new ClassNotFoundException(name +
-		    " (could not determine preferred setting; " +
+		throw new ClassNotFoundException(new StringBuilder().append(name).append(
+		    " (could not determine preferred setting; ").append(
 		    (firstURL != null ?
-		     "first URL: \"" + firstURL + "\"" : "no URLs") +
-		    ")", e);
+		     new StringBuilder("first URL: \"").append(firstURL).append("\"").toString() : "no URLs")).append(
+		    ")").toString(), e);
 	    }
 	    if (preferred) {
                 synchronized (this){
@@ -1500,8 +1498,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 
 		if (!pd.implies(DOWNLOAD_PERMISSION)) {
 		    throw new SecurityException(
-			"CodeSource not permitted to define class: " +
-			codeSource);
+			new StringBuilder("CodeSource not permitted to define class: ").append(
+			codeSource).toString());
 		}
 	    }
 	}
@@ -1514,7 +1512,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      **/
     @Override
     public String toString() {
-	return super.toString() + "[\"" + exportAnnotation + "\"]";
+	return new StringBuilder().append(super.toString()).append("[\"").append(exportAnnotation).append("\"]").toString();
     }
 
     /**
@@ -1734,7 +1732,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 			}
 		    }
 		} catch (Exception ex) {
-		    Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.CONFIG, "No advisory permissions: " + urls[i].toString(), ex);
+		    Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.CONFIG, new StringBuilder("No advisory permissions: ").append(urls[i].toString()).toString(), ex);
 		} finally {
 		    if (in != null) {
 			try {

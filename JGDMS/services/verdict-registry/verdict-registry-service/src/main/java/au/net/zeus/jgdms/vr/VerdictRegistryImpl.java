@@ -834,9 +834,7 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                     publishedRv = rv;
                 } else {
                     logger.log(Level.SEVERE,
-                            "NON_COMPLIANT vote recorded for content hash {0} but the verdict"
-                            + " could not be signed; the digest stays condemned and the verdict"
-                            + " is signed on the next report", contentHash);
+                            "NON_COMPLIANT vote recorded for content hash {0} but the verdict could not be signed; the digest stays condemned and the verdict is signed on the next report", contentHash);
                 }
             } else {
                 long safeCount = 0;

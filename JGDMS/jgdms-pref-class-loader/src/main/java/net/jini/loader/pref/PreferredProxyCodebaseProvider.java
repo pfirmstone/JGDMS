@@ -471,10 +471,10 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         }
         if (!(registry instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                    "VerdictRegistry proxy must implement RemoteMethodControl so that "
-                    + "Integrity.YES + ServerAuthentication.YES can be enforced; refusing "
-                    + "to trust an unconstrainable proxy of type "
-                    + registry.getClass().getName());
+                    new StringBuilder("VerdictRegistry proxy must implement RemoteMethodControl so that ")
+                    .append("Integrity.YES + ServerAuthentication.YES can be enforced; refusing ")
+                    .append("to trust an unconstrainable proxy of type ")
+                    .append(registry.getClass().getName()).toString());
         }
         MethodConstraints constraints = REGISTRY_METHOD_CONSTRAINTS;
         if (serverPrincipal != null) {
@@ -487,9 +487,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                             (InvocationConstraint[]) null));
         } else {
             logger.log(Level.WARNING,
-                    "Verdict registry channel is not pinned to a server principal: any "
-                    + "authenticated server can answer, including with a replayed older "
-                    + "signed verdict.  Use setVerdictRegistry(registry, key, alg, principal).");
+                    "Verdict registry channel is not pinned to a server principal: any authenticated server can answer, including with a replayed older signed verdict.  Use setVerdictRegistry(registry, key, alg, principal).");
         }
         return (VerdictRegistry) ((RemoteMethodControl) registry)
                 .setConstraints(constraints);
@@ -666,10 +664,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
     static void warnNoVerdictRegistryOnce(String path) {
         if (NO_REGISTRY_WARNED.compareAndSet(false, true)) {
             logger.log(Level.WARNING,
-                    "No VerdictRegistry is configured: codebase verdict checking is OFF, and"
-                    + " downloaded codebases are loaded WITHOUT a verdict.  This is the opt-out;"
-                    + " call PreferredProxyCodebaseProvider.setVerdictRegistry(...) at start-up"
-                    + " to enable the gate.  First codebase loaded this way: {0}", path);
+                    "No VerdictRegistry is configured: codebase verdict checking is OFF, and downloaded codebases are loaded WITHOUT a verdict.  This is the opt-out; call PreferredProxyCodebaseProvider.setVerdictRegistry(...) at start-up to enable the gate.  First codebase loaded this way: {0}", path);
         }
     }
 
@@ -988,8 +983,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             byte[] der = readAllBytes(new File(path.trim()));
             PublicKey key = decodePublicKey(der, keyAlg);
             logger.log(Level.CONFIG,
-                    "Verdict-registry public key loaded from {0} ({1}); "
-                    + "direct-path inline signature verification ENABLED",
+                    "Verdict-registry public key loaded from {0} ({1}); direct-path inline signature verification ENABLED",
                     new Object[]{path, keyAlg});
             return key;
         } catch (IOException | NoSuchAlgorithmException | InvalidKeySpecException ex) {
@@ -1015,7 +1009,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
     private static byte[] readAllBytes(File f) throws IOException {
         long len = f.length();
         if (len > maxJarBytes) {
-            throw new IOException("Verdict-registry key file too large: " + len + " bytes");
+            throw new IOException(new StringBuilder("Verdict-registry key file too large: ").append(len).append(" bytes").toString());
         }
         try (java.io.InputStream in = new java.io.FileInputStream(f)) {
             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
@@ -1081,7 +1075,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IOException(
-                    "Interrupted while waiting for codebase download slot: " + path, ex);
+                    new StringBuilder("Interrupted while waiting for codebase download slot: ").append(path).toString(), ex);
         }
     }
 
@@ -1175,8 +1169,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         for (int index = 0; index < codebase.length; index++) {
             if (isDirectory(codebase[index])) {
                 logger.log(Level.SEVERE,
-                        "Codebase URL {0} names a directory, so no verdict can bind what it"
-                        + " would load; codebase refused: {1}",
+                        "Codebase URL {0} names a directory, so no verdict can bind what it would load; codebase refused: {1}",
                         new Object[]{codebase[index], path});
                 throw new IOException(new StringBuilder(256)
                         .append("Codebase URL ").append(codebase[index])
@@ -1245,8 +1238,8 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 totalRead += n;
                 if (totalRead > maxJarBytes) {
                     throw new IOException(
-                            "JAR at " + jarUrl + " exceeds maximum allowed size of "
-                            + maxJarBytes + " bytes during hash computation");
+                            new StringBuilder("JAR at ").append(jarUrl).append(" exceeds maximum allowed size of ")
+                            .append(maxJarBytes).append(" bytes during hash computation").toString());
                 }
                 out.write(buf, 0, n);
             }
@@ -1301,12 +1294,11 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     serverDomain);
         } catch (SecurityException e) {
             logger.log(Level.SEVERE,
-                    "Server principal denied BootstrapPermission;"
-                    + " refusing codebase: {0}",
+                    "Server principal denied BootstrapPermission; refusing codebase: {0}",
                     path);
             throw new SecurityException(
-                    "Server principal denied BootstrapPermission;"
-                    + " refusing codebase: " + path);
+                    new StringBuilder("Server principal denied BootstrapPermission;")
+                    .append(" refusing codebase: ").append(path).toString());
         }
     }
 
@@ -1360,9 +1352,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             // Standard JDK: DigestCodeSource unavailable — maintain permissive
             // boot-window behaviour.
             logger.log(Level.WARNING,
-                    "Boot window: VerdictRegistry not set and no SPIFFE principal;"
-                    + " DigestCodeSource unavailable (standard JDK) — proceeding"
-                    + " permissively; codebase: {0}; SHA-256: {1}",
+                    "Boot window: VerdictRegistry not set and no SPIFFE principal; DigestCodeSource unavailable (standard JDK) — proceeding permissively; codebase: {0}; SHA-256: {1}",
                     new Object[]{path, hashLog});
             return;
         }
@@ -1388,15 +1378,12 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             } catch (InvocationTargetException ex) {
                 // IOException / NoSuchAlgorithmException from the constructor.
                 logger.log(Level.WARNING,
-                       "Boot window: DigestCodeSource construction failed for {0};"
-                       + " falling back to URL-based BootstrapPermission check;"
-                       + " cause: {1}",
+                       "Boot window: DigestCodeSource construction failed for {0}; falling back to URL-based BootstrapPermission check; cause: {1}",
                        new Object[]{jarUrl, ex.getCause()});
                 cs = new CodeSource(jarUrl, (java.security.cert.Certificate[]) null);
             } catch (ReflectiveOperationException ex) {
                 logger.log(Level.WARNING,
-                       "Boot window: reflection failure creating DigestCodeSource for {0};"
-                       + " falling back to URL-based check; cause: {1}",
+                       "Boot window: reflection failure creating DigestCodeSource for {0}; falling back to URL-based check; cause: {1}",
                        new Object[]{jarUrl, ex});
                 cs = new CodeSource(jarUrl, (java.security.cert.Certificate[]) null);
             }
@@ -1428,9 +1415,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     Security.checkPermission(bootPerm, plainPd);
                     granted = true;
                     logger.log(Level.WARNING,
-                           "Boot window: JAR {0} permitted by a non-digest"
-                           + " BootstrapPermission grant (digest-scoped grants are"
-                           + " recommended); codebase: {1}; SHA-256: {2}",
+                           "Boot window: JAR {0} permitted by a non-digest BootstrapPermission grant (digest-scoped grants are recommended); codebase: {1}; SHA-256: {2}",
                            new Object[]{jarUrl, path, hashLog});
                 } catch (SecurityException e) {
                     granted = false;
@@ -1438,18 +1423,16 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             }
             if (!granted) {
                 logger.log(Level.SEVERE,
-                       "Boot window: JAR denied BootstrapPermission (digest/URL check);"
-                       + " refusing codebase: {0}; jar: {1}; SHA-256: {2}",
+                       "Boot window: JAR denied BootstrapPermission (digest/URL check); refusing codebase: {0}; jar: {1}; SHA-256: {2}",
                        new Object[]{path, jarUrl, hashLog});
                 throw new SecurityException(
-                       "Boot window: JAR denied BootstrapPermission;"
-                       + " refusing codebase: " + path);
+                       new StringBuilder("Boot window: JAR denied BootstrapPermission;")
+                       .append(" refusing codebase: ").append(path).toString());
             }
         }
 
         logger.log(Level.INFO,
-                "Boot window: all JARs passed BootstrapPermission (digest/URL check);"
-                + " codebase: {0}; SHA-256: {1}",
+                "Boot window: all JARs passed BootstrapPermission (digest/URL check); codebase: {0}; SHA-256: {1}",
                 new Object[]{path, hashLog});
     }
 
@@ -1472,14 +1455,14 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             throws IOException {
         if (codebase.length > maxCodebaseJars) {
             throw new IOException(
-                    "Codebase exceeds maximum JAR count ("
-                    + maxCodebaseJars + "): " + codebase.length + " URLs");
+                    new StringBuilder("Codebase exceeds maximum JAR count (")
+                    .append(maxCodebaseJars).append("): ").append(codebase.length).append(" URLs").toString());
         }
         MessageDigest md;
         try {
             md = MessageDigest.getInstance(algorithm);
         } catch (NoSuchAlgorithmException ex) {
-            throw new IOException(algorithm + " MessageDigest not available", ex);
+            throw new IOException(new StringBuilder().append(algorithm).append(" MessageDigest not available").toString(), ex);
         }
         List<byte[]> digests = new ArrayList<byte[]>();
         for (URL url : codebase) {
@@ -1493,8 +1476,8 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                         totalRead += n;
                         if (totalRead > maxJarBytes) {
                             throw new IOException(
-                                    "JAR at " + url + " exceeds maximum allowed size of "
-                                    + maxJarBytes + " bytes during digest computation");
+                                    new StringBuilder("JAR at ").append(url).append(" exceeds maximum allowed size of ")
+                                    .append(maxJarBytes).append(" bytes during digest computation").toString());
                         }
                         md.update(buf, 0, n);
                     }
@@ -1548,34 +1531,34 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             throws IOException {
         if (offsets.length > maxCodebaseJars) {
             throw new IOException(
-                    "Server returned too many JAR digest offsets ("
-                    + offsets.length + " > max " + maxCodebaseJars + ")");
+                    new StringBuilder("Server returned too many JAR digest offsets (")
+                    .append(offsets.length).append(" > max ").append(maxCodebaseJars).append(")").toString());
         }
         // 512 bytes per entry is generous for any standard digest algorithm
         // (SHA-512 produces 64 bytes; SHA-256 produces 32 bytes).
         int maxFlatLen = maxCodebaseJars * 512;
         if (flat.length > maxFlatLen) {
             throw new IOException(
-                    "Server flat digest array is too large: "
-                    + flat.length + " bytes (max " + maxFlatLen + ")");
+                    new StringBuilder("Server flat digest array is too large: ")
+                    .append(flat.length).append(" bytes (max ").append(maxFlatLen).append(")").toString());
         }
         for (int i = 0; i < offsets.length; i++) {
             if (offsets[i] < 0) {
                 throw new IOException(
-                        "Server digest offset[" + i + "] is negative: "
-                        + offsets[i]);
+                        new StringBuilder("Server digest offset[").append(i).append("] is negative: ")
+                        .append(offsets[i]).toString());
             }
             if (offsets[i] > flat.length) {
                 throw new IOException(
-                        "Server digest offset[" + i + "] is out of bounds: "
-                        + offsets[i] + " > flat.length=" + flat.length);
+                        new StringBuilder("Server digest offset[").append(i).append("] is out of bounds: ")
+                        .append(offsets[i]).append(" > flat.length=").append(flat.length).toString());
             }
             if (i > 0 && offsets[i] < offsets[i - 1]) {
                 throw new IOException(
-                        "Server digest offsets are not monotonically non-decreasing"
-                        + " at index " + i + ": offsets[" + (i - 1) + "]="
-                        + offsets[i - 1] + " > offsets[" + i + "]="
-                        + offsets[i]);
+                        new StringBuilder("Server digest offsets are not monotonically non-decreasing")
+                        .append(" at index ").append(i).append(": offsets[").append(i - 1).append("]=")
+                        .append(offsets[i - 1]).append(" > offsets[").append(i).append("]=")
+                        .append(offsets[i]).toString());
             }
         }
     }
@@ -1701,8 +1684,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 Security.grant(builder.build());
                 if (logger.isLoggable(Level.FINE)) {
                     logger.log(Level.FINE,
-                            "Per-JAR DigestGrant {0} applied"
-                            + " (local+server principals: {1})",
+                            "Per-JAR DigestGrant {0} applied (local+server principals: {1})",
                             new Object[]{i,
                                 grantPrincipals != null
                                     ? Arrays.toString(grantPrincipals)
@@ -1767,8 +1749,8 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     "No verdict for JAR (SHA-256: {0}); codebase refused: {1}",
                     new Object[]{contentHash, path});
             throw new IOException(
-                    "No verdict available for JAR (SHA-256: " + contentHash
-                    + "); codebase refused: " + path);
+                    new StringBuilder("No verdict available for JAR (SHA-256: ").append(contentHash)
+                    .append("); codebase refused: ").append(path).toString());
         }
         // STD-006 §7.4 — SECURE BY DEFAULT (fail-closed).  The forge-proof
         // inline signature is the trust anchor on this direct path, NOT the
@@ -1788,25 +1770,20 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         PublicKey pk = verdictRegistryPublicKey;
         if (pk == null) {
             logger.log(Level.SEVERE,
-                    "No verdict-registry public key configured; cannot verify the "
-                    + "inline RegistryVerdict signature — codebase refused (fail-closed) "
-                    + "for JAR (SHA-256: {0}): {1}.  Configure the registry public key "
-                    + "via setVerdictRegistry(vr, key, alg), setVerdictRegistryPublicKey, "
-                    + "or the " + VERDICT_REGISTRY_PUBLIC_KEY_FILE_PROPERTY + " system property.",
+                    new StringBuilder("No verdict-registry public key configured; cannot verify the inline RegistryVerdict signature — codebase refused (fail-closed) for JAR (SHA-256: {0}): {1}.  Configure the registry public key via setVerdictRegistry(vr, key, alg), setVerdictRegistryPublicKey, or the ")
+                    .append(VERDICT_REGISTRY_PUBLIC_KEY_FILE_PROPERTY).append(" system property.").toString(),
                     new Object[]{contentHash, path});
             throw new IOException(
-                    "No verdict-registry public key configured; RegistryVerdict signature "
-                    + "cannot be verified — codebase refused (fail-closed) for JAR (SHA-256: "
-                    + contentHash + "): " + path);
+                    new StringBuilder("No verdict-registry public key configured; RegistryVerdict signature cannot be verified — codebase refused (fail-closed) for JAR (SHA-256: ")
+                    .append(contentHash).append("): ").append(path).toString());
         }
         if (!verdict.verifySignature(pk, verdictRegistrySigAlgorithm)) {
             logger.log(Level.SEVERE,
-                    "RegistryVerdict inline signature verification FAILED for JAR "
-                    + "(SHA-256: {0}); codebase refused: {1}",
+                    "RegistryVerdict inline signature verification FAILED for JAR (SHA-256: {0}); codebase refused: {1}",
                     new Object[]{contentHash, path});
             throw new IOException(
-                    "RegistryVerdict signature verification failed for JAR (SHA-256: "
-                    + contentHash + "); codebase refused: " + path);
+                    new StringBuilder("RegistryVerdict signature verification failed for JAR (SHA-256: ")
+                    .append(contentHash).append("); codebase refused: ").append(path).toString());
         }
         // The signature is over the verdict's own URL set, so it only means
         // something for THIS jar if that set is the content-address of THIS
@@ -1815,12 +1792,11 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         // for any other hash would be accepted for this one.
         if (!bindsContentHash(verdict, contentHash)) {
             logger.log(Level.SEVERE,
-                    "RegistryVerdict is not for this content hash (SHA-256: {0}); "
-                    + "verdict URLs {1}; codebase refused: {2}",
+                    "RegistryVerdict is not for this content hash (SHA-256: {0}); verdict URLs {1}; codebase refused: {2}",
                     new Object[]{contentHash, verdict.getCodebaseUrls(), path});
             throw new IOException(
-                    "RegistryVerdict was not issued for JAR (SHA-256: " + contentHash
-                    + "); codebase refused: " + path);
+                    new StringBuilder("RegistryVerdict was not issued for JAR (SHA-256: ").append(contentHash)
+                    .append("); codebase refused: ").append(path).toString());
         }
         checkVerdictFreshness(verdict, contentHash, path);
         return admitVerdictType(verdict.getVerdict(), contentHash, path);
@@ -1903,9 +1879,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                                           String path) throws IOException {
         if (sm == null) {
             logger.log(Level.SEVERE,
-                    "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: {0})"
-                    + " refused — no SecurityManager is installed, so no INCONCLUSIVEPermit"
-                    + " can be demanded; codebase: {1}",
+                    "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: {0}) refused — no SecurityManager is installed, so no INCONCLUSIVEPermit can be demanded; codebase: {1}",
                     new Object[]{contentHash, path});
             throw new IOException(new StringBuilder(256)
                     .append("Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: ")
@@ -1918,8 +1892,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             sm.checkPermission(new INCONCLUSIVEPermit(contentHash));
         } catch (SecurityException ex) {
             logger.log(Level.SEVERE,
-                    "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: {0})"
-                    + " refused — no INCONCLUSIVEPermit granted; codebase: {1}",
+                    "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: {0}) refused — no INCONCLUSIVEPermit granted; codebase: {1}",
                     new Object[]{contentHash, path});
             throw new IOException(new StringBuilder(256)
                     .append("Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: ")
@@ -1954,14 +1927,14 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         long ts = verdict.getTimestamp();
         if (ts > now + VERDICT_MAX_FUTURE_SKEW_MS) {
             throw new IOException(
-                    "RegistryVerdict timestamp is in the future (SHA-256: " + contentHash
-                    + "); codebase refused: " + path);
+                    new StringBuilder("RegistryVerdict timestamp is in the future (SHA-256: ").append(contentHash)
+                    .append("); codebase refused: ").append(path).toString());
         }
         long maxAge = verdictMaxAgeMs;
         if (maxAge > 0 && now - ts > maxAge) {
             throw new IOException(
-                    "RegistryVerdict is older than " + maxAge + " ms (SHA-256: "
-                    + contentHash + "); codebase refused: " + path);
+                    new StringBuilder("RegistryVerdict is older than ").append(maxAge).append(" ms (SHA-256: ")
+                    .append(contentHash).append("); codebase refused: ").append(path).toString());
         }
     }
 
@@ -2001,8 +1974,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     // entry is dropped (CL-ATOMICDER-0016, CL-ATOMICDER-0021).
                     VERDICT_CACHE.remove(contentHash);
                     logger.log(Level.SEVERE,
-                            "VerdictRegistry reply could not be decoded for codebase: {0};"
-                            + " refusing (no failover, no cache)", path);
+                            "VerdictRegistry reply could not be decoded for codebase: {0}; refusing (no failover, no cache)", path);
                     throw new IOException(new StringBuilder(128)
                             .append("VerdictRegistry reply could not be decoded; refusing codebase: ")
                             .append(path).toString(), e);
@@ -2011,13 +1983,11 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     if (attempt == VERDICT_RETRY_ATTEMPTS) {
                         // All retries on this candidate exhausted — try next replica.
                         logger.log(Level.WARNING,
-                                "VerdictRegistry candidate unreachable for codebase: {0};"
-                                + " trying next replica if available", path);
+                                "VerdictRegistry candidate unreachable for codebase: {0}; trying next replica if available", path);
                         break;
                     }
                     logger.log(Level.WARNING,
-                            "VerdictRegistry lookup failed for codebase: {0};"
-                            + " retrying in {1} ms",
+                            "VerdictRegistry lookup failed for codebase: {0}; retrying in {1} ms",
                             new Object[]{path, retryDelayMs});
                     sleepBeforeVerdictRetryOrThrow(retryDelayMs, path);
                     retryDelayMs *= 2L;
@@ -2031,14 +2001,13 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         if (cached != null
                 && cached.isAlive(System.currentTimeMillis(), verdictCacheTtlMs)) {
             logger.log(Level.WARNING,
-                    "Using cached verdict for JAR (SHA-256: {0})"
-                    + " because all VerdictRegistry candidates are unreachable",
+                    "Using cached verdict for JAR (SHA-256: {0}) because all VerdictRegistry candidates are unreachable",
                     contentHash);
             return cached.verdict;
         }
         throw new IOException(
-                "VerdictRegistry unavailable; refusing to load codebase: "
-                + path, lastRemoteException);
+                new StringBuilder("VerdictRegistry unavailable; refusing to load codebase: ")
+                .append(path).toString(), lastRemoteException);
     }
 
     private static void sleepBeforeVerdictRetryOrThrow(long retryDelayMs,
@@ -2052,8 +2021,8 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IOException(
-                    "Interrupted while retrying VerdictRegistry lookup for codebase: "
-                    + path, ex);
+                    new StringBuilder("Interrupted while retrying VerdictRegistry lookup for codebase: ")
+                    .append(path).toString(), ex);
         }
     }
 
@@ -2173,13 +2142,12 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             // principal, as when probing, and a proxy whose handler enforces
             // constraints, or the pin would enforce nothing.
             if (!ServerIdentityPin.hasTrustedHandler(bootstrapProxy)) {
-                throw new IOException("cannot pin a bootstrap proxy whose invocation handler"
-                        + " is not a platform JERI handler class");
+                throw new IOException("cannot pin a bootstrap proxy whose invocation handler is not a platform JERI handler class");
             }
             if (ServerIdentityPin.select(java.util.Collections.singleton(assertedIdentity))
                     != assertedIdentity) {
-                throw new IOException("the asserted identity is not a recognised"
-                        + " principal: " + assertedIdentity);
+                throw new IOException(new StringBuilder("the asserted identity is not a recognised principal: ")
+                        .append(assertedIdentity).toString());
             }
             pinned = assertedIdentity;
         } else {
@@ -2291,17 +2259,17 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     && !ServerIdentityPin.isSpiffe(serverPrincipals[0])) {
                 // Pools are per SPIFFE principal, and only a SPIFFE principal can cross the
                 // Atomic wire to the sub-process (Kerberos and X.500 principals cannot).
-                throw new IOException("Smart-proxy isolation needs a SPIFFE server identity;"
-                    + " the server authenticated as " + serverPrincipals[0]
-                    + " (fail-closed). Codebase: " + path);
+                throw new IOException(new StringBuilder("Smart-proxy isolation needs a SPIFFE server identity; the server authenticated as ")
+                    .append(serverPrincipals[0])
+                    .append(" (fail-closed). Codebase: ").append(path).toString());
             }
             if (serverPrincipals == null || serverPrincipals.length == 0) {
                 throw new IOException(
-                    "Smart-proxy isolation is enabled ("
-                    + SMART_PROXY_ISOLATION_ENABLED_PROPERTY
-                    + "=true) but no authenticated server principal could be"
-                    + " established from the bootstrap proxy's own connection; refusing to resolve"
-                    + " this codebase in-process (fail-closed). Codebase: " + path);
+                    new StringBuilder("Smart-proxy isolation is enabled (")
+                    .append(SMART_PROXY_ISOLATION_ENABLED_PROPERTY)
+                    .append("=true) but no authenticated server principal could be")
+                    .append(" established from the bootstrap proxy's own connection; refusing to resolve")
+                    .append(" this codebase in-process (fail-closed). Codebase: ").append(path).toString());
             }
             // Hand off to the isolation router.  Until T2/T4 land, the
             // default router throws UnsupportedOperationException; for a real
@@ -2356,7 +2324,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                                 .openConnection()).getJarFileURL();
                             JarURLConnection juc = (JarURLConnection) new URL(
                                     "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                                    jarURL.toExternalForm() + "!/").openConnection(); //$NON-NLS-1$
+                                    new StringBuilder().append(jarURL.toExternalForm()).append("!/").toString()).openConnection(); //$NON-NLS-1$
                             juc.connect();
                             InputStream in = juc.getInputStream();
                             byte [] bytes = new byte[1024];
@@ -2459,9 +2427,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                             serverDigestOffsets = bootstrapProxy.getDigestOffsets();
                         } catch (IOException ex) {
                             logger.log(Level.WARNING,
-                                    "Boot window: failed to fetch codebase digest from server"
-                                    + " (proceeding on BootstrapPermission alone);"
-                                    + " codebase: {0}; SHA-256: {1}",
+                                    "Boot window: failed to fetch codebase digest from server (proceeding on BootstrapPermission alone); codebase: {0}; SHA-256: {1}",
                                     new Object[]{path, bootWindowHashes.toString()});
                         }
 
@@ -2476,26 +2442,22 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                                 validateDigestOffsets(serverFlatDigest, serverDigestOffsets);
                             } catch (IOException ex) {
                                 logger.log(Level.SEVERE,
-                                        "Boot window: server provided invalid digest offsets"
-                                        + " (possible tampered server response);"
-                                        + " refusing codebase: {0}; reason: {1}",
+                                        "Boot window: server provided invalid digest offsets (possible tampered server response); refusing codebase: {0}; reason: {1}",
                                         new Object[]{path, ex.getMessage()});
                                 throw new SecurityException(
-                                        "Server provided invalid digest offsets; refusing: "
-                                        + path, ex);
+                                        new StringBuilder("Server provided invalid digest offsets; refusing: ")
+                                        .append(path).toString(), ex);
                             }
                             // Compute individual per-JAR digests locally.
                             byte[][] localDigests = computeIndividualJarDigests(codebase, algo);
                             if (localDigests.length != serverDigestOffsets.length) {
                                 logger.log(Level.SEVERE,
-                                        "JAR count mismatch: server provided {0} digests,"
-                                        + " local codebase has {1} JARs;"
-                                        + " refusing codebase: {2}",
+                                        "JAR count mismatch: server provided {0} digests, local codebase has {1} JARs; refusing codebase: {2}",
                                         new Object[]{serverDigestOffsets.length,
                                             localDigests.length, path});
                                 throw new SecurityException(
-                                        "JAR count mismatch in codebase digest; refusing: "
-                                        + path);
+                                        new StringBuilder("JAR count mismatch in codebase digest; refusing: ")
+                                        .append(path).toString());
                             }
                             boolean allMatch = true;
                             for (int di = 0; di < localDigests.length; di++) {
@@ -2504,9 +2466,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                                 if (!Arrays.equals(localDigests[di], serverDigest)) {
                                     allMatch = false;
                                     logger.log(Level.SEVERE,
-                                            "Per-JAR digest mismatch at index {0}"
-                                            + " (possible MITM attack);"
-                                            + " refusing codebase: {1}; SHA-256: {2}",
+                                            "Per-JAR digest mismatch at index {0} (possible MITM attack); refusing codebase: {1}; SHA-256: {2}",
                                             new Object[]{di, path,
                                                 bootWindowHashes.toString()});
                                     break;
@@ -2514,8 +2474,8 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                             }
                             if (!allMatch) {
                                 throw new SecurityException(
-                                        "Per-JAR digest mismatch (possible MITM attack);"
-                                        + " refusing: " + path);
+                                        new StringBuilder("Per-JAR digest mismatch (possible MITM attack);")
+                                        .append(" refusing: ").append(path).toString());
                             }
                             // All per-JAR digests verified: grant one DigestGrant per JAR,
                             // scoped to the local client's SPIFFE principal AND the
@@ -2527,17 +2487,13 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                             tryGrantPerUriDigestGrants(algo, localDigests, codebase,
                                     localPrincipals, serverPrincipals);
                             logger.log(Level.INFO,
-                                    "Boot window: {0} per-JAR codebase digest(s) verified"
-                                    + " and DigestGrant(s) applied; codebase: {1}",
+                                    "Boot window: {0} per-JAR codebase digest(s) verified and DigestGrant(s) applied; codebase: {1}",
                                     new Object[]{localDigests.length, path});
                         } else {
                             // BootstrapPermission granted, but server did not provide
                             // per-JAR digest information.  Log the hashes for auditing.
                             logger.log(Level.WARNING,
-                                    "Boot window: BootstrapPermission granted but server"
-                                    + " provided no per-JAR digest information;"
-                                    + " DigestGrants not issued;"
-                                    + " codebase: {0}; SHA-256: {1}",
+                                    "Boot window: BootstrapPermission granted but server provided no per-JAR digest information; DigestGrants not issued; codebase: {0}; SHA-256: {1}",
                                     new Object[]{path, bootWindowHashes.toString()});
                         }
                     } else {
@@ -2697,7 +2653,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
 		sp = rmc.setConstraints(mc);
 	    } else {
 		throw new InvalidObjectException(
-		    "Proxy must be an instance of RemoteMethodControl, when constraints are in force " + sp
+		    new StringBuilder("Proxy must be an instance of RemoteMethodControl, when constraints are in force ").append(sp).toString()
 		);
 	    }
 	}
@@ -2718,7 +2674,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             return url;
         }
 	return new URL("jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-		-1, url.toString() + "!/"); //$NON-NLS-1$
+		-1, new StringBuilder().append(url.toString()).append("!/").toString()); //$NON-NLS-1$
     }
 
     @Override
@@ -2780,8 +2736,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             return Boolean.getBoolean(SMART_PROXY_ISOLATION_ENABLED_PROPERTY);
         } catch (SecurityException se) {
             logger.log(Level.FINE,
-                    "Unable to read {0}; smart-proxy isolation routing"
-                    + " defaulting to off (legacy in-process path).",
+                    "Unable to read {0}; smart-proxy isolation routing defaulting to off (legacy in-process path).",
                     SMART_PROXY_ISOLATION_ENABLED_PROPERTY);
             return false;
         }
@@ -2878,13 +2833,8 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             // TODO(T2/T4): replace this placeholder with the real router.
             // T2 = subprocess spawn/pool/track; T4 = UDS wire-protocol handoff.
             throw new UnsupportedOperationException(
-                "Smart-proxy OS-process isolation is enabled but not yet"
-                + " operational: this is a placeholder pending task T2"
-                + " (subprocess spawn/pool/track) and task T4 (Unix-Domain-"
-                + "Socket wire-protocol handoff).  Install a real router via"
-                + " PreferredProxyCodebaseProvider.setIsolationRouter(...), or"
-                + " disable routing by unsetting "
-                + SMART_PROXY_ISOLATION_ENABLED_PROPERTY + ". Codebase: " + path);
+                new StringBuilder("Smart-proxy OS-process isolation is enabled but not yet operational: this is a placeholder pending task T2 (subprocess spawn/pool/track) and task T4 (Unix-Domain-Socket wire-protocol handoff).  Install a real router via PreferredProxyCodebaseProvider.setIsolationRouter(...), or disable routing by unsetting ")
+                .append(SMART_PROXY_ISOLATION_ENABLED_PROPERTY).append(". Codebase: ").append(path).toString());
         }
     }
 

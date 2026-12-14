@@ -399,10 +399,10 @@ public final class SubProcessGrantOrchestrator {
         // verdict is refused here and never reaches step 1.
         if (!verdict.verifySignature(verdictRegistryPublicKey, verdictRegistrySigAlgorithm)) {
             throw new SecurityException(
-                "Refusing to apply verdict ceiling: RegistryVerdict inline"
-                + " signature verification FAILED for pooling key " + targetKey
-                + " / contentHash " + contentHash + " -- refusing a forged,"
-                + " substituted, or corrupted verdict (fail-closed).");
+                new StringBuilder("Refusing to apply verdict ceiling: RegistryVerdict inline")
+                .append(" signature verification FAILED for pooling key ").append(targetKey)
+                .append(" / contentHash ").append(contentHash).append(" -- refusing a forged,")
+                .append(" substituted, or corrupted verdict (fail-closed).").toString());
         }
 
         // (0b) The signature proves the registry signed this verdict, not that
@@ -433,13 +433,13 @@ public final class SubProcessGrantOrchestrator {
         Long priorGeneration = lastAppliedGenerationMillis.get(genKey);
         if (priorGeneration != null && candidateGeneration <= priorGeneration) {
             throw new SecurityException(
-                "Refusing to apply verdict ceiling: verdict timestamp "
-                + candidateGeneration + " is not strictly newer than the"
-                + " last-applied verdict timestamp " + priorGeneration
-                + " for pooling key " + targetKey + " / contentHash "
-                + contentHash + " -- refusing a stale or replayed verdict"
-                + " application (fail-closed; a genuinely fresh re-verdict is"
-                + " signed with a strictly later timestamp).");
+                new StringBuilder("Refusing to apply verdict ceiling: verdict timestamp ")
+                .append(candidateGeneration).append(" is not strictly newer than the")
+                .append(" last-applied verdict timestamp ").append(priorGeneration)
+                .append(" for pooling key ").append(targetKey).append(" / contentHash ")
+                .append(contentHash).append(" -- refusing a stale or replayed verdict")
+                .append(" application (fail-closed; a genuinely fresh re-verdict is")
+                .append(" signed with a strictly later timestamp).").toString());
         }
 
         // (2) The only judgment about *what* to grant happens here, in the
@@ -453,9 +453,9 @@ public final class SubProcessGrantOrchestrator {
         SubProcessAdministrable admin = registry.lookup(targetKey);
         if (admin == null) {
             throw new IllegalStateException(
-                "Refusing to apply verdict ceiling: no subprocess registered"
-                + " under pooling key " + targetKey + " (fail-closed; never"
-                + " guessing a different target).");
+                new StringBuilder("Refusing to apply verdict ceiling: no subprocess registered")
+                .append(" under pooling key ").append(targetKey).append(" (fail-closed; never")
+                .append(" guessing a different target).").toString());
         }
 
         // (4) Reached only via the fail-closed accessor; its own
@@ -496,7 +496,7 @@ public final class SubProcessGrantOrchestrator {
         int len = hex.length();
         if ((len & 1) != 0) {
             throw new IllegalArgumentException(
-                "contentHash hex value must have even length: " + hex);
+                new StringBuilder("contentHash hex value must have even length: ").append(hex).toString());
         }
         byte[] result = new byte[len / 2];
         for (int i = 0; i < len; i += 2) {
@@ -504,7 +504,7 @@ public final class SubProcessGrantOrchestrator {
             int lo = Character.digit(hex.charAt(i + 1), 16);
             if (hi < 0 || lo < 0) {
                 throw new IllegalArgumentException(
-                    "contentHash is not valid hex: " + hex);
+                    new StringBuilder("contentHash is not valid hex: ").append(hex).toString());
             }
             result[i / 2] = (byte) ((hi << 4) + lo);
         }
@@ -549,8 +549,8 @@ public final class SubProcessGrantOrchestrator {
 
         @Override
         public String toString() {
-            return "VerdictGenerationKey{targetKey=" + targetKey
-                    + ", contentHash=" + contentHashLower + "}";
+            return new StringBuilder("VerdictGenerationKey{targetKey=").append(targetKey)
+                    .append(", contentHash=").append(contentHashLower).append("}").toString();
         }
     }
 }

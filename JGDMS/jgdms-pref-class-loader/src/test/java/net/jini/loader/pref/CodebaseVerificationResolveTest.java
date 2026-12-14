@@ -152,17 +152,17 @@ public class CodebaseVerificationResolveTest {
         };
         List<String> args = new ArrayList<String>();
         for (String[] source : sources) {
-            File file = new File(root, "src/" + source[0]);
+            File file = new File(root, new StringBuilder("src/").append(source[0]).toString());
             file.getParentFile().mkdirs();
             Files.write(file.toPath(), source[1].getBytes(StandardCharsets.UTF_8));
         }
         for (String variant : new String[]{ "a", "b", "e" }) {
-            File out = new File(root, "classes/" + variant);
+            File out = new File(root, new StringBuilder("classes/").append(variant).toString());
             out.mkdirs();
             args.clear();
             args.add("-d");
             args.add(out.getPath());
-            collectJava(new File(root, "src/" + variant), args);
+            collectJava(new File(root, new StringBuilder("src/").append(variant).toString()), args);
             assertEquals(0, compiler.run(null, null, null, args.toArray(new String[0])));
         }
         return new File(root, "classes");

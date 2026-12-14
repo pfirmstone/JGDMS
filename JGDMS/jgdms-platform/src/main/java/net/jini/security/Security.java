@@ -472,7 +472,7 @@ public final class Security {
 	    return;
 	}
 	SecurityException e = new SecurityException(
-					    "object is not trusted: " + obj);
+					    new StringBuilder("object is not trusted: ").append(obj).toString());
 	if (getTrustLogger().isLoggable(Levels.FAILED)) {
 	    logThrow(getTrustLogger(), Levels.FAILED,
 		     Security.class.getName(), "verifyObjectTrust",
@@ -553,8 +553,8 @@ public final class Security {
 		}
 	    }
 	    SecurityException e =
-		new SecurityException("URL does not provide integrity: " +
-				      urls[i]);
+		new SecurityException(new StringBuilder("URL does not provide integrity: ").append(
+				      urls[i]).toString());
 	    if (getIntegrityLogger().isLoggable(Levels.FAILED)) {
 		logThrow(getIntegrityLogger(), Levels.FAILED,
 			 Security.class.getName(), "verifyCodebaseIntegrity",
@@ -1001,7 +1001,7 @@ public final class Security {
     {
 	Policy policy = getPolicy();
 	if (!(policy instanceof DynamicPolicy)) {
-	    throw new UnsupportedOperationException("grants not supported by policy: " + policy);
+	    throw new UnsupportedOperationException(new StringBuilder("grants not supported by policy: ").append(policy).toString());
 	}
         if (shouldUseRetainedInconclusiveGrant(policy, cl, permissions)) {
             grantRetainedInconclusiveLoaderGrant(cl, principals, permissions);
@@ -1053,7 +1053,7 @@ public final class Security {
         if (cl == null) throw new IllegalArgumentException("class cannot be null");
 	Policy policy = getPolicy();
 	if (!(policy instanceof DynamicPolicy)) {
-	    throw new UnsupportedOperationException("grants not supported by policy: " + policy);
+	    throw new UnsupportedOperationException(new StringBuilder("grants not supported by policy: ").append(policy).toString());
 	}
         ClassLoader loader = cl.getClassLoader();
         if (loader != null && inconclusiveProxyLoaders.containsKey(loader)) {

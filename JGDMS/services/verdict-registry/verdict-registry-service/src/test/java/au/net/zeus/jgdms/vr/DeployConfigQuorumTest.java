@@ -66,8 +66,7 @@ public class DeployConfigQuorumTest {
     @Test
     public void theShippedConfigAssignsQuorumMinimum() throws Exception {
         Matcher m = Pattern.compile("(?m)^\\s*quorumMinimum\\s*=").matcher(code());
-        assertTrue("host3-registry.config must assign quorumMinimum, the key "
-                + "ActivatableVerdictRegistryImpl reads", m.find());
+        assertTrue("host3-registry.config must assign quorumMinimum, the key ActivatableVerdictRegistryImpl reads", m.find());
     }
 
     /** quorumThreshold is read by nothing: setting it silently leaves the quorum at 1. */

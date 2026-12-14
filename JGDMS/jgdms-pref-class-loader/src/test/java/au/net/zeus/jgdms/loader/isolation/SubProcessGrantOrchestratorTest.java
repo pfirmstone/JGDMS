@@ -309,8 +309,7 @@ public class SubProcessGrantOrchestratorTest {
         assertEquals("exactly one grant must have been pushed",
                 1, recording.grants.size());
         PermissionGrant pushed = recording.grants.get(0);
-        assertEquals("the pushed grant's permissions must be exactly the"
-                + " mapper's ceiling -- no additional judgment at this layer",
+        assertEquals("the pushed grant's permissions must be exactly the mapper's ceiling -- no additional judgment at this layer",
                 set(expected), new HashSet<Permission>(pushed.getPermissions()));
     }
 
@@ -456,17 +455,13 @@ public class SubProcessGrantOrchestratorTest {
                 publicNonStatic.add(m);
             }
         }
-        assertEquals("exactly one public method is expected on this class"
-                + " (the canonical-key-only entry point); a second public"
-                + " method is a candidate spoofable-target-id bypass and must"
-                + " be justified explicitly, not added incidentally: "
-                + publicNonStatic,
+        assertEquals(new StringBuilder("exactly one public method is expected on this class (the canonical-key-only entry point); a second public method is a candidate spoofable-target-id bypass and must be justified explicitly, not added incidentally: ")
+                .append(publicNonStatic).toString(),
                 1, publicNonStatic.size());
         Method only = publicNonStatic.get(0);
         assertEquals("applyVerdictCeiling", only.getName());
         Class<?>[] params = only.getParameterTypes();
-        assertEquals("routing must be through the canonical pooling key,"
-                + " the first parameter", IsolationPoolingKey.class, params[0]);
+        assertEquals("routing must be through the canonical pooling key, the first parameter", IsolationPoolingKey.class, params[0]);
         // The remaining parameters (verdict, contentHash, declaredNeeds,
         // callerGrantCeiling, inconclusiveToleranceGranted) feed the mapper's
         // OWN documented inputs -- contentHash is a String, but it identifies
@@ -475,8 +470,7 @@ public class SubProcessGrantOrchestratorTest {
         // a violation. What must never appear is a parameter that could
         // substitute for -- or shortcut around -- the canonical-key lookup.
         for (int i = 1; i < params.length; i++) {
-            assertNotEquals("no parameter after the canonical key may itself"
-                    + " be a target-identifying handle",
+            assertNotEquals("no parameter after the canonical key may itself be a target-identifying handle",
                     PolicyAdmin.class, params[i]);
             assertNotEquals(SubProcessAdministrable.class, params[i]);
             assertNotEquals(SubProcessHandle.class, params[i]);
@@ -546,13 +540,11 @@ public class SubProcessGrantOrchestratorTest {
                         new Permission[]{ new PropertyPermission("java.version", "read") },
                         new GrantPermission(new PropertyPermission("java.version", "read")),
                         false);
-                fail("an unauthenticated caller must be refused by the real T2"
-                        + " admin gate; the orchestrator must not bypass it");
+                fail("an unauthenticated caller must be refused by the real T2 admin gate; the orchestrator must not bypass it");
             } catch (SecurityException expected) {
                 // good: the real gate's own fail-closed check fired, unchanged.
             }
-            assertEquals("no grant may reach the backing without authenticating"
-                    + " as the admin principal",
+            assertEquals("no grant may reach the backing without authenticating as the admin principal",
                     0, backing.grants.size());
 
             // Now authenticate as the real admin principal and confirm the same
@@ -601,8 +593,7 @@ public class SubProcessGrantOrchestratorTest {
         assertEquals(2, recording.grants.size());
         // Distinct digest-scoped grants are not equal to one another even
         // though their permission sets are identical.
-        assertNotEquals("grants scoped to different content hashes must not"
-                + " be treated as the same grant",
+        assertNotEquals("grants scoped to different content hashes must not be treated as the same grant",
                 recording.grants.get(0), recording.grants.get(1));
     }
 
@@ -681,8 +672,7 @@ public class SubProcessGrantOrchestratorTest {
         orchestrator.applyVerdictCeiling(
                 target, verdictAt(VerdictType.COMPLIANT, 2_000L), HASH, declared, caller, false);
 
-        assertEquals("a strictly-fresher re-verdict for the same target+hash"
-                + " must be accepted, not treated as a replay",
+        assertEquals("a strictly-fresher re-verdict for the same target+hash must be accepted, not treated as a replay",
                 2, recording.grants.size());
     }
 
@@ -747,17 +737,13 @@ public class SubProcessGrantOrchestratorTest {
         // A DIFFERENT target, same verdict/timestamp, same contentHash: this
         // is target B's OWN first-time application, not a replay against B.
         orchestrator.applyVerdictCeiling(targetB, sameVerdict, HASH, declared, caller, false);
-        assertEquals("a different target's first-time application must never"
-                + " be rejected because of an unrelated target's recorded"
-                + " generation", 1, recordingB.grants.size());
+        assertEquals("a different target's first-time application must never be rejected because of an unrelated target's recorded generation", 1, recordingB.grants.size());
 
         // Likewise, the SAME target but a DIFFERENT contentHash: target A's
         // own first-time application for that other JAR.
         orchestrator.applyVerdictCeiling(targetA, verdictForHashAt(OTHER_HASH, 42L), OTHER_HASH,
                 declared, caller, false);
-        assertEquals("a different contentHash on the SAME target must never"
-                + " be rejected because of an unrelated contentHash's"
-                + " recorded generation", 2, recordingA.grants.size());
+        assertEquals("a different contentHash on the SAME target must never be rejected because of an unrelated contentHash's recorded generation", 2, recordingA.grants.size());
     }
 
     /**
@@ -793,8 +779,7 @@ public class SubProcessGrantOrchestratorTest {
         RecordingPolicyAdmin recording = new RecordingPolicyAdmin();
         registry.register(target, new FixedSubProcessAdministrable(recording));
         orchestrator.applyVerdictCeiling(target, v, HASH, declared, caller, false);
-        assertEquals("a legitimate retry of the same verdict after an upstream"
-                + " failure must not be mistaken for a replay",
+        assertEquals("a legitimate retry of the same verdict after an upstream failure must not be mistaken for a replay",
                 1, recording.grants.size());
     }
 
@@ -838,20 +823,16 @@ public class SubProcessGrantOrchestratorTest {
         // which is exactly why the freshness check ALONE would have let it
         // through; the signature-verification gate must catch it instead.
         RegistryVerdict forged = forgedVerdictAt(VerdictType.COMPLIANT, 1_001L);
-        assertFalse("test sanity: the forged verdict's signature must not"
-                + " actually verify",
+        assertFalse("test sanity: the forged verdict's signature must not actually verify",
                 forged.verifySignature(registryKeys.getPublic(), SIG_ALG));
 
         try {
             orchestrator.applyVerdictCeiling(target, forged, HASH, declared, caller, false);
-            fail("a forged verdict (garbage signature, no private key) must be"
-                    + " refused regardless of how fresh its fabricated"
-                    + " timestamp looks");
+            fail("a forged verdict (garbage signature, no private key) must be refused regardless of how fresh its fabricated timestamp looks");
         } catch (SecurityException expected) {
             // correct: fail-closed signature-verification guard.
         }
-        assertEquals("the forged verdict must never have reached PolicyAdmin.grant"
-                + " -- it must not silently reinstate/advance the ceiling",
+        assertEquals("the forged verdict must never have reached PolicyAdmin.grant -- it must not silently reinstate/advance the ceiling",
                 1, recording.grants.size());
     }
 
@@ -879,8 +860,7 @@ public class SubProcessGrantOrchestratorTest {
         try {
             orchestrator.applyVerdictCeiling(
                     target, forgedVerdictAt(VerdictType.COMPLIANT, 1L), HASH, declared, caller, false);
-            fail("a forged verdict must be refused even as a first-ever"
-                    + " application, with no prior generation to compare against");
+            fail("a forged verdict must be refused even as a first-ever application, with no prior generation to compare against");
         } catch (SecurityException expected) {
             // correct
         }
@@ -908,14 +888,12 @@ public class SubProcessGrantOrchestratorTest {
             new PropertyPermission("java.version", "read") };
 
         RegistryVerdict wrongKeySigned = wrongKeySignedVerdictAt(VerdictType.COMPLIANT, 1L);
-        assertFalse("test sanity: a genuine signature from the WRONG key must"
-                + " not verify against the registry's real public key",
+        assertFalse("test sanity: a genuine signature from the WRONG key must not verify against the registry's real public key",
                 wrongKeySigned.verifySignature(registryKeys.getPublic(), SIG_ALG));
 
         try {
             orchestrator.applyVerdictCeiling(target, wrongKeySigned, HASH, declared, caller, false);
-            fail("a verdict signed by a key other than the configured registry"
-                    + " key must be refused");
+            fail("a verdict signed by a key other than the configured registry key must be refused");
         } catch (SecurityException expected) {
             // correct
         }

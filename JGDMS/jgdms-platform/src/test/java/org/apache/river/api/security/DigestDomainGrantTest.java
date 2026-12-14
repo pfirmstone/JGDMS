@@ -113,7 +113,7 @@ public class DigestDomainGrantTest {
 
     private URL jar(String name, Class<?> c) throws Exception {
         File f = new File(dir, name);
-        String res = c.getName().replace('.', '/') + ".class";
+        String res = new StringBuilder().append(c.getName().replace('.', '/')).append(".class").toString();
         try (JarOutputStream out = new JarOutputStream(new FileOutputStream(f));
              InputStream in = DigestDomainGrantTest.class.getClassLoader()
                      .getResourceAsStream(res)) {
@@ -325,8 +325,8 @@ public class DigestDomainGrantTest {
                     .permissions(new Permission[]{PERM})
                     .context(PermissionGrantBuilder.CLASSLOADER)
                     .build();
-            Assume.assumeFalse("this JDK's bundled copy predates DirtyChai dafbac90a (D1): a CLASSLOADER"
-                    + " grant implies a null CodeSource", voidGrant.implies((CodeSource) null, NONE));
+            Assume.assumeFalse("this JDK's bundled copy predates DirtyChai dafbac90a (D1): a CLASSLOADER grant implies a null CodeSource",
+                    voidGrant.implies((CodeSource) null, NONE));
         }
         Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
         Principal p = new MyPrincipal("p");
@@ -341,20 +341,20 @@ public class DigestDomainGrantTest {
                         .context(PermissionGrantBuilder.CLASSLOADER);
                 if (withClass) b.clazz(a);
                 PermissionGrant g = b.build();
-                String what = (withClass ? "with class" : "without class") + ", grantee " + Arrays.asList(grantee);
-                assertEquals(what + ": void without a class", !withClass, g.isVoid());
+                String what = new StringBuilder().append(withClass ? "with class" : "without class").append(", grantee ").append(Arrays.asList(grantee)).toString();
+                assertEquals(new StringBuilder().append(what).append(": void without a class").toString(), !withClass, g.isVoid());
                 for (CodeSource cs : new CodeSource[]{null, plain, ofA}) {
                     for (Principal[] pals : new Principal[][]{NONE, {p}, {q}, {p, q}}) {
-                        assertFalse(what + ": implies(" + cs + ", " + Arrays.asList(pals) + ")",
+                        assertFalse(new StringBuilder().append(what).append(": implies(").append(cs).append(", ").append(Arrays.asList(pals)).append(")").toString(),
                                 g.implies(cs, pals));
                     }
                 }
                 try (Loader other = new Loader(new URL[]{jarA})) {
-                    assertFalse(what + ": a domain of the CodeSource but another loader",
+                    assertFalse(new StringBuilder().append(what).append(": a domain of the CodeSource but another loader").toString(),
                             g.implies(domain(ofA, other, p)));
                 }
                 // The grant itself is live when it has a class: the loader is implied.
-                assertEquals(what + ": the loader of the class", withClass,
+                assertEquals(new StringBuilder().append(what).append(": the loader of the class").toString(), withClass,
                         g.implies(domain(ofA, loader, p)));
             }
         }
@@ -528,7 +528,7 @@ public class DigestDomainGrantTest {
                 Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
                         NONE, new Permission[]{PERM});
             } catch (IllegalStateException refused) {
-                fail("a verified loader must pass the verified check: " + refused);
+                fail(new StringBuilder("a verified loader must pass the verified check: ").append(refused).toString());
             } catch (IllegalArgumentException noDigestOnThisJvm) {
                 // past the verified check, refused by the policy for want of a digest
             }
@@ -825,7 +825,7 @@ public class DigestDomainGrantTest {
             List<CodeSource> sources, Permission[] perms) throws Exception {
         try {
             k.newInstance(loader, sources, NONE, perms);
-            fail("expected " + expected.getName());
+            fail(new StringBuilder("expected ").append(expected.getName()).toString());
         } catch (java.lang.reflect.InvocationTargetException e) {
             assertEquals(expected, e.getCause().getClass());
             assertEquals(message, e.getCause().getMessage());
@@ -847,7 +847,7 @@ public class DigestDomainGrantTest {
         Class<?> define(Class<?> c, CodeSource cs) throws Exception {
             byte[] b;
             try (InputStream in = DigestDomainGrantTest.class.getClassLoader().getResourceAsStream(
-                    c.getName().replace('.', '/') + ".class")) {
+                    new StringBuilder().append(c.getName().replace('.', '/')).append(".class").toString())) {
                 b = in.readAllBytes();
             }
             return defineClass(c.getName(), b, 0, b.length, 
