@@ -4672,26 +4672,34 @@ public class OutriggerServerImpl
 
 	Txn txn = getTxn(mgr, id);
 
-	// quick check to see if already in prepared state (due
-	// to a crash after a prepareOp was written but before
-	// a return to the TM
-	//
-        synchronized (txn){
-            if (txn.getState() == PREPARED)
-                return PREPARED;
-        }
-	/* Make all state changes (in memory and on disk) atomic wrt.
-	 * to operations trying to use the txn.
+	/* The vote and its record are made under the txn's monitor, and
+	 * abort() logs under it too. An abort then comes wholly before this,
+	 * and no prepare record follows it, or wholly after. A prepare record
+	 * after an abort record would be recovered as a prepared transaction
+	 * without its writes and takes.
+	 *
+	 * Nothing may wait for the log under this monitor: Txn.store takes
+	 * it on the log thread.
 	 */
-	txn.makeInactive();
+	final int result;
+	synchronized (txn) {
+	    /* Make all state changes (in memory and on disk) atomic wrt.
+	     * to operations trying to use the txn. This releases the
+	     * monitor while it waits, so the state is read after it.
+	     */
+	    txn.makeInactive();
 
-	if (log != null)
-	    log.prepareOp(txn.getId(), txn);
+	    // already prepared: recovered, or asked again
+	    if (txn.getState() == PREPARED)
+		return PREPARED;
 
-	int result = txn.prepare(this);
+	    result = txn.prepare(this);
+	    if (result == PREPARED && log != null)
+		log.prepareOp(txn.getId(), txn);
+	}
 	if (result == NOTCHANGED || result == ABORTED) {
 
-	    // log that the prepare does not need to be done
+	    // log that the txn's operations are to be discarded
 	    if (log != null)
 		log.abortOp(txn.getId());
 
@@ -4732,18 +4740,23 @@ public class OutriggerServerImpl
 	txnLogger.entering("OutriggerServerImpl", "abort");
 
 	Txn txn = getTxn(mgr, id);
-	/* Make all state changes (in memory and on disk) atomic wrt.
-	 * to operations trying to use the txn.
+	/* Under the txn's monitor, as in prepare: a prepare that already
+	 * has the txn then finds it aborted and logs no prepare record.
 	 */
-	txn.makeInactive();
-        try {
-	    if (log != null)
-		log.abortOp(txn.getId());
+	synchronized (txn) {
+	    /* Make all state changes (in memory and on disk) atomic wrt.
+	     * to operations trying to use the txn.
+	     */
+	    txn.makeInactive();
+	    try {
+		if (log != null)
+		    log.abortOp(txn.getId());
 
-            txn.abort(this);
-        } finally {
-	    txnTable.remove(mgr, id);
-        }
+		txn.abort(this);
+	    } finally {
+		txnTable.remove(mgr, id);
+	    }
+	}
     }
 
     // inherit doc comment

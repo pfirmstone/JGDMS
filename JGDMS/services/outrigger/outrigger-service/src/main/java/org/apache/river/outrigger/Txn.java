@@ -558,7 +558,7 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
 	 * Txn id not stored since it is handed back during
 	 * recovery. The content is rebuilt txnables by the various
 	 * recoverWrite and recoverTake calls. state is not written
-	 * because it is always ACTIVE when we write, and always
+	 * because only prepare logs a transaction, and it always
 	 * needs to be PREPARED when we read it back.
 	 */
         synchronized (this){
