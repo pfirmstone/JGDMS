@@ -1939,11 +1939,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * nothing exact about this jar.
      */
     static boolean bindsContentHash(RegistryVerdict verdict, String contentHash) {
-        if (verdict == null || contentHash == null) return false;
-        Set<Uri> urls = verdict.getCodebaseUrls();
-        if (urls.size() != 1) return false;
-        return urls.iterator().next().toString()
-                .equals(new StringBuilder("urn:sha256:").append(contentHash).toString());
+        return verdict != null && verdict.bindsContentHash(contentHash);
     }
 
     /**

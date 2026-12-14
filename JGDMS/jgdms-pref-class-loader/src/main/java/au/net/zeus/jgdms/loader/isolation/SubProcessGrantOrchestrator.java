@@ -405,6 +405,19 @@ public final class SubProcessGrantOrchestrator {
                 + " substituted, or corrupted verdict (fail-closed).");
         }
 
+        // (0b) The signature proves the registry signed this verdict, not that
+        // it is about contentHash.  Without this check a genuinely signed
+        // COMPLIANT verdict for jar A produced a ceiling scoped to jar B
+        // (CL-ATOMICDER-0014).  The same exact binding the class-loading client
+        // applies (RegistryVerdict.bindsContentHash).
+        if (!verdict.bindsContentHash(contentHash)) {
+            throw new SecurityException(new StringBuilder(256)
+                    .append("Refusing to apply verdict ceiling: the verdict does not name")
+                    .append(" urn:sha256:").append(contentHash)
+                    .append(" as its only content address, for pooling key ").append(targetKey)
+                    .append(" (fail-closed).").toString());
+        }
+
         // (1) T4 adversarial-pass Finding 2: fail closed on a stale or
         // replayed verdict application before ever resolving a target,
         // computing a ceiling, or calling down into PolicyAdmin.grant -- a

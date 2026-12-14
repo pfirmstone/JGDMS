@@ -87,7 +87,7 @@ public class SubProcessGrantOrchestratorTest {
 
     private static final String SIG_ALG = "SHA256withRSA";
     private static final Uri[] VERDICT_URLS =
-            { newUri("http://example.com/foo-dl.jar") };
+            { newUri(new StringBuilder("urn:sha256:").append(HASH).toString()) };
 
     /** The verdict registry's own key pair -- every orchestrator here trusts its public half. */
     private static KeyPair registryKeys;
@@ -134,6 +134,23 @@ public class SubProcessGrantOrchestratorTest {
     /** A genuinely, correctly signed verdict -- what a real {@code VerdictRegistry} would issue. */
     private static RegistryVerdict verdict(VerdictType t) {
         return verdictAt(t, 1L);
+    }
+
+    /**
+     * A genuinely signed COMPLIANT verdict whose content address is
+     * {@code urn:sha256:<hash>}: since CL-ATOMICDER-0014 the orchestrator
+     * applies a verdict only to the hash it names, so a test that applies a
+     * ceiling to a second jar needs a verdict for that jar.
+     */
+    private static RegistryVerdict verdictForHashAt(String hash, long timestamp) {
+        try {
+            Uri[] urls = { newUri(new StringBuilder("urn:sha256:").append(hash).toString()) };
+            byte[] signature = sign(registryKeys.getPrivate(), RegistryVerdict.signedContent(
+                    new String[]{ urls[0].toString() }, VerdictType.COMPLIANT, timestamp));
+            return new RegistryVerdict(urls, VerdictType.COMPLIANT, timestamp, signature);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static RegistryVerdict verdictAt(VerdictType t, long timestamp) {
@@ -579,7 +596,7 @@ public class SubProcessGrantOrchestratorTest {
         orchestrator.applyVerdictCeiling(
                 target, verdict(VerdictType.COMPLIANT), HASH, declared, caller, false);
         orchestrator.applyVerdictCeiling(
-                target, verdict(VerdictType.COMPLIANT), OTHER_HASH, declared, caller, false);
+                target, verdictForHashAt(OTHER_HASH, 1L), OTHER_HASH, declared, caller, false);
 
         assertEquals(2, recording.grants.size());
         // Distinct digest-scoped grants are not equal to one another even
@@ -736,7 +753,8 @@ public class SubProcessGrantOrchestratorTest {
 
         // Likewise, the SAME target but a DIFFERENT contentHash: target A's
         // own first-time application for that other JAR.
-        orchestrator.applyVerdictCeiling(targetA, sameVerdict, OTHER_HASH, declared, caller, false);
+        orchestrator.applyVerdictCeiling(targetA, verdictForHashAt(OTHER_HASH, 42L), OTHER_HASH,
+                declared, caller, false);
         assertEquals("a different contentHash on the SAME target must never"
                 + " be rejected because of an unrelated contentHash's"
                 + " recorded generation", 2, recordingA.grants.size());
