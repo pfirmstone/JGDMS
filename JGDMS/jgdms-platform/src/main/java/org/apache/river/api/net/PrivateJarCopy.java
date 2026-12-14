@@ -113,15 +113,18 @@ public final class PrivateJarCopy implements Closeable {
      *
      * @param jarBytes the verified bytes; not retained
      * @param namePrefix the start of the directory's name, so an operator can
-     *        tell whose it is
+     *        tell whose it is: 1 to 64 characters, each an ASCII letter, a
+     *        digit, {@code '-'} or {@code '_'}
      * @param verifySignatures whether the opened {@link JarFile} checks the
      *        signatures of a signed jar when an entry is read (the class
      *        loader does; an analysis that only reads the entries does not)
      * @throws IOException if the copy cannot be written or opened, or the file
      *         opened does not hold exactly {@code jarBytes}
+     * @throws IllegalArgumentException if {@code namePrefix} is not as above
      */
     public static PrivateJarCopy create(final byte[] jarBytes, String namePrefix,
             final boolean verifySignatures) throws IOException {
+        checkNamePrefix(namePrefix);
         File base = new File(tmpdir());
         String name = new StringBuilder(namePrefix).append(randomSuffix()).toString();
         final State state = new State(new File(base, name));
@@ -208,6 +211,38 @@ public final class PrivateJarCopy implements Closeable {
     }
 
     // ------------------------------------------------------------------
+
+    /** Longest directory-name prefix {@link #create} accepts. */
+    static final int MAX_PREFIX_LENGTH = 64;
+
+    /**
+     * {@link #create} is public and makes the directory with this class's own
+     * file permissions, so the prefix is the one part of the path that a caller
+     * holding no {@code FilePermission} chooses.  A separator or {@code ..} in it
+     * placed the directory, and a file of the caller's bytes, wherever this
+     * class's domain may write (Fable review 2026-12-14, round 2: measured,
+     * {@code "../x-"} made the copy beside {@code java.io.tmpdir}).  Only
+     * characters that cannot name another directory are accepted.
+     */
+    private static void checkNamePrefix(String namePrefix) {
+        if (namePrefix == null) {
+            throw new NullPointerException("namePrefix");
+        }
+        int length = namePrefix.length();
+        if (length == 0 || length > MAX_PREFIX_LENGTH) {
+            throw new IllegalArgumentException(new StringBuilder("namePrefix must have 1 to ")
+                    .append(MAX_PREFIX_LENGTH).append(" characters").toString());
+        }
+        for (int i = 0; i < length; i++) {
+            char c = namePrefix.charAt(i);
+            boolean allowed = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!allowed) {
+                throw new IllegalArgumentException(
+                        "namePrefix may hold only ASCII letters, digits, '-' and '_'");
+            }
+        }
+    }
 
     private static String tmpdir() {
         return AccessController.doPrivileged(new java.security.PrivilegedAction<String>() {

@@ -153,6 +153,48 @@ public class PrivateJarCopyTest {
     }
 
     /**
+     * create() is public and writes with this class's own file permissions, so
+     * a caller holding none must not be able to choose where the copy goes: a
+     * prefix with {@code ..} or a separator is refused, and so is an empty one
+     * (Fable review 2026-12-14, round 2).  Before the check {@code "../x-"}
+     * made the directory beside java.io.tmpdir.  Runtime tier: fast.
+     */
+    @Test
+    public void aPrefixThatCouldNameAnotherDirectoryIsRefused() throws Exception {
+        String[] hostile = {
+            "../jgdms-pjc-escape-",
+            "..\\jgdms-pjc-escape-",
+            "sub/jgdms-pjc-",
+            "jgdms.pjc.",
+            "c:jgdms-pjc-",
+            ""
+        };
+        for (String prefix : hostile) {
+            PrivateJarCopy made = null;
+            try {
+                made = PrivateJarCopy.create(jar("a.txt", "x"), prefix, false);
+            } catch (IllegalArgumentException expected) {
+                continue;
+            } catch (IOException notRefusedAsAnArgument) {
+                fail(new StringBuilder("prefix '").append(prefix)
+                        .append("' reached the file system: ").append(notRefusedAsAnArgument).toString());
+            }
+            File where = made.directory();
+            made.close();
+            fail(new StringBuilder("prefix '").append(prefix).append("' was accepted and the copy made at ")
+                    .append(where).toString());
+        }
+        File tmp = new File(System.getProperty("java.io.tmpdir")).getCanonicalFile();
+        PrivateJarCopy copy = PrivateJarCopy.create(jar("a.txt", "x"), "jgdms-pjc_Test-1-", false);
+        try {
+            assertEquals("control: an ordinary prefix makes the copy directly in java.io.tmpdir",
+                    tmp, copy.directory().getCanonicalFile().getParentFile());
+        } finally {
+            copy.close();
+        }
+    }
+
+    /**
      * Under a SecurityManager the caller needs no permission on the temporary
      * directory: the copy is made and removed in this class's own domain,
      * limited to that copy's paths.  The child denies every FilePermission to
