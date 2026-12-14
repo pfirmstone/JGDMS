@@ -55,15 +55,16 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
  * mapping.  In outline, as built:
  * <ul>
  *   <li>a blocking, cyclic or declared-blocking class initialiser, an
- *       {@link AtomicSerialVerdict} violation, or a
- *       {@link ConstrainableProxyVerdict#JAVA_SERIALIZATION} proxy
+ *       {@link AtomicSerialVerdict} violation, or any
+ *       {@link ConstrainableProxyVerdict} other than {@code COMPLIANT} or
+ *       {@code NA}
  *       → {@link VerdictType#NON_COMPLIANT};</li>
  *   <li>otherwise a {@link ClinitVerdict#NATIVE_OPACITY},
  *       {@link ClinitVerdict#BLOCKING_GUARDED} or
  *       {@link AtomicSerialVerdict#NOT_ANNOTATED} class, or a
  *       {@link java.net.SocketPermission} in {@code META-INF/PERMISSIONS.LIST}
  *       → {@link VerdictType#INCONCLUSIVE};</li>
- *   <li>otherwise → {@link VerdictType#COMPLIANT}.</li>
+ *   <li>otherwise, every class on the allow-list → {@link VerdictType#COMPLIANT}.</li>
  * </ul>
  *
  * <p>Note: this report is submitted to the {@link VerdictRegistry} via
@@ -562,11 +563,16 @@ public final class JarAnalysisReport {
      *       of malice (a <em>trusted</em> codebase may have a legitimate reason,
      *       e.g. an embedded-device integration), so it is not {@code NON_COMPLIANT};
      *       but it is not confirmed COMPLIANT either and needs a trust decision.</li>
-     *   <li>Otherwise → {@link VerdictType#COMPLIANT}.  This includes a class whose
-     *       {@link ConstrainableProxyVerdict} is {@code NON_CONSTRAINABLE},
+     *   <li>Otherwise → {@link VerdictType#COMPLIANT}, which every class must
+     *       earn: only {@link ClinitVerdict#CLEAN}, {@link AtomicSerialVerdict}
+     *       {@code COMPLIANT}/{@code NA} and {@link ConstrainableProxyVerdict}
+     *       {@code COMPLIANT}/{@code NA} are on the allow-list.  A
+     *       {@link ConstrainableProxyVerdict} of {@code NON_CONSTRAINABLE},
      *       {@code SETCONSTRAINTS_MISSING}, {@code CONSTRAINTS_NOT_APPLIED} or
-     *       {@code UNREADABLE}: those four are recorded but not yet aggregated
-     *       (commit 199a11f69).</li>
+     *       {@code UNREADABLE} is {@link VerdictType#NON_COMPLIANT}
+     *       (CL-ATOMICDER-0011; before that fix they were recorded but not
+     *       aggregated, commit 199a11f69), and so is a constant added to any of
+     *       the three enums later until it is placed on the list.</li>
      * </ol>
      *
      * @return the aggregate verdict; never {@code null}
@@ -574,29 +580,13 @@ public final class JarAnalysisReport {
     public VerdictType deriveVerdictType() {
         boolean inconclusive = false;
         for (ClassAnalysisResult r : results.values()) {
-            ClinitVerdict cv = r.getClinitVerdict();
-            if (cv == ClinitVerdict.BLOCKING
-                    || cv == ClinitVerdict.CYCLE
-                    || cv == ClinitVerdict.BLOCKING_DECLARED) {
+            VerdictType perClass = worse(
+                    worse(classify(r.getClinitVerdict()), classify(r.getAtomicVerdict())),
+                    classify(r.getConstrainableProxyVerdict()));
+            if (perClass == VerdictType.NON_COMPLIANT) {
                 return VerdictType.NON_COMPLIANT;
             }
-            AtomicSerialVerdict av = r.getAtomicVerdict();
-            if (av == AtomicSerialVerdict.MISSING_CONSTRUCTOR
-                    || av == AtomicSerialVerdict.VALIDATION_ORDER
-                    || av == AtomicSerialVerdict.MISSING_SERIAL_FORM
-                    || av == AtomicSerialVerdict.MISSING_SERIALIZE
-                    || av == AtomicSerialVerdict.UNTYPED_GET) {
-                return VerdictType.NON_COMPLIANT;
-            }
-            // A smart proxy that implements java.io.Serializable is an
-            // unvalidated deserialization path (readObject/default) with no
-            // legitimate use on the wire — dangerous outright.
-            if (r.getConstrainableProxyVerdict() == ConstrainableProxyVerdict.JAVA_SERIALIZATION) {
-                return VerdictType.NON_COMPLIANT;
-            }
-            if (cv == ClinitVerdict.NATIVE_OPACITY
-                    || cv == ClinitVerdict.BLOCKING_GUARDED
-                    || av == AtomicSerialVerdict.NOT_ANNOTATED) {
+            if (perClass == VerdictType.INCONCLUSIVE) {
                 inconclusive = true;
             }
         }
@@ -607,6 +597,64 @@ public final class JarAnalysisReport {
             inconclusive = true;
         }
         return inconclusive ? VerdictType.INCONCLUSIVE : VerdictType.COMPLIANT;
+    }
+
+    /** The more restrictive of two verdicts: NON_COMPLIANT, then INCONCLUSIVE, then COMPLIANT. */
+    private static VerdictType worse(VerdictType a, VerdictType b) {
+        if (a == VerdictType.NON_COMPLIANT || b == VerdictType.NON_COMPLIANT) {
+            return VerdictType.NON_COMPLIANT;
+        }
+        if (a == VerdictType.INCONCLUSIVE || b == VerdictType.INCONCLUSIVE) {
+            return VerdictType.INCONCLUSIVE;
+        }
+        return VerdictType.COMPLIANT;
+    }
+
+    /**
+     * The allow-list for {@link ClinitVerdict}: only {@code CLEAN} is safe.  A
+     * constant not named here, including one added later, is NON_COMPLIANT
+     * (CL-ATOMICDER-0011: fail closed, not "COMPLIANT unless a blocker is found").
+     */
+    private static VerdictType classify(ClinitVerdict v) {
+        switch (v) {
+            case CLEAN:
+                return VerdictType.COMPLIANT;
+            case NATIVE_OPACITY:
+            case BLOCKING_GUARDED:
+                return VerdictType.INCONCLUSIVE;
+            default:
+                return VerdictType.NON_COMPLIANT;
+        }
+    }
+
+    /** The allow-list for {@link AtomicSerialVerdict}: {@code COMPLIANT} and {@code NA} only. */
+    private static VerdictType classify(AtomicSerialVerdict v) {
+        switch (v) {
+            case COMPLIANT:
+            case NA:
+                return VerdictType.COMPLIANT;
+            case NOT_ANNOTATED:
+                return VerdictType.INCONCLUSIVE;
+            default:
+                return VerdictType.NON_COMPLIANT;
+        }
+    }
+
+    /**
+     * The allow-list for {@link ConstrainableProxyVerdict}: {@code COMPLIANT}
+     * and {@code NA} only.  A proxy that is not constrainable, lacks
+     * {@code setConstraints}, drops the constraints, is plain Java
+     * serialization, or could not be read, can silently downgrade a client's
+     * constraints, so the jar is refused.
+     */
+    private static VerdictType classify(ConstrainableProxyVerdict v) {
+        switch (v) {
+            case COMPLIANT:
+            case NA:
+                return VerdictType.COMPLIANT;
+            default:
+                return VerdictType.NON_COMPLIANT;
+        }
     }
 
     /**
