@@ -71,6 +71,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.Semaphore;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -396,10 +397,15 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      *
      * <p>This method should be called once at node startup, after the
      * {@code VerdictRegistry} service has been discovered in the Jini lookup
-     * service.  Until it is called the verdict check is <em>skipped</em>
-     * (boot-time permissive policy) so that the node can come up before the
-     * registry is reachable.  Once set, all subsequent cache-miss codebase
-     * loads are guarded by the registry.
+     * service.  <strong>Until it is called the verdict check is
+     * <em>off</em></strong>: a downloaded codebase is loaded without a verdict.
+     * That is the as-built default, because nothing in the platform calls this
+     * method, and it is an explicit opt-out, not a failure of the gate: it is
+     * logged at WARNING, once per JVM, on the first codebase loaded that way
+     * (and is kept so that a node can come up before the registry is
+     * reachable).  Once set, all subsequent cache-miss codebase loads are
+     * guarded by the registry.  An application that wants the gate must call
+     * this method.
      *
      * <p>The field is {@code volatile} so this call is thread-safe without
      * additional synchronization.
@@ -645,6 +651,31 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             sm.checkPermission(SET_VERDICT_REGISTRY_PERMISSION);
         }
         inconclusiveStrictMode = loadInconclusiveStrictMode();
+    }
+
+    /** Set once the no-registry warning has been logged. */
+    private static final AtomicBoolean NO_REGISTRY_WARNED = new AtomicBoolean();
+
+    /**
+     * Logs, at WARNING and once per JVM, that no {@link VerdictRegistry} is
+     * configured, so a codebase is loaded without a verdict.  Running without a
+     * registry is an explicit opt-out of the verdict gate, not a failure of it;
+     * call {@link #setVerdictRegistry(VerdictRegistry, PublicKey, String)} at
+     * start-up to enable the gate.
+     */
+    static void warnNoVerdictRegistryOnce(String path) {
+        if (NO_REGISTRY_WARNED.compareAndSet(false, true)) {
+            logger.log(Level.WARNING,
+                    "No VerdictRegistry is configured: codebase verdict checking is OFF, and"
+                    + " downloaded codebases are loaded WITHOUT a verdict.  This is the opt-out;"
+                    + " call PreferredProxyCodebaseProvider.setVerdictRegistry(...) at start-up"
+                    + " to enable the gate.  First codebase loaded this way: {0}", path);
+        }
+    }
+
+    /** Lets the next no-registry load log its warning again.  For use in tests only. */
+    static void resetNoVerdictRegistryWarning() {
+        NO_REGISTRY_WARNED.set(false);
     }
 
     /** Clears the in-memory verdict cache.  For use in tests only. */
@@ -2381,7 +2412,10 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     verified = verifyCodebase(vr, codebase, path);
                     inconclusiveVerdictSeen = verified.inconclusive;
                 } else {
-                    // VerdictRegistry not yet set: boot-time window.
+                    // No VerdictRegistry configured.  This is the as-built default
+                    // (nothing in the platform calls setVerdictRegistry), so it is
+                    // stated, not silent (Fable F9).
+                    warnNoVerdictRegistryOnce(path);
                     // Build per-JAR hash log for audit purposes.
                     StringBuilder bootWindowHashes = new StringBuilder();
                     bootWindowHashes.append('[');

@@ -394,6 +394,50 @@ public class CodebaseVerificationResolveTest {
     }
 
     // ------------------------------------------------------------------
+    // Fable F9: no registry is an explicit, logged opt-out
+    // ------------------------------------------------------------------
+
+    /**
+     * With no VerdictRegistry the gate is off, as built (nothing calls
+     * setVerdictRegistry).  That must be stated: one WARNING per JVM, on the
+     * first codebase loaded that way.  The default is NOT changed to refuse-all
+     * (operator decision pending), so the codebases still load.
+     */
+    @Test
+    public void noRegistry_isLoggedAtWarningOnce_andStillLoads() throws Exception {
+        VerdictRegistryHolder.set(null);
+        PreferredProxyCodebaseProvider.resetNoVerdictRegistryWarning();
+        byte[] app1 = jar("a", null, null);
+        byte[] app2 = jar("b", null, null);
+        server.serve("/one.jar", app1);
+        server.serve("/two.jar", app2);
+
+        final List<String> warnings = new ArrayList<String>();
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            public void publish(java.util.logging.LogRecord r) {
+                if (r.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()
+                        && r.getMessage().contains("No VerdictRegistry is configured")) {
+                    warnings.add(r.getMessage());
+                }
+            }
+            public void flush() { }
+            public void close() { }
+        };
+        java.util.logging.Logger log = java.util.logging.Logger.getLogger(
+                PreferredProxyCodebaseProvider.class.getName());
+        log.addHandler(handler);
+        try {
+            assertEquals("service", resolve(server.url("/one.jar")));
+            assertEquals("service", resolve(server.url("/two.jar")));
+        } finally {
+            log.removeHandler(handler);
+        }
+        assertEquals("one WARNING, not none and not one per codebase", 1, warnings.size());
+        assertNotNull("the codebase still loaded: the opt-out is not a refusal",
+                loaderFor(server.url("/two.jar")));
+    }
+
+    // ------------------------------------------------------------------
     // CL-ATOMICDER-0022: nothing is granted before the verdict, or after a refusal
     // ------------------------------------------------------------------
 
