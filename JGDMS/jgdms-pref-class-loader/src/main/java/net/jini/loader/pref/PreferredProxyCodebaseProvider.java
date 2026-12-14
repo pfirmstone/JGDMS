@@ -46,6 +46,8 @@ import java.security.Permission;
 import java.security.Policy;
 import java.security.Principal;
 import java.security.PrivilegedAction;
+import java.security.PrivilegedActionException;
+import java.security.PrivilegedExceptionAction;
 import java.security.ProtectionDomain;
 import java.security.PublicKey;
 import java.security.UnresolvedPermission;
@@ -1181,8 +1183,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 byte[] jarBytes = readJarBytesBounded(codebase[index]);
                 String contentHash = sha256Hex(jarBytes);
                 inconclusive |= checkVerdictForJar(vr, contentHash, path);
-                jarFiles.put(codebase[index].toExternalForm(),
-                        PrivateJarCopy.create(jarBytes, "jgdms-verified-", true));
+                jarFiles.put(codebase[index].toExternalForm(), createVerifiedCopy(jarBytes));
             }
         } catch (IOException ex) {
             result.discard();
@@ -1192,6 +1193,24 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
             throw ex;
         }
         return new VerifiedCodebase(inconclusive, jarFiles);
+    }
+
+    /**
+     * Makes the private copy a verified jar is held in.  {@code doPrivileged}:
+     * {@code RuntimePermission("createPrivateJarCopy")} is the provider's own,
+     * not that of the code whose unmarshalling led here.
+     */
+    private static PrivateJarCopy createVerifiedCopy(final byte[] jarBytes) throws IOException {
+        try {
+            return AccessController.doPrivileged(new PrivilegedExceptionAction<PrivateJarCopy>() {
+                @Override
+                public PrivateJarCopy run() throws IOException {
+                    return PrivateJarCopy.create(jarBytes, "jgdms-verified-", true);
+                }
+            });
+        } catch (PrivilegedActionException e) {
+            throw (IOException) e.getException();
+        }
     }
 
     /**

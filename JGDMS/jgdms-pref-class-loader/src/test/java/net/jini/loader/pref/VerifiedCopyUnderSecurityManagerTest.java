@@ -91,7 +91,9 @@ public class VerifiedCopyUnderSecurityManagerTest {
     /**
      * A codebase verified against a COMPLIANT verdict loads its class under a
      * SecurityManager although the remote codebase's domain has no
-     * {@code FilePermission} on the verified copy.
+     * {@code FilePermission} on the verified copy, and its caller holds no
+     * {@code RuntimePermission("createPrivateJarCopy")} (the provider's own
+     * {@code doPrivileged} supplies it).
      */
     @Test
     public void aVerifiedCodebaseLoadsUnderASecurityManagerWithoutGrantingTheCodebaseTmpdirAccess()
@@ -124,13 +126,21 @@ public class VerifiedCopyUnderSecurityManagerTest {
             final URL[] codebase = { new URL(server.url("/app.jar")) };
             String path = server.url("/app.jar");
 
+            final String testClasses = Child.class.getProtectionDomain().getCodeSource().getLocation().toString();
             Policy.setPolicy(new Policy() {
                 @Override
                 public boolean implies(ProtectionDomain domain, Permission permission) {
                     java.security.CodeSource source = domain.getCodeSource();
                     URL location = source == null ? null : source.getLocation();
                     boolean remote = location != null && "http".equals(location.getProtocol());
-                    return !(remote && permission instanceof java.io.FilePermission);
+                    // This test (the caller of verifyCodebase) holds no permission to create a
+                    // private jar copy: the provider's own doPrivileged supplies the provider's (T1, round 3).
+                    boolean callerWithoutCopyPermission = location != null
+                            && testClasses.equals(location.toString())
+                            && permission instanceof RuntimePermission
+                            && "createPrivateJarCopy".equals(permission.getName());
+                    return !(remote && permission instanceof java.io.FilePermission)
+                            && !callerWithoutCopyPermission;
                 }
             });
             System.setSecurityManager(new SecurityManager());

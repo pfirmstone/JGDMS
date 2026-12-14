@@ -25,8 +25,11 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
+import java.security.AccessController;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.PrivilegedActionException;
+import java.security.PrivilegedExceptionAction;
 import java.security.Signature;
 import java.security.SignatureException;
 import java.util.ArrayList;
@@ -213,7 +216,7 @@ final class JarAnalyzer {
         // directory the loader uses, which needs a file: java.util.zip.ZipFile
         // has no in-memory form.
         try {
-            final PrivateJarCopy copy = PrivateJarCopy.create(jarBytes, "jgdms-bae-", false);
+            final PrivateJarCopy copy = createCopy(jarBytes);
             try {
                 ZipFile zip = copy.jarFile();
                 CapCounters counters = new CapCounters();
@@ -438,6 +441,24 @@ final class JarAnalyzer {
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * Makes the private copy of the jar that is analysed.  {@code doPrivileged}:
+     * {@code RuntimePermission("createPrivateJarCopy")} is the engine's own, not
+     * that of the code that asked for the analysis.
+     */
+    private static PrivateJarCopy createCopy(final byte[] jarBytes) throws IOException {
+        try {
+            return AccessController.doPrivileged(new PrivilegedExceptionAction<PrivateJarCopy>() {
+                @Override
+                public PrivateJarCopy run() throws IOException {
+                    return PrivateJarCopy.create(jarBytes, "jgdms-bae-", false);
+                }
+            });
+        } catch (PrivilegedActionException e) {
+            throw (IOException) e.getException();
+        }
+    }
 
     /**
      * Converts a JAR entry name (e.g. {@code "com/example/Foo.class"}) to a

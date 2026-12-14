@@ -888,8 +888,11 @@ public class JarAnalyzerTest {
      * {@code PrivateJarCopy}, whose own domain holds the file permissions
      * (Fable review 2026-12-14, R3).  The child denies every
      * {@code FilePermission} to the engine's domain and to the test's, so this
-     * fails if the engine touches the temporary directory itself.  Nothing is
-     * left behind.  Runtime tier: moderate (one JVM start).
+     * fails if the engine touches the temporary directory itself.  The test's
+     * domain is also denied {@code RuntimePermission("createPrivateJarCopy")},
+     * so the analysis fails if the engine does not make the copy in its own
+     * {@code doPrivileged}.  Nothing is left behind.  Runtime tier: moderate
+     * (one JVM start).
      */
     @Test
     public void theEngineNeedsNoFilePermissionToAnalyseAJarUnderASecurityManager() throws Exception {
@@ -918,7 +921,13 @@ public class JarAnalyzerTest {
                     String where = source == null || source.getLocation() == null
                             ? "" : source.getLocation().toString();
                     boolean denied = where.equals(engine) || where.equals(tests);
-                    return !(denied && permission instanceof java.io.FilePermission);
+                    // The caller (this test) holds no permission to create a private jar copy:
+                    // the engine's own doPrivileged supplies the engine's (T1, round 3).
+                    boolean callerWithoutCopyPermission = where.equals(tests)
+                            && permission instanceof RuntimePermission
+                            && "createPrivateJarCopy".equals(permission.getName());
+                    return !(denied && permission instanceof java.io.FilePermission)
+                            && !callerWithoutCopyPermission;
                 }
             });
             System.setSecurityManager(new SecurityManager());

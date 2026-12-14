@@ -78,6 +78,17 @@ import java.util.logging.Logger;
  *     ({@link #closeWhenUnreachable}) and at JVM exit.</li>
  * </ul>
  *
+ * <p><b>Permission to call.</b>  {@link #create} writes with this class's own
+ * file permissions, so any caller could otherwise have the platform write a
+ * file for it (Opus review 2026-12-14, round 2: a domain with no permission
+ * wrote its own jar to the temporary directory and left twenty copies open).
+ * With a SecurityManager installed the caller must hold
+ * {@code RuntimePermission("createPrivateJarCopy")}, checked before anything is
+ * written.  The two trusted callers (the codebase verification of
+ * {@code PreferredProxyCodebaseProvider} and the bytecode analysis engine's
+ * {@code JarAnalyzer}) call inside their own {@code doPrivileged}, so the
+ * permission is theirs and not that of the code that asked them.
+ *
  * <p><b>Permissions.</b>  Every file operation runs in {@code doPrivileged}
  * limited to this class's own protection domain and to the permissions that
  * operation needs, on the paths of this copy only.  The caller needs no
@@ -122,9 +133,15 @@ public final class PrivateJarCopy implements Closeable {
      * @throws IOException if the copy cannot be written or opened, or the file
      *         opened does not hold exactly {@code jarBytes}
      * @throws IllegalArgumentException if {@code namePrefix} is not as above
+     * @throws SecurityException if a SecurityManager is installed and the
+     *         caller lacks {@code RuntimePermission("createPrivateJarCopy")}
      */
     public static PrivateJarCopy create(final byte[] jarBytes, String namePrefix,
             final boolean verifySignatures) throws IOException {
+        SecurityManager sm = System.getSecurityManager();
+        if (sm != null) {
+            sm.checkPermission(new RuntimePermission("createPrivateJarCopy"));
+        }
         checkNamePrefix(namePrefix);
         File base = new File(tmpdir());
         String name = new StringBuilder(namePrefix).append(randomSuffix()).toString();

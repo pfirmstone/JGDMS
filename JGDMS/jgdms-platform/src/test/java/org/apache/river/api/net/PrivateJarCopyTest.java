@@ -383,4 +383,75 @@ public class PrivateJarCopyTest {
             System.exit(0);
         }
     }
+
+    /**
+     * {@link PrivateJarCopy#create} is public in an exported package and writes
+     * with this class's own file permissions, so a caller without
+     * {@code RuntimePermission("createPrivateJarCopy")} is refused before
+     * anything is written (Opus review 2026-12-14, round 2, T1: a domain with no
+     * permission wrote its own jar to the temporary directory and left copies
+     * open).  The caller's domain here is denied the one permission.
+     */
+    @Test
+    public void aCallerWithoutThePermissionIsRefusedBeforeAnythingIsWritten() throws Exception {
+        String output = ForkedJvm.run(PermissionChild.class.getName(), "deny");
+        assertTrue(output, output.contains("OK refused"));
+        assertTrue(output, output.contains("NOTHING written"));
+    }
+
+    /** The control: the same caller, granted the permission, gets its copy, so the refusal above is the check's. */
+    @Test
+    public void aCallerWithThePermissionIsServed() throws Exception {
+        String output = ForkedJvm.run(PermissionChild.class.getName(), "allow");
+        assertTrue(output, output.contains("OK allowed"));
+    }
+
+    /** See {@link #aCallerWithoutThePermissionIsRefusedBeforeAnythingIsWritten}. */
+    public static final class PermissionChild {
+        public static void main(String[] args) throws Exception {
+            final boolean deny = "deny".equals(args[0]);
+            final String testClasses = PermissionChild.class.getProtectionDomain().getCodeSource()
+                    .getLocation().toString();
+            final String prefix = new StringBuilder("jgdms-pjc-perm-").append(args[0]).append('-').toString();
+            Policy.setPolicy(new Policy() {
+                @Override
+                public boolean implies(ProtectionDomain domain, Permission permission) {
+                    java.security.CodeSource source = domain.getCodeSource();
+                    boolean callerDomain = source != null && source.getLocation() != null
+                            && testClasses.equals(source.getLocation().toString());
+                    return !(deny && callerDomain && permission instanceof RuntimePermission
+                            && "createPrivateJarCopy".equals(permission.getName()));
+                }
+            });
+            System.setSecurityManager(new SecurityManager());
+            PrivateJarCopy copy = null;
+            try {
+                copy = PrivateJarCopy.create(jar("a.txt", "perm"), prefix, false);
+            } catch (SecurityException e) {
+                if (!deny) {
+                    System.out.println("FAIL refused although allowed");
+                    System.exit(1);
+                }
+                String[] names = new File(System.getProperty("java.io.tmpdir")).list();
+                for (int i = 0; names != null && i < names.length; i++) {
+                    if (names[i].startsWith(prefix)) {
+                        System.out.println(new StringBuilder("FAIL a copy was written: ").append(names[i]).toString());
+                        System.exit(1);
+                    }
+                }
+                System.out.println("OK refused");
+                System.out.println("NOTHING written");
+                System.exit(0);
+            }
+            if (deny) {
+                System.out.println("FAIL the call was not refused");
+                copy.close();
+                System.exit(1);
+            }
+            String text = read(copy.jarFile(), "a.txt");
+            copy.close();
+            System.out.println("perm".equals(text) ? "OK allowed" : "FAIL wrong bytes");
+            System.exit("perm".equals(text) ? 0 : 1);
+        }
+    }
 }
