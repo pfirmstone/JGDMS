@@ -1473,7 +1473,11 @@ After the migration window, JOSS is removed from the wire entirely:
   issued (it does not answer `NA`). A super class that is neither in the jar nor a JDK type is
   asked of the engine's own class loader, by name and without initialising it, so the JGDMS
   platform's Serializable types (`net.jini.core.entry.Entry` and its implementors) are decided
-  and flagged; a type that loader has and cannot link fails the analysis (no verdict). **Limit:**
+  and flagged; a type that loader has and cannot link fails the analysis (no verdict). A class
+  file of the jar does not settle a name by itself: the JDK and the engine's loader are asked
+  about that name as well, and either one saying Serializable decides (a jar carrying its own
+  class file named `java/util/ArrayList` or `net/jini/core/entry/Entry` otherwise hid that the
+  type the client's loader resolves is Serializable; Fable review 2026-12-14, round 3). **Limit:**
   a super class that neither the jar, the JDK nor the engine's loader has (a `java.*`/`javax.*`
   type of a module the analysing JVM does not have, a class the jar expects from elsewhere)
   cannot be decided and still receives `NA`. Reporting it

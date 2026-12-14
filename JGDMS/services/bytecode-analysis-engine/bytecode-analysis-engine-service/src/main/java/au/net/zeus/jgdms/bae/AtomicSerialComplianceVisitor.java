@@ -678,6 +678,20 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * stack.  A super class that is in none of those places cannot be decided
      * and counts as not Serializable: reporting it INCONCLUSIVE needs a verdict
      * the wire does not carry (STD-006 s5.5 note).
+     *
+     * <p>A class file of the jar does NOT settle a name by itself: the JDK and
+     * the engine's loader are asked about that name as well, and either one
+     * saying Serializable decides.  The jar's copy used to be taken as the whole
+     * answer, so a jar that carried a class file declaring itself
+     * {@code java/util/ArrayList} (stored under any path) with no Serializable in
+     * it got NA for its own subclass of ArrayList and derived COMPLIANT, and the
+     * same for {@code net/jini/core/entry/Entry} (Fable review 2026-12-14, round
+     * 3; measured, {@code SupertypeResolutionTest}).  At the client no loader but
+     * the JDK's defines {@code java.*}, and the codebase loader asks its parent
+     * first for every name that is not preferred, so the jar's copy is not the
+     * type the class gets there.  Which of the two the client takes is not
+     * knowable here; a class that is Serializable under either reading is
+     * treated as Serializable.
      */
     private boolean inheritsSerializable() {
         Deque<String> pending = new ArrayDeque<String>();
@@ -700,7 +714,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
                 for (String iface : shape.interfaces) {
                     pending.add(iface);
                 }
-            } else if (supertypeIsSerializable(name)) {
+            }
+            // Not "else": see above, the jar's own class of this name is not the last word.
+            if (supertypeIsSerializable(name)) {
                 return true;
             }
         }

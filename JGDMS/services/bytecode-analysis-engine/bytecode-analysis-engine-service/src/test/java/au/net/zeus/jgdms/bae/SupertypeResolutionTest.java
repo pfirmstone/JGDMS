@@ -85,6 +85,91 @@ public class SupertypeResolutionTest {
         assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
     }
 
+    // ------------------------------------------------------------------
+    // A class file in the jar does not answer for a type the client takes from elsewhere
+    // (Fable review 2026-12-14, round 3)
+    // ------------------------------------------------------------------
+
+    /** A class file that declares {@code internalName} as its own name, whatever path it is stored under. */
+    static byte[] shapeNamed(String internalName, int access, String superName, String... interfaces) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, access, internalName, null, superName, interfaces);
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    static byte[] jarOfEntries(String[] entryNames, byte[][] contents) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (JarOutputStream jos = new JarOutputStream(baos)) {
+            for (int i = 0; i < entryNames.length; i++) {
+                jos.putNextEntry(new JarEntry(entryNames[i]));
+                jos.write(contents[i]);
+                jos.closeEntry();
+            }
+        }
+        return baos.toByteArray();
+    }
+
+    /**
+     * The jar carries a class file that declares itself {@code java/util/ArrayList}
+     * and is not Serializable.  No class loader but the JDK's defines
+     * {@code java.*}, so at the client the subclass extends the real ArrayList and
+     * is Serializable.  The jar's copy was taken as the answer and the JDK was
+     * never asked: the subclass was NA and the jar COMPLIANT.
+     */
+    @Test
+    public void aClassFileInTheJarNamedAsAJdkTypeDoesNotHideThatTheJdkTypeIsSerializable() throws Exception {
+        byte[] gadget = shape("ListGadget", "java/util/ArrayList");
+        byte[] decoy = shapeNamed("java/util/ArrayList", Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "java/lang/Object");
+        byte[] jar = jarOfEntries(
+                new String[]{ "au/net/zeus/jgdms/bae/test/ListGadget.class", "java/util/ArrayList.class" },
+                new byte[][]{ gadget, decoy });
+        JarAnalysisReport report = analyzer().analyze(new AnalysisRequest(jar, "abc123", null));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                report.getResults().get("au/net/zeus/jgdms/bae/test/ListGadget").getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
+     * As above for a JGDMS platform type, with the class file stored under a path
+     * that is not its name (so no loader could ever define it from this jar): it
+     * declares itself {@code net/jini/core/entry/Entry}, an interface that extends
+     * nothing.  The client's loader asks its parent first and gets the real
+     * {@code Entry}, which extends {@code Serializable}.
+     */
+    @Test
+    public void aClassFileInTheJarNamedAsAPlatformTypeDoesNotHideThatThePlatformTypeIsSerializable() throws Exception {
+        byte[] gadget = shape("EntryGadget", "java/lang/Object", "net/jini/core/entry/Entry");
+        byte[] decoy = shapeNamed("net/jini/core/entry/Entry",
+                Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, "java/lang/Object");
+        byte[] jar = jarOfEntries(
+                new String[]{ "au/net/zeus/jgdms/bae/test/EntryGadget.class", "au/net/zeus/jgdms/bae/test/Decoy.class" },
+                new byte[][]{ gadget, decoy });
+        JarAnalysisReport report = analyzer().analyze(new AnalysisRequest(jar, "abc123", null));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                report.getResults().get("au/net/zeus/jgdms/bae/test/EntryGadget").getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
+     * The control: a super class that only the jar has, and that is not
+     * Serializable, still leaves its subclass NA and the jar COMPLIANT, so the two
+     * refusals above are the hidden type's and not a refusal of every jar that
+     * has a class hierarchy of its own.
+     */
+    @Test
+    public void aSuperClassOnlyTheJarHasThatIsNotSerializableStaysNA() throws Exception {
+        byte[] sub = shape("PlainSub", "au/net/zeus/jgdms/bae/test/JarOnlyBase");
+        byte[] base = shape("JarOnlyBase", "java/lang/Object");
+        byte[] jar = jarOfEntries(
+                new String[]{ "au/net/zeus/jgdms/bae/test/PlainSub.class", "au/net/zeus/jgdms/bae/test/JarOnlyBase.class" },
+                new byte[][]{ sub, base });
+        JarAnalysisReport report = analyzer().analyze(new AnalysisRequest(jar, "abc123", null));
+        assertEquals(AtomicSerialVerdict.NA,
+                report.getResults().get("au/net/zeus/jgdms/bae/test/PlainSub").getAtomicVerdict());
+        assertEquals(VerdictType.COMPLIANT, report.deriveVerdictType());
+    }
+
     /**
      * A super type the engine's loader finds and cannot link fails the analysis
      * (an {@code AnalysisException}); it is not "not Serializable".  The child
