@@ -1730,26 +1730,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     "JAR verdict is INCONCLUSIVE (SHA-256: {0}); proceeding with caution",
                     contentHash);
             if (inconclusiveStrictMode) {
-                try {
-                    // Route the INCONCLUSIVEPermit demand through the SecurityManager
-                    // (so audit managers observe it) rather than AccessController
-                    // directly. With no SM installed there is nothing to enforce.
-                    SecurityManager sm = System.getSecurityManager();
-                    if (sm != null) {
-                        sm.checkPermission(new INCONCLUSIVEPermit(contentHash));
-                    }
-                } catch (SecurityException ex) {
-                    logger.log(Level.SEVERE,
-                            "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: {0})"
-                            + " refused — no INCONCLUSIVEPermit granted; codebase: {1}",
-                            new Object[]{contentHash, path});
-                    throw new IOException(
-                            "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: "
-                            + contentHash
-                            + ") refused — no INCONCLUSIVEPermit granted; codebase: "
-                            + path,
-                            ex);
-                }
+                requireInconclusivePermit(System.getSecurityManager(), contentHash, path);
             }
             return true;
         } else if (type == VerdictType.COMPLIANT) {
@@ -1765,6 +1746,49 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     .append("); codebase refused (fail-closed): ").append(path).toString());
         }
         return false;
+    }
+
+    /**
+     * Strict mode's demand for the {@link INCONCLUSIVEPermit} of
+     * {@code contentHash}, routed through the SecurityManager so audit
+     * managers observe it.  With no SecurityManager the demand cannot be made,
+     * so strict mode refuses: it admits an INCONCLUSIVE jar only on an explicit
+     * grant, and there is nothing to grant it (CL-ATOMICDER-0017).  Set
+     * {@link #INCONCLUSIVE_STRICT_MODE_PROPERTY} to {@code false} to tolerate
+     * INCONCLUSIVE jars without a SecurityManager.
+     *
+     * @param sm the installed SecurityManager, or {@code null} for none
+     * @throws IOException if there is no SecurityManager, or it denies the permit
+     */
+    static void requireInconclusivePermit(SecurityManager sm,
+                                          String contentHash,
+                                          String path) throws IOException {
+        if (sm == null) {
+            logger.log(Level.SEVERE,
+                    "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: {0})"
+                    + " refused — no SecurityManager is installed, so no INCONCLUSIVEPermit"
+                    + " can be demanded; codebase: {1}",
+                    new Object[]{contentHash, path});
+            throw new IOException(new StringBuilder(256)
+                    .append("Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: ")
+                    .append(contentHash)
+                    .append(") refused — no SecurityManager is installed, so no")
+                    .append(" INCONCLUSIVEPermit can be demanded; codebase: ")
+                    .append(path).toString());
+        }
+        try {
+            sm.checkPermission(new INCONCLUSIVEPermit(contentHash));
+        } catch (SecurityException ex) {
+            logger.log(Level.SEVERE,
+                    "Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: {0})"
+                    + " refused — no INCONCLUSIVEPermit granted; codebase: {1}",
+                    new Object[]{contentHash, path});
+            throw new IOException(new StringBuilder(256)
+                    .append("Strict mode: INCONCLUSIVE verdict for JAR (SHA-256: ")
+                    .append(contentHash)
+                    .append(") refused — no INCONCLUSIVEPermit granted; codebase: ")
+                    .append(path).toString(), ex);
+        }
     }
 
     /**

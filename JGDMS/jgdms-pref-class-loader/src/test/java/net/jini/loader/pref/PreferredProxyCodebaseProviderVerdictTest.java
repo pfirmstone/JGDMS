@@ -1466,8 +1466,9 @@ public class PreferredProxyCodebaseProviderVerdictTest {
      *
      * <p>The permit demand is routed through the installed
      * {@link SecurityManager}, so this test installs one that denies
-     * {@link INCONCLUSIVEPermit}.  With no SecurityManager installed the demand
-     * is a no-op; on a JVM where {@code setSecurityManager} is unsupported
+     * {@link INCONCLUSIVEPermit}.  With no SecurityManager installed strict mode
+     * refuses (CL-ATOMICDER-0017, see {@code VerdictPathFailClosedTest}); on a
+     * JVM where {@code setSecurityManager} is unsupported
      * without {@code -Djava.security.manager=allow} the test {@link Assume}-skips.
      */
     @Test

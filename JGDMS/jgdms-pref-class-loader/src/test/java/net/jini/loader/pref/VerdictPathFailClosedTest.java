@@ -229,6 +229,62 @@ public class VerdictPathFailClosedTest {
     }
 
     /**
+     * CL-ATOMICDER-0017: strict mode is on and no SecurityManager is installed.
+     * With no SecurityManager the INCONCLUSIVEPermit demand cannot be made, and
+     * the old code skipped it and admitted the INCONCLUSIVE jar.  Strict mode
+     * must refuse.  Skipped (not failed) when this JVM has a SecurityManager;
+     * {@link #strictModeWithNoSecurityManager_refusesInconclusive_direct} makes
+     * the same check without depending on the JVM's state.
+     */
+    @Test
+    public void strictModeWithoutSecurityManager_refusesInconclusive() throws Exception {
+        org.junit.Assume.assumeTrue("needs a JVM with no SecurityManager",
+                System.getSecurityManager() == null);
+        PreferredProxyCodebaseProvider.setInconclusiveStrictMode(true);
+        try {
+            PreferredProxyCodebaseProvider.admitVerdictType(
+                    VerdictType.INCONCLUSIVE, HASH, PATH);
+            fail("strict mode admitted INCONCLUSIVE with no permit check");
+        } catch (IOException refused) {
+            assertTrue(refused.getMessage().toLowerCase().contains("strict"));
+        }
+    }
+
+    /** The same refusal, made on the demand itself so no JVM state can skip it. */
+    @Test
+    public void strictModeWithNoSecurityManager_refusesInconclusive_direct() {
+        try {
+            PreferredProxyCodebaseProvider.requireInconclusivePermit(null, HASH, PATH);
+            fail("no SecurityManager: the permit cannot be demanded, so strict mode must refuse");
+        } catch (IOException refused) {
+            assertTrue(refused.getMessage().contains(HASH));
+            assertTrue(refused.getMessage().toLowerCase().contains("strict"));
+        }
+    }
+
+    /**
+     * Control: with strict mode off, INCONCLUSIVE is still tolerated (the
+     * documented opt-out), so the refusal above comes from strict mode.
+     */
+    @Test
+    public void nonStrictModeStillToleratesInconclusive() throws Exception {
+        PreferredProxyCodebaseProvider.setInconclusiveStrictMode(false);
+        assertTrue(PreferredProxyCodebaseProvider.admitVerdictType(
+                VerdictType.INCONCLUSIVE, HASH, PATH));
+    }
+
+    /**
+     * Control: a COMPLIANT verdict needs no permit, in strict mode with no
+     * SecurityManager.
+     */
+    @Test
+    public void strictModeStillAdmitsCompliant() throws Exception {
+        PreferredProxyCodebaseProvider.setInconclusiveStrictMode(true);
+        assertFalse(PreferredProxyCodebaseProvider.admitVerdictType(
+                VerdictType.COMPLIANT, HASH, PATH));
+    }
+
+    /**
      * Control: a NON_COMPLIANT answer replaces the cache entry, so an outage
      * after it refuses.
      */
