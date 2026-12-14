@@ -438,6 +438,52 @@ public class CodebaseVerificationResolveTest {
     }
 
     // ------------------------------------------------------------------
+    // Fable F7: only a loader the provider verified is "verified code"
+    // ------------------------------------------------------------------
+
+    /** What Security.grant(Class, CodeSource[], ...) says about {@code clazz}'s loader. */
+    private static String verifiedCheck(Class<?> clazz, String jarUrl) throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new net.jini.security.policy.DynamicPolicyProvider(new Policy() { }));
+            net.jini.security.Security.grant(clazz,
+                    new java.security.CodeSource[]{
+                        new java.security.CodeSource(new URL(jarUrl),
+                                (java.security.cert.Certificate[]) null) },
+                    null, new Permission[]{ new RuntimePermission("codebase-test") });
+            return "granted";
+        } catch (IllegalStateException refused) {
+            return "not verified";
+        } catch (IllegalArgumentException noDigestOnThisJvm) {
+            return "past the verified check";
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
+    @Test
+    public void aLoaderWhoseJarsAllHaveCompliantVerdictsIsMarkedVerified() throws Exception {
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+        assertEquals("service", resolve(url));
+        Class<?> marker = loaderFor(url).loadClass("p.Marker");
+        assertTrue(verifiedCheck(marker, url), !"not verified".equals(verifiedCheck(marker, url)));
+    }
+
+    @Test
+    public void aLoaderBuiltWithNoVerdictCheckIsNotVerified() throws Exception {
+        VerdictRegistryHolder.set(null);
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        String url = server.url("/app.jar");
+        assertEquals("service", resolve(url));
+        Class<?> marker = loaderFor(url).loadClass("p.Marker");
+        assertEquals("not verified", verifiedCheck(marker, url));
+    }
+
+    // ------------------------------------------------------------------
     // CL-ATOMICDER-0022: nothing is granted before the verdict, or after a refusal
     // ------------------------------------------------------------------
 

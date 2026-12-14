@@ -2649,6 +2649,18 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 }
                 if (inconclusiveVerdictSeen) {
                     Security.markInconclusiveProxyClassLoader(loader);
+                } else if (vr != null) {
+                    // Every jar was hashed and has a COMPLIANT verdict: the only
+                    // loaders Security.grant treats as verified code (Fable F7).
+                    // doPrivileged: the permission to mark is the provider's own.
+                    final ClassLoader verifiedLoader = loader;
+                    AccessController.doPrivileged(new PrivilegedAction<Void>() {
+                        @Override
+                        public Void run() {
+                            Security.markVerifiedProxyClassLoader(verifiedLoader);
+                            return null;
+                        }
+                    });
                 }
                 success = true;
             } finally {

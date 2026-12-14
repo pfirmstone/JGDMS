@@ -473,6 +473,90 @@ public class DigestDomainGrantTest {
         }
     }
 
+    /**
+     * Fable F7: the digest-scoped overload promises to grant to the "verified
+     * code" of a loader, but treated any loader that was not marked INCONCLUSIVE
+     * as verified, so an unmarked loader (one no verdict check ever saw) was
+     * trusted.  Unmarked is unverified: nothing is granted.
+     */
+    @Test
+    public void securityOverloadRefusesAnUnmarkedLoader() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
+            try {
+                Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
+                        NONE, new Permission[]{PERM});
+                fail("an unmarked loader is not a verified loader");
+            } catch (IllegalStateException expected) { }
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
+    /** A class without a loader (a bootstrap class) is unmarked too. */
+    @Test
+    public void securityOverloadRefusesAClassWithNoLoader() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            try {
+                Security.grant(String.class, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
+                        NONE, new Permission[]{PERM});
+                fail("a bootstrap class has no verified loader");
+            } catch (IllegalStateException expected) { }
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
+    /**
+     * Control: a loader marked verified gets past the verified check.  It then
+     * reaches the policy, which refuses a code source that carries no digest
+     * (IllegalArgumentException on a JVM without digests) or grants it; either
+     * way the refusal is not the one the unmarked loader gets.
+     */
+    @Test
+    public void securityOverloadAdmitsAVerifiedMarkedLoader() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
+            Security.markVerifiedProxyClassLoader(loader);
+            try {
+                Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
+                        NONE, new Permission[]{PERM});
+            } catch (IllegalStateException refused) {
+                fail("a verified loader must pass the verified check: " + refused);
+            } catch (IllegalArgumentException noDigestOnThisJvm) {
+                // past the verified check, refused by the policy for want of a digest
+            }
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
+    /** Control: a loader marked both verified and inconclusive is still not verified. */
+    @Test
+    public void securityOverloadRefusesALoaderMarkedBothVerifiedAndInconclusive() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
+            Security.markVerifiedProxyClassLoader(loader);
+            Security.markInconclusiveProxyClassLoader(loader);
+            try {
+                Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
+                        NONE, new Permission[]{PERM});
+                fail("inconclusive is not verified");
+            } catch (IllegalStateException expected) { }
+        } finally {
+            Security.invalidateInconclusiveProxyLoaderGrants();
+            Policy.setPolicy(original);
+        }
+    }
+
     @Test
     public void digestDomainDeliversPermissionThroughThePolicy() throws Exception {
         assumeDigest();
