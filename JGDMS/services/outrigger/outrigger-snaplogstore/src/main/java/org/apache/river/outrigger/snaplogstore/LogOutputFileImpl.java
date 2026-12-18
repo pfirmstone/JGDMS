@@ -42,6 +42,12 @@ import net.jini.space.InternalSpaceException;
  * disk, so when the operation logging function returns, the data is
  * committed to the log in a recoverable way.
  * <p>
+ * The objects in a record are serialised before any byte of the record is
+ * written. Their <code>store</code> methods can fail with an unchecked
+ * exception, and an opcode left behind by a failed record makes every later
+ * record unreadable, so the space cannot restart (seen 2026-12-14 with the
+ * default lookup attributes, which have no DER form).
+ * <p>
  * <code>LogOutputFile</code> cannot extend <code>Observable</code>
  * because it must extend <code>LogFile</code> (clearly
  * <code>Observable</code> should have been an interface).  It acts as
@@ -215,9 +221,10 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
      * Log a change in join state
      */
     public void joinStateOp(StorableObject state) {
+	final BaseObject record = new BaseObject(state);
 	try {
 	    out.writeByte(JOINSTATE_OP);
-	    out.writeObject(new BaseObject(state));
+	    out.writeObject(record);
 	    flush();
 	} catch (IOException e) {
 	    failed(e);
@@ -228,9 +235,10 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
      * Log a <code>write</code> operation.
      */
     public void writeOp(StorableResource entry, Long txnId) {
+	final Resource record = new Resource(entry);
 	try {
 	    out.writeByte(WRITE_OP);
-	    out.writeObject(new Resource(entry));
+	    out.writeObject(record);
 	    out.writeObject(txnId);
 
 	    // A write operation under a transaction does not need to be
@@ -244,15 +252,19 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
 
     // Inherit java doc from supertype
     public void writeOp(StorableResource entries[], Long txnId) {
+	final Resource[] records = new Resource[entries.length];
+	for (int i=0; i<entries.length; i++) {
+	    records[i] = new Resource(entries[i]);
+	}
 	try {
 	    out.writeByte(BATCH_WRITE_OP);
 	    out.writeObject(txnId);
 
 	    // In the middle of records we need to use the stream's
 	    // writeInt, not our private one	    
-	    out.writeInt(entries.length);
-	    for (int i=0; i<entries.length; i++) {
-		out.writeObject(new Resource(entries[i]));
+	    out.writeInt(records.length);
+	    for (int i=0; i<records.length; i++) {
+		out.writeObject(records[i]);
 	    }
 
 	    // A write operation under a transaction does not need to be
@@ -310,9 +322,11 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
     public void registerOp(StorableResource registration,
 					String type, StorableObject[] templates) 
     {
+	final Registration record =
+	    new Registration(registration, type, templates);
 	try {
 	    out.writeByte(REGISTER_OP);
-	    out.writeObject(new Registration(registration, type, templates));
+	    out.writeObject(record);
 	    flush();
 	} catch (IOException e) {
 	    failed(e);
@@ -354,10 +368,11 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
      */
     public void prepareOp(Long txnId,
 				       StorableObject transaction) {
+	final BaseObject record = new BaseObject(transaction);
 	try {
 	    out.writeByte(PREPARE_OP);
 	    out.writeObject(txnId);
-	    out.writeObject(new BaseObject(transaction));
+	    out.writeObject(record);
 	    flush();
 	} catch (IOException e) {
 	    failed(e);

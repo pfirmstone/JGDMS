@@ -1,24 +1,24 @@
 <!-- CLAIM-HEADER (edit in place; body is append-only)
-GOVERNING STATE: E:\Claude\claim_register\rulings\JGDMS\INDEX.md  (RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0333, RL-JGDMS-0340, RL-JGDMS-0346, RL-JGDMS-0348); E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0024 to RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0014); rulings RL-JGDMS-0371; E:\Claude\claim_register\hypotheses\TURNSTILE\INDEX.md  (CL-TURNSTILE-0004)
+GOVERNING STATE: E:\Claude\claim_register\rulings\JGDMS\INDEX.md  (RL-JGDMS-0325, RL-JGDMS-0326, RL-JGDMS-0333, RL-JGDMS-0340, RL-JGDMS-0346, RL-JGDMS-0348, RL-JGDMS-0361 to RL-JGDMS-0363); E:\Claude\claim_register\rulings\DIRTYCHAI\INDEX.md  (RL-DIRTYCHAI-0024 to RL-DIRTYCHAI-0028); E:\Claude\claim_register\hypotheses\UPMERGE\INDEX.md  (CL-UPMERGE-0001 to CL-UPMERGE-0014); rulings RL-JGDMS-0371; E:\Claude\claim_register\hypotheses\TURNSTILE\INDEX.md  (CL-TURNSTILE-0004)
 LATEST ADDENDUM: none
 SUPERSEDED BY: none
-FASTEST-AGEING SECTION: "CURRENT STATE" - the operator's uncommitted DirtyChai linker change, Turnstile's review findings, another session's uncommitted snaplogstore files, and the DirtyChai linker-permission advice
+FASTEST-AGEING SECTION: "CURRENT STATE" - the operator's uncommitted DirtyChai changes and my uncommitted tests, Turnstile's review findings, another session's uncommitted snaplogstore files, and the secure-protocol rulings
 BOUNDED BY: C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\DESIGN-Outrigger-CEL-Filter-B3.md; C:\Users\peter\Documents\GitHub\JGDMS\JGDMS\docs\JGDMS-STD-011-CEL-Filter-Expression-Format-v0.1-DRAFT.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-11-array-fields\REVIEW.md; C:\Users\peter\Documents\DirtyChai-reviews\2026-12-11-target-layout\REVIEW.md; C:\Users\peter\Documents\JGDMS-reviews\2026-12-13-filter-outside-lock\REVIEW.md; J:\turnstile-2026-12-13\lockrev\opus\REVIEW.md; J:\turnstile-2026-12-13\lockrev\fable\REVIEW.md; C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md
 JOURNAL: E:\Claude\mail\upmerge\STATE.md
 -->
 
-# Handover: Outrigger fixes pushed; Turnstile findings open; DirtyChai linker change under review, 2026-12-15
+# Handover: Outrigger fixes pushed; Turnstile findings open; DirtyChai linker change reviewed and tested, 2026-12-18
 
 Author: Claude (claude-sonnet-5-5), session "Authorization changes in upstream merge", mailbox nickname `upmerge`.
 It supersedes `HANDOVER-cel-cost-and-native-memory-2026-12-10.md` (same folder) for current state.
 
 ## CURRENT STATE
 
-AS-OF: 2026-12-15 14:49
+AS-OF: 2026-12-18 09:09
 
 TRIGGERS:
-BEFORE advising a DirtyChai commit: run `git status`; editor `.TMP` files were staged on 2026-12-15 (`src/java.base/share/classes/org/apache/river/api/security`).
-BEFORE trusting a DirtyChai Windows test run: compare class dates under `build/windows-x86_64-server-release/jdk/modules/java.base` with the source dates.
+BEFORE advising a DirtyChai commit: run `git status`; six editor `.TMP` files were untracked under `src/` on 2026-12-18 (for example `src/java.base/share/classes/jdk/internal/foreign/BufferStack.java~RF1660f382.TMP`).
+BEFORE trusting a DirtyChai Windows test run: compare class dates under `build/windows-x86_64-server-release/jdk/modules` with the source dates, and note which image ran; `jdk/` is exploded, and `make test` runs `images/jdk`.
 BEFORE changing the take path or `completeTake`: read CL-TURNSTILE-0004 (`show CL-TURNSTILE-0004`).
 BEFORE committing in JGDMS: run `git status` and `git log -5`; other sessions commit in this checkout (`700e0274c`, CL-UPMERGE-0011).
 BEFORE writing or editing any file under DirtyChai `src/`: advise only (`C:\Users\peter\Documents\GitHub\DirtyChai\CLAUDE.md`).
@@ -26,15 +26,25 @@ BEFORE writing or editing any file under DirtyChai `src/`: advise only (`C:\User
 On any turn: run `python -I E:\Claude\tools\mailcheck.py upmerge`. The mail watcher is not armed, to save budget (since 2026-12-14).
   The operator set up the mailbox: "Yes setup a mailbox for upmerge." (2026-12-11). Journal: `E:\Claude\mail\upmerge\STATE.md`.
 
-BUDGET: on 2026-12-14 20:13 seats were paused at 97% of the weekly budget. Since then the operator has asked for a review and this handover. Start nothing they have not asked for.
+BUDGET: on 2026-12-14 20:13 seats were paused at 97% of the weekly budget. Since then the operator has asked for DirtyChai reviews and tests, a client email to be read, and this handover (to 2026-12-18). Start nothing they have not asked for. I do not know the budget now.
   Operator, as relayed by Panel (`2026-12-14-panel-1656`): "weekly budget is at 97%, ask running sub agent to pause and a sensible position and prepare their handover."
 
-DIRTYCHAI: the operator wrote the linker change; nine files under `src/` were uncommitted on 2026-12-15 (six at my first review).
+DIRTYCHAI: the operator's linker change is uncommitted: eleven files under `src/` on 2026-12-18. I changed none of them.
   Operator, 2026-12-15: "Please review my changes:" with a `tierAI` result of 41 passed, 2 skipped; then "Binding.java - how to obtain the arena's session?" (answered).
-My review, about 14:30: not ready to commit. Two files did not compile, and the build held older classes for four of the six, so the run did not test them.
-  Details were given in chat only: this file is in a public repository. The files may have changed since; I have not looked.
+  Operator, 2026-12-16: "I considered reinterpret, however it duplicates code and added complexity, I decided that we should wait to see whether it was warranted." Later: "I took your advice, did you want to check my changes?"
+My reviews were given in chat only: this file is in a public repository, so the findings are not repeated here.
+  Latest check, 2026-12-16: the foreign, font and console tests under `test/jdk/ai` passed 12 of 12 on `build/windows-x86_64-server-release/images/jdk`, which held the operator's change.
+  Last `tierAI` run the operator pasted: 43 passed, 1 failed (the socket test, since fixed), 2 skipped, before my newer tests existed.
+  Not run: Linux, the fallback linker, `CLibrary`.
+My Zone T tests, uncommitted, under `test/jdk/ai`: `java/lang/foreign/UpcallPermissionNotViralTest.java`, `java/lang/foreign/ReinterpretFormsStayDeniedTest.java`, `java/awt/font/TextLayoutNativePermissionNotViralTest.java`, `sun/font/StrikeCacheNativePermissionNotViralTest.java`, `jdk/internal/org/jline/ConsoleBindingsPermissionNotViralTest.java`.
+  Each header records its controls. `ReinterpretFormsStayDeniedTest` has not been run against a JDK where a public form skips the check; its header says how.
+  Operator, 2026-12-16: "Yes, add it" (the reinterpret test) and "Yes, fix it" (the socket test below).
+I also edited `au/zeus/jdk/authorization/tool/SecurityPolicyWriterSocketTest.java`, an AI-authored test: explicit ports now come from 32768-49151. It failed 4 of 30 runs before and 0 of 30 after.
+  Population: jtreg on `images/jdk`, Windows, 2026-12-16; counts from a scratch loop, not kept.
+Speed of the DirtyChai change, 2026-12-16: a struct downcall under the default security manager with an allow-all policy took 2.1 us committed and 32 ns now; with 40 extra frames, 4.5 us and 108 ns. Without a security manager, 33 ns and 33 ns.
+  Population: median of 3 JVMs per case, Windows, my own benchmark of the committed and current sources patched over `jdk/`; not kept.
 
-JGDMS: `trunk` matched `origin/trunk` at 14:48 on 2026-12-15. Check with `git log --oneline origin/trunk..HEAD`.
+JGDMS: `trunk` is one commit ahead of `origin/trunk` on 2026-12-18 09:10: `dba514c9f`, this handover, committed by me and not pushed. Check with `git log --oneline origin/trunk..HEAD`.
   The work: `a67d000c8`, `4e2565309` (RL-JGDMS-0325), `04fb8e073`, `750d271a6`, `700e0274c`, `9be8d9158`, `a2e78ee84`; claims CL-UPMERGE-0009 to 0014.
   All Outrigger tests passed on `9be8d9158` when I ran them (68, 237, 7 cases, 0 failures: outrigger-dl, outrigger-service, outrigger-cel-authoring).
   `a2e78ee84` (prepare and abort log order): not checked or tested by me. See CL-UPMERGE-0014.
@@ -55,6 +65,10 @@ Sessions this one started, and their descendants: list them with `list_sessions`
   `SnapLogStore` check `local_a6de25c1-f47d-490c-917f-506aada7bea2`: reported waiting on the operator about storing lookup attributes.
 
 No separate run-time cost ceiling per evaluation: RL-JGDMS-0348, booked by Turnstile. Operator, 2026-12-13, as booked: "Yes to 1 and 2."
+
+Secure protocols for smart proxies: RL-JGDMS-0361, RL-JGDMS-0362, RL-JGDMS-0363, booked by Turnstile (session `87076cba`) on 2026-12-13. I read all three with `show` on 2026-12-18.
+  RL-JGDMS-0362, operator, as booked: "I think we will need to design Jini Endpoints for the secure protocols, so constraints can be enforced." and "I agree with your assessment to split it into two." The register says no design is started.
+  The operator asked Lattice about it, not this session. I have not checked Turnstile's work on it since 2026-12-13.
 
 ARRAYS: committed.
   `8f69d51e0` filters search arrays (RL-JGDMS-0326); `795832292` `float[]` and `double[]` are read back and searchable; `2c884bba1` `char[]` is read back and boxed arrays get their own wire type (RL-JGDMS-0346).
@@ -102,12 +116,13 @@ Register: CL-UPMERGE-0009 to CL-UPMERGE-0014 published; `sync` found nothing to 
 What I did NOT check:
   Turnstile's two review files and patches: not read; only its mail and CL-TURNSTILE-0004.
   No Outrigger server was run live: the lock change and the transaction fix are tested on `EntryHolder`, `EntryHandle` and `Txn` directly, not through the QA suite or a transaction manager.
-  Performance was not measured.
+  Outrigger performance was not measured; the DirtyChai figures are above.
   The array search has not been run through a live Outrigger server, or on Linux.
   Nothing was tested against a Rust or Haskell peer: none exists, only plans (`docs/SOW-Rust-Haskell-JERI-AtomicDER-CEL-Implementation-Plan.md`).
   The on-disk format of a persistent Outrigger store holding boxed array fields.
   The DirtyChai Fable report's findings, apart from re-reading the sites named above.
-  DirtyChai source since my 2026-12-15 review; the fallback linker, which no run here exercises.
+  DirtyChai source changed after 2026-12-16; the fallback linker, which no run here exercises; Linux.
+  Turnstile's work on the secure-protocol library since 2026-12-13.
   The two follow-up sessions' claims of passing tests after `9be8d9158`, and their uncommitted files.
 
 <!-- HISTORY-BELOW: kept as written -->
