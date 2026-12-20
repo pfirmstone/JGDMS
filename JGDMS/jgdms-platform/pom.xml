@@ -150,6 +150,43 @@
                          profile below is active. -->
                     <argLine>-Djava.security.manager=allow ${jgdms.dirtychai.args}</argLine>
                 </configuration>
+                <executions>
+                    <!-- These tests install a SecurityManager that they cannot
+                         remove (DirtyChai refuses setSecurityManager(null)), and
+                         it allows everything outside the test's own window.
+                         Left in a shared JVM it changed the results of later
+                         tests: since DirtyChai 6319217f6a0 (#242)
+                         AccessController.checkPermission asks the installed
+                         SecurityManager, so MultiSubjectGrantAuthorizationTest
+                         saw a denial granted, and the RMI class loader, which
+                         runs only when one is installed, made 28 marshalling
+                         tests fail (CL-CELFILTER-0018, 2026-12-20).  Each runs
+                         in a JVM of its own instead. -->
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/AgentDelegationCeilingTest.java</exclude>
+                                <exclude>**/LeasedDelegationTest.java</exclude>
+                                <exclude>**/DynamicPolicyProviderOneShotTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>security-manager-installing-tests</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/AgentDelegationCeilingTest.java</include>
+                                <include>**/LeasedDelegationTest.java</include>
+                                <include>**/DynamicPolicyProviderOneShotTest.java</include>
+                            </includes>
+                            <reuseForks>false</reuseForks>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
