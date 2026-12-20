@@ -167,7 +167,7 @@ class ReadIfExistsWatcher extends SingletonQueryWatcher
 	     * resolving -- fail => not a match, ever (return false). */
 	    final FilterSet filters = filters();
 	    if (!filters.isEmpty() && !FilterEval.matches(filters, rep)) {
-		lockedEntries.reject(rep.id());
+		lockedEntries.reject(handle);
 		return false;
 	    }
 	    resolve(handle, null);

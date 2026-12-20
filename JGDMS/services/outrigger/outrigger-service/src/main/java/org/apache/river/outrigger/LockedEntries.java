@@ -61,6 +61,18 @@ final class LockedEntries extends AbstractSet<Uuid> {
 	ids.remove(id);
     }
 
+    /**
+     * The query's filter rejected this entry, found in the backlog. Its
+     * removal may have been processed already, and nothing would then
+     * forget the rejection.
+     */
+    void reject(EntryHandle handle) {
+	final Uuid id = handle.rep().id();
+	reject(id);
+	if (handle.removed())
+	    remove(id);
+    }
+
     @Override
     public boolean add(Uuid id) {
 	return !rejected.contains(id) && ids.add(id);

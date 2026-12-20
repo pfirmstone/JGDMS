@@ -225,7 +225,7 @@ class TransactableReadIfExistsWatcher extends SingletonQueryWatcher
 		return true;
 	    }
 	    if (capture == EntryHolder.Capture.REJECTED)
-		lockedEntries.reject(rep.id());
+		lockedEntries.reject(handle);
 
 	    // did not resolve
 	    return false;

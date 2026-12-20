@@ -458,4 +458,66 @@ public class FilteredIfExistsTest {
             assertResolvedWithNothing(watcher);
         }
     }
+
+    /** The entry is gone from the space, as a take or an expiry leaves it. */
+    private static void remove(EntryHandle handle) {
+        synchronized (handle) {
+            assertTrue(handle.remove());
+        }
+    }
+
+    /**
+     * The watcher forgets a rejection once the entry is gone, whichever of
+     * the removal and the rejection it came to first: after the removal has
+     * been processed, a replay of the entry's write from the backlog must not
+     * leave a rejection that nothing will ever forget.
+     */
+    @Test
+    public void aRejectionOfAnEntryAlreadyGoneDoesNotOutliveIt() throws Exception {
+        transaction(READER);
+        final long now = System.currentTimeMillis();
+        for (Kind kind : KINDS) {
+            final EntryHandle handle = write("other", null);
+            final SingletonQueryWatcher watcher =
+                    kind.watcher(new HashSet<Uuid>(), txn(READER));
+            watcher.setFilters(wanted());
+            new TransitionWatchers(space()).add(watcher, handle.rep());
+
+            remove(handle);
+            watcher.process(new EntryTransition(handle, null, false, false, false), now);
+            watcher.catchUp(new EntryTransition(handle, null, true, true, true), now);
+
+            final LockedEntries locked = (LockedEntries) get(watcher, "lockedEntries");
+            final String name = watcher.getClass().getSimpleName();
+            assertTrue(name + " still remembers a rejection", locked.add(handle.rep().id()));
+        }
+    }
+
+    /**
+     * A rejected entry that is then removed is not waited for when the
+     * backlog replays an earlier transition of it: the replay must not put it
+     * back, now that the rejection has been forgotten.
+     */
+    @Test
+    public void aRemovedEntryIsNotWaitedForWhenAnEarlierTransitionIsReplayed()
+            throws Exception {
+        transaction(READER);
+        transaction(WRITER);
+        final Txn writer = txn(WRITER);
+        final long now = System.currentTimeMillis();
+        for (Kind kind : KINDS) {
+            final EntryHandle handle = write("other", null);
+            final SingletonQueryWatcher watcher =
+                    kind.watcher(new HashSet<Uuid>(), txn(READER));
+            watcher.setFilters(wanted());
+            new TransitionWatchers(space()).add(watcher, handle.rep());
+
+            watcher.process(new EntryTransition(handle, null, true, true, true), now);
+            remove(handle);
+            watcher.process(new EntryTransition(handle, null, false, false, false), now);
+            watcher.catchUp(new EntryTransition(handle, writer, true, true, true), now);
+            ((IfExistsWatcher) watcher).caughtUp();
+            assertResolvedWithNothing(watcher);
+        }
+    }
 }
