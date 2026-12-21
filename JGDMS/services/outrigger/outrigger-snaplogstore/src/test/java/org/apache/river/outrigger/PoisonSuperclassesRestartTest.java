@@ -79,6 +79,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -1528,21 +1529,40 @@ public class PoisonSuperclassesRestartTest {
         /** Whether the call had registered its watcher before the write was made. */
         boolean registered;
         String write;
+        /** Whether the call is one that must be handed nothing; the four fields below are measured for it only. */
+        boolean negative;
         /** Whether the journal had processed the write: a match-any registration made after the call's was told of it. */
         boolean processed;
+        /** How many events that match-any registration held when the barrier ended (the barrier wants exactly one). */
+        int events;
+        /** Whether the call's watcher had been resolved with an entry when the barrier ended, before the call was interrupted. */
+        boolean watcherResolvedWithEntry;
+        /** Whether the space still held the written entry when the barrier ended, before the call was interrupted. */
+        boolean writtenEntryKept;
         /** Whether the call was still waiting {@link #NOT_HANDED_WATCH_MS} after the journal had processed the write. */
         boolean waitingAfterWatch;
         boolean finished;
         EntryRep handed;
         String raw;
-        /** Whether the space still held an entry that the call's template matches once the call had returned. */
+        /** Whether the space still held an entry that the call's template matches once the call had returned (measured for a positive call only). */
         boolean entryLeft;
 
+        /** A measured value, or "n/a" where this kind of meeting does not measure it. */
+        private String measured(boolean applies, boolean value) {
+            return applies ? String.valueOf(value) : "n/a";
+        }
+
         String observed(WaitingCall kind) {
+            boolean barrier = negative && registered;
             return text("F4 OBSERVED: ", kind, " write=", write, "; call finished=", finished, "; handed=",
                     handed == null ? "nothing" : text(handed.classFor(), " hash=", handed.getHash()), "; raw=", raw,
-                    "; watcher registered before the write=", registered, "; journal processed the write=", processed,
-                    "; still waiting after the watch=", waitingAfterWatch, "; entry left in the space=", entryLeft);
+                    "; watcher registered before the write=", registered,
+                    "; journal processed the write=", measured(barrier, processed),
+                    " (events at the match-any registration=", barrier ? String.valueOf(events) : "n/a", ")",
+                    "; call's watcher resolved with an entry before the interrupt=", measured(barrier, watcherResolvedWithEntry),
+                    "; written entry still in the space before the interrupt=", measured(barrier, writtenEntryKept),
+                    "; still waiting after the watch=", measured(barrier, waitingAfterWatch),
+                    "; entry left in the space=", measured(!negative, entryLeft));
         }
     }
 
@@ -1581,7 +1601,8 @@ public class PoisonSuperclassesRestartTest {
         final PersistentOutriggerImpl server = boot(config);
         try {
             final CountDownLatch registered = new CountDownLatch(1);
-            hookTemplates(server).arm(null, registered);
+            HookedTransitionWatchers hook = hookTemplates(server);
+            hook.arm(null, registered);
             final WaitingCall call = kind;
             final EntryRep tmpl = template;
             final Object[] result = new Object[1];
@@ -1597,15 +1618,27 @@ public class PoisonSuperclassesRestartTest {
             waiter.setDaemon(true);
             waiter.start();
             Meeting m = new Meeting();
+            m.negative = !handsIt;
             m.registered = registered.await(REGISTER_LIMIT_MS, TimeUnit.MILLISECONDS);
             if (m.registered) {
                 String told = text("meet-", System.nanoTime());
                 if (!handsIt) server.notify(null, null, new StoredListener(told), 3600000L, null);
+                // A copy off the wire made before the write: the server may change the object it is given, and the
+                // space's own version of the class is the one this entry carries.
+                EntryRep writtenCopy = wire(written);
                 m.write = attempt(server, written);
                 if (handsIt) {
                     waiter.join(WAIT_LIMIT_MS);
                 } else {
                     m.processed = awaitEvents(told, 1, EVENT_LIMIT_MS);
+                    m.events = StoredListener.eventsFor(told);
+                    // The call's watcher has been offered the write by now. What it was resolved with, and
+                    // whether the entry is still in the space, are read here, before the interrupt can
+                    // disturb the call thread (review8-opus R8-1): no clock decides.
+                    // The space is asked with a contents query, not a read: a read of the written fieldless Marker
+                    // (and a match-any read) returns a query cookie although the entry is in the space (MEASURED).
+                    m.watcherResolvedWithEntry = hook.resolvedWithAnEntry();
+                    m.writtenEntryKept = firstBatchSize(server.contents(new EntryRep[] { writtenCopy }, null, EVENT_LIMIT_MS, 10L)) == 1;
                     waiter.join(NOT_HANDED_WATCH_MS);
                     m.waitingAfterWatch = waiter.isAlive();
                     if (m.waitingAfterWatch) {
@@ -1634,8 +1667,13 @@ public class PoisonSuperclassesRestartTest {
      */
     private static void assertNotHandedAndMet(Meeting m, String observed) {
         assertTrue(text("the call never registered its watcher, so nothing was measured: ", observed), m.registered);
+        assertFalse(text("the call's watcher was resolved with the entry (the call was not interrupted by then): ", observed),
+                m.watcherResolvedWithEntry);
+        assertTrue(text("the written entry was removed from the space, though the call was handed nothing yet: ", observed),
+                m.writtenEntryKept);
         assertNull(observed, m.handed);
-        assertTrue(text("the journal never processed the write, so nothing was measured: ", observed), m.processed);
+        assertTrue(text("the match-any registration held ", m.events, " events, expected exactly 1, so the journal did not process the write once and nothing was measured: ", observed),
+                m.processed);
         assertTrue(text("the call returned although nothing matched it: ", observed), m.waitingAfterWatch);
     }
 
@@ -2403,6 +2441,8 @@ public class PoisonSuperclassesRestartTest {
         private static final class Arming {
             final Runnable before;
             final CountDownLatch after;
+            /** The watcher this registration added; set before {@code after} is counted down. */
+            volatile TransitionWatcher watcher;
 
             Arming(Runnable before, CountDownLatch after) {
                 this.before = before;
@@ -2412,6 +2452,8 @@ public class PoisonSuperclassesRestartTest {
 
         private final TransitionWatchers real;
         private volatile Arming armed;
+        /** The arming of the latest {@link #arm}; {@link #armed} is cleared by the registration it was for. */
+        private volatile Arming latest;
 
         HookedTransitionWatchers(OutriggerServerImpl server, TransitionWatchers real) {
             super(server);
@@ -2419,7 +2461,30 @@ public class PoisonSuperclassesRestartTest {
         }
 
         /** Runs {@code before} (if not null) before, and counts {@code after} (if not null) down after, the next registration. */
-        void arm(Runnable before, CountDownLatch after) { armed = new Arming(before, after); }
+        void arm(Runnable before, CountDownLatch after) {
+            Arming arming = new Arming(before, after);
+            latest = arming;
+            armed = arming;
+        }
+
+        /**
+         * Whether the watcher of the registration that {@link #arm} was for has been resolved with an entry (a
+         * take of several templates: with entries). False while it is unresolved or resolved with none. A fault
+         * that hands the entry to a call is visible here before the call thread returns it, so an interrupt that
+         * ends the call cannot hide it (review8-opus R8-1).
+         */
+        boolean resolvedWithAnEntry() {
+            TransitionWatcher watcher = latest.watcher;
+            if (watcher instanceof SingletonQueryWatcher) {
+                SingletonQueryWatcher single = (SingletonQueryWatcher) watcher;
+                return single.isResolved() && single.resolvedWithEntry() != null;
+            }
+            if (watcher instanceof TakeMultipleWatcher) {
+                TakeMultipleWatcher several = (TakeMultipleWatcher) watcher;
+                return several.isResolved() && several.resolvedWithEntries() != null;
+            }
+            throw new IllegalStateException(text("the registered watcher is not a query watcher: ", watcher));
+        }
 
         @Override
         void add(TransitionWatcher watcher, EntryRep template) {
@@ -2427,6 +2492,7 @@ public class PoisonSuperclassesRestartTest {
             armed = null;
             if (arming != null && arming.before != null) arming.before.run();
             real.add(watcher, template);
+            if (arming != null) arming.watcher = watcher;
             if (arming != null && arming.after != null) arming.after.countDown();
         }
 
@@ -2453,6 +2519,8 @@ public class PoisonSuperclassesRestartTest {
         String write = "hook did not run";
         /** Whether the journal had processed the writes before the call registered its watcher. */
         boolean processedBeforeRegistration;
+        /** How many events the match-any registration held when the barrier ended (the barrier wants exactly one per write). */
+        int eventsBeforeRegistration;
         EntryRep handed;
         String raw;
         /** Whether the space still held an entry that the call's template matches once the call had returned. */
@@ -2460,7 +2528,8 @@ public class PoisonSuperclassesRestartTest {
 
         String observed(WaitingCall kind) {
             return text("R4 CATCH-UP OBSERVED: ", kind, " hook write=", write, "; journal had processed it=",
-                    processedBeforeRegistration, "; handed=",
+                    processedBeforeRegistration, " (events at the match-any registration=", eventsBeforeRegistration,
+                    "); handed=",
                     handed == null ? "nothing" : text(handed.classFor(), " hash=", handed.getHash()), "; raw=", raw,
                     "; entry left in the space=", entryLeft);
         }
@@ -2490,6 +2559,7 @@ public class PoisonSuperclassesRestartTest {
                         }
                         result.write = outcome;
                         result.processedBeforeRegistration = awaitEvents(processed, written.length, EVENT_LIMIT_MS);
+                        result.eventsBeforeRegistration = StoredListener.eventsFor(processed);
                     } catch (Exception e) {
                         result.write = text("FAILED ", e);
                     }
@@ -2518,7 +2588,7 @@ public class PoisonSuperclassesRestartTest {
                 withLeafHashFlipped(new Comment("v2")));
         String observed = c.observed(kind);
         assertEquals(observed, "ACCEPTED", c.write);
-        assertTrue(text("the journal had not processed the write before the call registered, so the watcher could decide: ", observed),
+        assertTrue(text("the match-any registration held ", c.eventsBeforeRegistration, " events, expected exactly 1, before the call registered, so the journal had not processed the write once and the watcher could decide: ", observed),
                 c.processedBeforeRegistration);
         assertNull(observed, c.handed);
     }
@@ -2541,7 +2611,7 @@ public class PoisonSuperclassesRestartTest {
                 wire(new EntryRep(new Comment("not-it"))), want);
         String observed = c.observed(kind);
         assertEquals(observed, "ACCEPTED", c.write);
-        assertTrue(text("the journal had not processed the writes before the call registered, so the watcher could decide: ", observed),
+        assertTrue(text("the match-any registration held ", c.eventsBeforeRegistration, " events, expected exactly 2, before the call registered, so the journal had not processed the writes once each and the watcher could decide: ", observed),
                 c.processedBeforeRegistration);
         assertNotNull(observed, c.handed);
         assertEquals(observed, Comment.class.getName(), c.handed.classFor());
