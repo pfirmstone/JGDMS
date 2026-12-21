@@ -4496,6 +4496,17 @@ public class OutriggerServerImpl
 	for (int i=0; i<storedTemplates.length; i++) {
 	    final EntryRep templ = new EntryRep();
 	    storedTemplates[i].restore(templ);
+	    /* No typeCheck and no recordTypes here, on purpose. A registered
+	     * template is not a stored entry, and since templates stopped
+	     * recording (CL-TURNSTILE-0003) the log may hold a template that
+	     * disagrees with an entry written after it. MEASURED 2026-12-14
+	     * (snaplogstore: BackEnd.setupStore replays entries before registrations; one
+	     * build each; PoisonSuperclassesRestartTest
+	     * f3_registeredTemplateWithForgedHashesDoesNotStopTheRestart):
+	     * with either call added here the restart failed with "Error
+	     * recovering registrations" (Class mismatch), so a client that
+	     * may only register for events could stop the restart.
+	     */
 	    tmpls[i] = setupTmpl(templ);
 	}
 

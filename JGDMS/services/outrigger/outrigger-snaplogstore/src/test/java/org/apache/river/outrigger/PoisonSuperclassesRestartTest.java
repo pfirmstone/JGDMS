@@ -25,6 +25,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InvalidObjectException;
+import java.io.Serializable;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -39,18 +40,32 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import net.jini.config.Configuration;
 import net.jini.config.ConfigurationException;
 import net.jini.config.ConfigurationProvider;
 import net.jini.core.constraint.MarshallingFormat;
 import net.jini.core.constraint.RemoteMethodControl;
 import net.jini.core.entry.Entry;
+import net.jini.core.event.RemoteEvent;
+import net.jini.core.event.RemoteEventListener;
 import net.jini.core.lease.Lease;
+import net.jini.core.transaction.CannotJoinException;
+import net.jini.core.transaction.TransactionException;
+import net.jini.core.transaction.server.ServerTransaction;
+import net.jini.core.transaction.server.TransactionManager;
 import net.jini.export.Exporter;
 import net.jini.id.Uuid;
 import net.jini.lookup.entry.Comment;
 import net.jini.lookup.entry.Name;
+import net.jini.space.FilterRejectedException;
+import org.apache.river.api.io.AtomicSerial;
+import org.apache.river.api.io.AtomicSerial.GetArg;
+import org.apache.river.api.io.AtomicSerial.PutArg;
+import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.outrigger.proxy.EntryRep;
+import org.apache.river.outrigger.proxy.FilterEnvelope;
 import org.apache.river.outrigger.proxy.OutriggerServer;
 import org.apache.river.outrigger.snaplogstore.LogStore;
 import org.junit.Rule;
@@ -387,8 +402,8 @@ public class PoisonSuperclassesRestartTest {
         return wire(rep);
     }
 
-    /** The registry the server checks writes against ({@code typeHashes}), copied. */
-    private static Map<String, Long> registryOf(PersistentOutriggerImpl server) throws Exception {
+    /** The server behind the wrapper. */
+    private static Object implOf(PersistentOutriggerImpl server) throws Exception {
         Object impl = server;
         for (Class<?> c = server.getClass(); c != null; c = c.getSuperclass()) {
             for (Field f : c.getDeclaredFields()) {
@@ -398,10 +413,22 @@ public class PoisonSuperclassesRestartTest {
                 }
             }
         }
+        return impl;
+    }
+
+    /** How many event registrations the server holds ({@code eventRegistrations}). */
+    private static int registrationsOf(PersistentOutriggerImpl server) throws Exception {
+        Field f = OutriggerServerImpl.class.getDeclaredField("eventRegistrations");
+        f.setAccessible(true);
+        return ((Map<?, ?>) f.get(implOf(server))).size();
+    }
+
+    /** The registry the server checks writes against ({@code typeHashes}), copied. */
+    private static Map<String, Long> registryOf(PersistentOutriggerImpl server) throws Exception {
         Field f = OutriggerServerImpl.class.getDeclaredField("typeHashes");
         f.setAccessible(true);
         @SuppressWarnings("unchecked")
-        Map<String, Long> registry = (Map<String, Long>) f.get(impl);
+        Map<String, Long> registry = (Map<String, Long>) f.get(implOf(server));
         synchronized (registry) {
             return new HashMap<String, Long>(registry);
         }
@@ -684,6 +711,7 @@ public class PoisonSuperclassesRestartTest {
             String honest = attempt(first, wire(new EntryRep(new Comment("c"))));
             Map<String, Long> afterHonest = registryOf(first);
             String forged = attempt(first, withSuperclassHashFlipped(new Name("n")));
+            String forgedLeaf = attempt(first, withLeafHashFlipped(new Name("n")));
             String restart = restartAndRead(config, started, new Comment("c"));
             EntryRep truth = new EntryRep(new Comment("c"));
             String observed = text("F3a OBSERVED: registry after template=", afterTemplate, "; honest comment=",
@@ -770,13 +798,92 @@ public class PoisonSuperclassesRestartTest {
         }
     }
 
+    /**
+     * A listener the store can write. The registration record holds the listener in DER form, which needs
+     * an {@code @AtomicSerial} class. MEASURED 2026-12-14 at 65a4a3648 (this harness, one run): with a
+     * {@code java.lang.reflect.Proxy} listener the notify call returned normally, the log record was left
+     * unreadable and the restart failed with "Error consuming log file" (OptionalDataException); the same
+     * silent store failure as the join-state record, see {@link StoreWithoutJoinState}.
+     */
+    @AtomicSerial
+    public static class StoredListener implements RemoteEventListener, Serializable {
+        private static final long serialVersionUID = 1L;
+        private static final String ID = "id";
+
+        public static SerialForm[] serialForm() {
+            return new SerialForm[] { new SerialForm(ID, String.class) };
+        }
+
+        public static void serialize(PutArg arg, StoredListener l) throws IOException {
+            arg.put(ID, l.id);
+            arg.writeArgs();
+        }
+
+        public final String id;
+
+        public StoredListener(String id) { this.id = id; }
+
+        public StoredListener(GetArg arg) throws IOException, ClassNotFoundException {
+            this(arg.get(ID, null, String.class));
+        }
+
+        public void notify(RemoteEvent theEvent) { }
+    }
+
     /** One template call of the kind a read-only client makes, with both hashes of a Comment template forged. */
     private enum ReadOnlyCall {
-        READ { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.read(t, null, 0, null); } },
-        TAKE_IF_EXISTS { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.takeIfExists(t, null, 0, null); } },
-        CONTENTS { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.contents(new EntryRep[] { t }, null, 60000L, 10L); } };
+        READ(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.read(t, null, 0, null); } },
+        TAKE_IF_EXISTS(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.takeIfExists(t, null, 0, null); } },
+        CONTENTS(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.contents(new EntryRep[] { t }, null, 60000L, 10L); } },
+        READ_IF_EXISTS(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.readIfExists(t, null, 0, null); } },
+        TAKE(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.take(t, null, 0, null); } },
+        TAKE_MULTIPLE(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.take(new EntryRep[] { t }, null, 0L, 10, null); } },
+        CONTENTS_SINGLE(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.contents(t, null); } },
+        NOTIFY(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.notify(t, null, listener(), 60000L, null); } },
+        AVAILABILITY(false) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.registerForAvailabilityEvent(new EntryRep[] { t }, null, true, listener(), 60000L, null); } },
+
+        // The eight overloads that take a CEL filter envelope. Each checks its template at its own entry
+        // (typeCheck, before the filter is admitted) and a shared method checks it again, so no call above
+        // reaches these eight checks (review-fablepatches-opus C1: the mutants N3 and N4 survived).
+        READ_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.read(t, null, 0, null, JUNK_FILTER); } },
+        READ_IF_EXISTS_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.readIfExists(t, null, 0, null, JUNK_FILTER); } },
+        TAKE_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.take(t, null, 0, null, JUNK_FILTER); } },
+        TAKE_IF_EXISTS_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.takeIfExists(t, null, 0, null, JUNK_FILTER); } },
+        NOTIFY_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.notify(t, null, listener(), 60000L, null, JUNK_FILTER); } },
+        AVAILABILITY_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.registerForAvailabilityEvent(new EntryRep[] { t }, null, true, listener(), 60000L, null, JUNK_FILTER); } },
+        CONTENTS_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.contents(new EntryRep[] { t }, null, 60000L, 10L, JUNK_FILTER); } },
+        TAKE_MULTIPLE_FILTERED(true) { void call(PersistentOutriggerImpl s, EntryRep t) throws Exception { s.take(new EntryRep[] { t }, null, 0L, 10, null, JUNK_FILTER); } };
+
+        /**
+         * A well-formed filter envelope around bytes that are not a CEL filter. The server decodes the
+         * envelope, checks the template's classes, and only then admits the filter, which rejects these
+         * bytes. A call that reached its class check therefore ends in a {@link FilterRejectedException}.
+         */
+        static final byte[] JUNK_FILTER = FilterEnvelope.encode(new byte[] { 0 });
+
+        /** True for the overloads that take a filter envelope: they end in a FilterRejectedException. */
+        final boolean filtered;
+
+        ReadOnlyCall(boolean filtered) { this.filtered = filtered; }
+
+        /** A listener that is never called: the registration is the call under test. */
+        static RemoteEventListener listener() {
+            return new StoredListener("L");
+        }
 
         abstract void call(PersistentOutriggerImpl s, EntryRep t) throws Exception;
+    }
+
+    /** A Comment template with both of its hashes (leaf and AbstractEntry) forged, off the wire. */
+    private static EntryRep forgedCommentTemplate() throws Exception {
+        EntryRep forged = new EntryRep(new Comment("t"));
+        long[] other = forged.getHashes().clone();
+        other[0] ^= 1L;
+        set(forged, "hashes", other);
+        Field leaf = EntryRep.class.getDeclaredField("hash");
+        leaf.setAccessible(true);
+        leaf.setLong(forged, leaf.getLong(forged) ^ 1L);
+        return wire(forged);
     }
 
     /**
@@ -792,20 +899,20 @@ public class PoisonSuperclassesRestartTest {
         String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
         PersistentOutriggerImpl server = boot(config);
         try {
-            EntryRep forged = new EntryRep(new Comment("t"));
-            long[] other = forged.getHashes().clone();
-            other[0] ^= 1L;
-            set(forged, "hashes", other);
-            Field leaf = EntryRep.class.getDeclaredField("hash");
-            leaf.setAccessible(true);
-            leaf.setLong(forged, leaf.getLong(forged) ^ 1L);
-            call.call(server, wire(forged));
+            boolean filterRejected = false;
+            try {
+                call.call(server, forgedCommentTemplate());
+            } catch (FilterRejectedException e) {
+                filterRejected = true;
+            }
             Map<String, Long> afterCall = registryOf(server);
             String honest = attempt(server, wire(new EntryRep(new Comment("c"))));
-            String observed = text("F3c OBSERVED: ", call, " registry after=", afterCall, "; honest comment=",
-                    honest);
+            String observed = text("F3c OBSERVED: ", call, " filter rejected=", filterRejected, "; registry after=",
+                    afterCall, "; honest comment=", honest);
             System.out.println(observed);
 
+            // A filtered call that did not end in a rejection never reached its filter, so it proved nothing.
+            assertEquals(observed, call.filtered, filterRejected);
             assertEquals(observed, new HashMap<String, Long>(), afterCall);
             assertEquals(observed, "ACCEPTED", honest);
         } finally {
@@ -826,6 +933,84 @@ public class PoisonSuperclassesRestartTest {
     @Test
     public void f3_readOnlyClientsContentsCannotBlockAnHonestWrite() throws Exception {
         readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.CONTENTS);
+    }
+
+    // The six below add the remaining unfiltered overloads. readIfExists and take reach only the check in
+    // the shared getMatch, which read and takeIfExists already reach; they are kept for the full set.
+    // notify and the availability registration matter most: their templates ARE kept and logged, which is
+    // the call most likely to be mistaken for a store and switched to recordTypes. The eight filtered
+    // overloads further down are the ones that reach checks of their own.
+
+    @Test
+    public void f3_readOnlyClientsReadIfExistsCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.READ_IF_EXISTS);
+    }
+
+    @Test
+    public void f3_readOnlyClientsTakeCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.TAKE);
+    }
+
+    @Test
+    public void f3_readOnlyClientsTakeMultipleCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.TAKE_MULTIPLE);
+    }
+
+    @Test
+    public void f3_readOnlyClientsContentsSingleCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.CONTENTS_SINGLE);
+    }
+
+    @Test
+    public void f3_readOnlyClientsNotifyCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.NOTIFY);
+    }
+
+    @Test
+    public void f3_readOnlyClientsAvailabilityCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.AVAILABILITY);
+    }
+
+    // The eight overloads that take a CEL filter envelope, each with a class check of its own.
+
+    @Test
+    public void f3_readOnlyClientsReadFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.READ_FILTERED);
+    }
+
+    @Test
+    public void f3_readOnlyClientsReadIfExistsFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.READ_IF_EXISTS_FILTERED);
+    }
+
+    @Test
+    public void f3_readOnlyClientsTakeFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.TAKE_FILTERED);
+    }
+
+    @Test
+    public void f3_readOnlyClientsTakeIfExistsFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.TAKE_IF_EXISTS_FILTERED);
+    }
+
+    @Test
+    public void f3_readOnlyClientsNotifyFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.NOTIFY_FILTERED);
+    }
+
+    @Test
+    public void f3_readOnlyClientsAvailabilityFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.AVAILABILITY_FILTERED);
+    }
+
+    @Test
+    public void f3_readOnlyClientsContentsFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.CONTENTS_FILTERED);
+    }
+
+    @Test
+    public void f3_readOnlyClientsTakeMultipleFilteredCannotBlockAnHonestWrite() throws Exception {
+        readOnlyClientCannotBlockAnHonestWrite(ReadOnlyCall.TAKE_MULTIPLE_FILTERED);
     }
 
     /**
@@ -866,6 +1051,381 @@ public class PoisonSuperclassesRestartTest {
             assertEquals(observed, before, after);
         } finally {
             destroyQuietly(server);
+        }
+    }
+
+    // ---- F3, review3-fable (2026-12-14): the store sites, and the refusals that are not about classes ----
+    //
+    // MEASURED 2026-12-14 at 65a4a3648, before these tests existed (one build per change): the 14 tests
+    // of this class all passed with the batch write never recording, with recovery never recording, and
+    // with either write recording at its first check, before the lease and the transaction are looked at.
+
+    /** A transaction whose manager refuses every join, so a write under it is refused before it is stored. */
+    private static ServerTransaction transactionThatCannotBeJoined() {
+        TransactionManager mgr = (TransactionManager) Proxy.newProxyInstance(
+            PoisonSuperclassesRestartTest.class.getClassLoader(),
+            new Class<?>[] { TransactionManager.class },
+            new InvocationHandler() {
+                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                    switch (method.getName()) {
+                        case "join": throw new CannotJoinException("test manager refuses every join");
+                        case "equals": return proxy == args[0];
+                        case "hashCode": return System.identityHashCode(proxy);
+                        case "toString": return "RefusingTransactionManager";
+                        default: return null;
+                    }
+                }
+            });
+        return new ServerTransaction(mgr, 7L);
+    }
+
+    /**
+     * A batch that is stored records its classes: afterwards a write that disagrees with it is refused and
+     * the space restarts. A batch write that stored its entries without recording them would let a later
+     * write disagree with them, and the log would then hold two hashes for one class.
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f3_storedBatchRecordsItsClassesAndTheSpaceRestarts() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            String batch = attemptBatch(first, wire(new EntryRep(new Comment("b0"))),
+                    wire(new EntryRep(new Name("b1"))));
+            Map<String, Long> afterBatch = registryOf(first);
+            String forged = attempt(first, withSuperclassHashFlipped(new Name("n")));
+            String forgedLeaf = attempt(first, withLeafHashFlipped(new Name("n")));
+            String restart = restartAndRead(config, started, new Comment("b0"));
+            EntryRep truth = new EntryRep(new Comment("c"));
+            String observed = text("F3 OBSERVED: batch=", batch, "; registry after batch=", afterBatch,
+                    "; forged name=", forged, "; forged name leaf=", forgedLeaf, "; ", restart);
+            System.out.println(observed);
+
+            assertEquals(observed, "ACCEPTED", batch);
+            assertEquals(observed, Long.valueOf(truth.getHash()), afterBatch.get(Comment.class.getName()));
+            assertEquals(observed, Long.valueOf(truth.getHashes()[0]), afterBatch.get(truth.superclasses()[0]));
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", forged);
+            // The batch's second entry is a different class: it must be recorded too, not only the first.
+            assertEquals(observed, text("REFUSED Class mismatch: ", Name.class.getName()), forgedLeaf);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * A restart rebuilds the registry from the stored entries: the restarted space holds the same hashes
+     * and still refuses a write that disagrees with an entry it recovered. Without that, a write after a
+     * restart could disagree with a recovered entry and the next restart would fail.
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f3_restartRebuildsTheRegistryFromTheStoredEntries() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            first.write(wire(new EntryRep(new Name("a"))), null, Lease.FOREVER);
+            Map<String, Long> beforeRestart = registryOf(first);
+            lastStore.close();
+            PersistentOutriggerImpl second = boot(config);
+            started.add(second);
+            Map<String, Long> afterRestart = registryOf(second);
+            String forged = attempt(second, withSuperclassHashFlipped(new Comment("c")));
+            String honest = attempt(second, wire(new EntryRep(new Comment("c"))));
+            String observed = text("F3 OBSERVED: registry before restart=", beforeRestart, "; after restart=",
+                    afterRestart, "; forged comment=", forged, "; honest comment=", honest);
+            System.out.println(observed);
+
+            assertEquals(observed, 2, beforeRestart.size());
+            assertEquals(observed, beforeRestart, afterRestart);
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", forged);
+            assertEquals(observed, "ACCEPTED", honest);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * A single write refused for its lease, or because its transaction cannot be joined, stores nothing
+     * and so records nothing: the forged hashes it carried do not block the honest write that follows.
+     * MEASURED 2026-12-14 with the server code of 19fabc41d (one run): this test failed there, because the
+     * first check recorded the forged hashes before the lease and the transaction were looked at.
+     *
+     * <p>Not covered: a transaction that joins and is no longer active when the write is stored. Recording
+     * ahead of that check passes this test (review-fablepatches-opus, mutants N6 and N7, severity LOW: a
+     * client that may write can already fix a hash by writing under a transaction that then aborts).
+     *
+     * <p>Runtime tier: fast (one server; about a second).
+     */
+    @Test
+    public void f3_singleWriteRefusedForItsLeaseOrBecauseItsTransactionCannotBeJoinedRecordsNothing() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            String badLease;
+            try {
+                server.write(withSuperclassHashFlipped(new Comment("l")), null, -5L);
+                badLease = "ACCEPTED";
+            } catch (IllegalArgumentException e) {
+                badLease = "REFUSED IllegalArgumentException";
+            }
+            Map<String, Long> afterLease = registryOf(server);
+            String badTransaction;
+            try {
+                server.write(withSuperclassHashFlipped(new Comment("t")), transactionThatCannotBeJoined(),
+                        Lease.FOREVER);
+                badTransaction = "ACCEPTED";
+            } catch (TransactionException e) {
+                badTransaction = text("REFUSED ", e.getClass().getSimpleName());
+            }
+            Map<String, Long> afterTransaction = registryOf(server);
+            String honest = attempt(server, wire(new EntryRep(new Comment("c"))));
+            String observed = text("F3 OBSERVED: bad lease=", badLease, "; registry after=", afterLease,
+                    "; bad transaction=", badTransaction, "; registry after=", afterTransaction,
+                    "; honest comment=", honest);
+            System.out.println(observed);
+
+            assertEquals(observed, "REFUSED IllegalArgumentException", badLease);
+            assertEquals(observed, new HashMap<String, Long>(), afterLease);
+            assertEquals(observed, "REFUSED CannotJoinException", badTransaction);
+            assertEquals(observed, new HashMap<String, Long>(), afterTransaction);
+            assertEquals(observed, "ACCEPTED", honest);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * A batch refused because its transaction cannot be joined stores nothing and so records nothing. (The
+     * batch write checks the leases before the classes, so a bad lease does not reach the class check.)
+     * Not covered: a transaction that joins and is no longer active when the batch is stored (see the
+     * single-write test above).
+     *
+     * <p>Runtime tier: fast (one server; about a second).
+     */
+    @Test
+    public void f3_batchWriteRefusedBecauseItsTransactionCannotBeJoinedRecordsNothing() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            EntryRep[] reps = { withSuperclassHashFlipped(new Comment("b0")),
+                    withSuperclassHashFlipped(new Comment("b1")) };
+            String badTransaction;
+            try {
+                server.write(reps, transactionThatCannotBeJoined(), new long[] { Lease.FOREVER, Lease.FOREVER });
+                badTransaction = "ACCEPTED";
+            } catch (TransactionException e) {
+                badTransaction = text("REFUSED ", e.getClass().getSimpleName());
+            }
+            Map<String, Long> afterTransaction = registryOf(server);
+            String honest = attempt(server, wire(new EntryRep(new Comment("c"))));
+            String observed = text("F3 OBSERVED: bad transaction=", badTransaction, "; registry after=",
+                    afterTransaction, "; honest comment=", honest);
+            System.out.println(observed);
+
+            assertEquals(observed, "REFUSED CannotJoinException", badTransaction);
+            assertEquals(observed, new HashMap<String, Long>(), afterTransaction);
+            assertEquals(observed, "ACCEPTED", honest);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /** Rounds of {@link #f3_twoBatchesRacingOverNewClassesOneIsStoredWholeTheOtherLeavesNothing}. */
+    private static final int RACE_ROUNDS = 400;
+
+    /**
+     * Two batches race over two classes nobody has written, and disagree about both. Whatever the timing,
+     * one batch is stored whole and the registry holds its two hashes; the other is refused and leaves
+     * nothing. If the store site recorded entry by entry, each batch could record one class and then be
+     * refused on the other: nothing stored, and a mixed pair of hashes left behind that fits neither
+     * client. This test cannot fail on correct code. On code that records entry by entry it fails only in
+     * a round where the two threads interleave, so a pass is weaker evidence than a failure. MEASURED
+     * 2026-12-14 at 65a4a3648 with the store site changed to record entry by entry: failed in 5 builds of
+     * 5, each time in round 0 (the first, cold round); the later rounds were never reached there.
+     *
+     * <p>Runtime tier: moderate (one server, {@value #RACE_ROUNDS} rounds of two threads).
+     */
+    @Test
+    public void f3_twoBatchesRacingOverNewClassesOneIsStoredWholeTheOtherLeavesNothing() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        final PersistentOutriggerImpl server = boot(config);
+        try {
+            String violation = null;
+            int roundsRun = 0;
+            for (int round = 0; round < RACE_ROUNDS && violation == null; round++) {
+                roundsRun++;
+                final String a = text("x.RaceA", round);
+                final String b = text("x.RaceB", round);
+                final EntryRep[][] batches = {
+                    { withChain(new Comment("r"), new String[] { a }, new long[] { 1L }),
+                      withChain(new Comment("r"), new String[] { b }, new long[] { 1L }) },
+                    { withChain(new Comment("r"), new String[] { b }, new long[] { 2L }),
+                      withChain(new Comment("r"), new String[] { a }, new long[] { 2L }) } };
+                final String[] results = new String[2];
+                final CyclicBarrier together = new CyclicBarrier(2);
+                Thread[] writers = new Thread[2];
+                for (int w = 0; w < 2; w++) {
+                    final int me = w;
+                    writers[w] = new Thread(new Runnable() {
+                        public void run() {
+                            try {
+                                together.await(30L, TimeUnit.SECONDS);
+                                results[me] = attemptBatch(server, batches[me]);
+                            } catch (Throwable t) {
+                                results[me] = text("FAILED ", t);
+                            }
+                        }
+                    });
+                    writers[w].start();
+                }
+                for (int w = 0; w < 2; w++) {
+                    // Bounded, so a deadlock fails the test instead of hanging the build.
+                    writers[w].join(30000L);
+                    if (writers[w].isAlive() && violation == null) {
+                        violation = text("round ", round, ": writer ", w, " did not finish in 30 s");
+                    }
+                }
+                if (violation != null) break;
+                Map<String, Long> registry = registryOf(server);
+                boolean firstWon = "ACCEPTED".equals(results[0]);
+                boolean secondWon = "ACCEPTED".equals(results[1]);
+                Long winner = firstWon ? Long.valueOf(1L) : Long.valueOf(2L);
+                if (firstWon == secondWon || !winner.equals(registry.get(a)) || !winner.equals(registry.get(b))) {
+                    violation = text("round ", round, ": first=", results[0], "; second=", results[1],
+                            "; registry ", a, "=", registry.get(a), ", ", b, "=", registry.get(b));
+                }
+            }
+            String observed = text("F3 OBSERVED: race rounds run=", roundsRun, "; violation=", violation);
+            System.out.println(observed);
+
+            assertNull(observed, violation);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * A registered template is kept and logged, but it is not a stored entry: recovery must neither record
+     * its hashes nor check them. A notify template with forged hashes is registered, then the honest
+     * write of that class is accepted (templates record nothing), so the log holds both. The space must
+     * restart with the registration and the entry. MEASURED 2026-12-14 at 65a4a3648 (one build each): with
+     * {@code recoverRegister} changed to check the recovered template ({@code typeCheck}) or to record it
+     * ({@code recordTypes}), the restart failed with "Error recovering registrations" (cause: Class
+     * mismatch), because this store replays the entries before the registrations. A client that may only
+     * register for events could then stop the restart.
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f3_registeredTemplateWithForgedHashesDoesNotStopTheRestart() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            first.notify(forgedCommentTemplate(), null, ReadOnlyCall.listener(), 3600000L, null);
+            int registered = registrationsOf(first);
+            String honest = attempt(first, wire(new EntryRep(new Comment("c"))));
+            String restart = restartAndRead(config, started, new Comment("c"));
+            int recovered = started.size() == 2 ? registrationsOf(started.get(1)) : -1;
+            String observed = text("F3 OBSERVED: registrations=", registered, "; honest comment=", honest, "; ",
+                    restart, "; registrations after restart=", recovered);
+            System.out.println(observed);
+
+            assertEquals(observed, 1, registered);
+            assertEquals(observed, "ACCEPTED", honest);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+            assertEquals(observed, 1, recovered);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * The registry is rebuilt from the log at restart, so a forged superclass hash is refused after a
+     * restart exactly as before it. If recovery only checked the replayed entries and did not record them,
+     * the restarted registry would be empty, the forged write would be accepted, and the next restart would
+     * fail with "Class mismatch" (CL-TURNSTILE-0002 reached without a red test; review3-opus mutant M5,
+     * recoverWrite calling typeCheck instead of recordTypes).
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void rv3_registryIsRebuiltFromTheLogAtRestart() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            first.write(wire(new EntryRep(new Name("a"))), null, Lease.FOREVER);
+            lastStore.close();
+            PersistentOutriggerImpl second = boot(config);
+            started.add(second);
+            Map<String, Long> registry = registryOf(second);
+            String forged = attempt(second, withSuperclassHashFlipped(new Comment("c")));
+            String observed = text("RV3-RECOVER OBSERVED: registry after restart=", registry, "; forged comment=",
+                    forged);
+            System.out.println(observed);
+            assertTrue(observed, registry.containsKey(Name.class.getName()));
+            assertEquals(observed, "REFUSED Class mismatch: net.jini.entry.AbstractEntry", forged);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /**
+     * Pins the behaviour for a rep whose leaf class the space knows and whose superclass it does not: the
+     * write is accepted, and the stored rep puts the new superclass name and hash in the registry (first
+     * writer wins), so a later write that names that superclass with another hash is refused and the space
+     * restarts. Nothing here is new capability, since a write of an unknown leaf could always record
+     * arbitrary superclass names; the test makes a later change to this rule deliberate (review3-sonnet F-1).
+     *
+     * <p>Runtime tier: moderate (starts two servers; a few seconds).
+     */
+    @Test
+    public void f3_knownLeafWithAnUnknownSuperclassIsAcceptedAndItsSuperclassRecorded() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            String known = attempt(first, wire(new EntryRep(new Name("a"))));
+            EntryRep name = new EntryRep(new Name("n"));
+            String abstractEntry = name.superclasses()[0];
+            long abstractEntryHash = name.getHashes()[0];
+            String extra = "x.Extra";
+            String withExtra = attempt(first, withChain(new Name("n"), new String[] { abstractEntry, extra },
+                    new long[] { abstractEntryHash, 7L }));
+            Map<String, Long> registry = registryOf(first);
+            String other = attempt(first, withChain(new Name("m"), new String[] { abstractEntry, extra },
+                    new long[] { abstractEntryHash, 8L }));
+            String restart = restartAndRead(config, started, new Name("n"));
+            String observed = text("F-1 OBSERVED: honest Name=", known, "; known leaf, unknown superclass=",
+                    withExtra, "; registry=", registry, "; same superclass, other hash=", other, "; ", restart);
+            System.out.println(observed);
+
+            assertEquals(observed, "ACCEPTED", known);
+            assertEquals(observed, "ACCEPTED", withExtra);
+            assertEquals(observed, Long.valueOf(7L), registry.get(extra));
+            assertEquals(observed, text("REFUSED Class mismatch: ", extra), other);
+            assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
         }
     }
 }
