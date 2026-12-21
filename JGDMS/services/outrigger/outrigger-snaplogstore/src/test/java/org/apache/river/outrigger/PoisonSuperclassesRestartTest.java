@@ -1904,4 +1904,119 @@ public class PoisonSuperclassesRestartTest {
         assertNotNull(observed, m.handed);
         assertEquals(observed, Marker.class.getName(), m.handed.classFor());
     }
+
+    // ---- CL-TURNSTILE-0011: an entry keeps the superclass chain its own writer sent ----
+
+    /** What a call did, as text: the entry it returned, or what it threw. */
+    private static String outcome(Callable<Object> call) {
+        try {
+            Object r = call.call();
+            if (r == null) return "null";
+            if (r instanceof EntryRep) return text("EntryRep[", ((EntryRep) r).classFor(), "]");
+            if (r instanceof EntryRep[]) return text("EntryRep[] of ", ((EntryRep[]) r).length);
+            if (r instanceof String || r instanceof Number) return String.valueOf(r);
+            return r.getClass().getName();
+        } catch (Throwable t) {
+            return text("THREW ", t.getClass().getName(), ": ", t.getMessage());
+        }
+    }
+
+    private String freshConfig() throws IOException {
+        exporter = new ProxyExporter();
+        return writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+    }
+
+    /**
+     * P3: the first entry of a class names no superclass; an honest entry of the same class written after it
+     * must still be found by a template of its superclass (scan paths: read, contents, take of several).
+     */
+    @Test(timeout = 60000L)
+    public void r4_firstEntryOfAClassDoesNotHideLaterEntriesFromSuperclassTemplates() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            String evilWrite = attempt(server, withChain(new WideSub("m", "m", "m"), new String[0], new long[0]));
+            String honestWrite = attempt(server, wire(new EntryRep(new WideSub("a", "b", "c"))));
+            final EntryRep superTmpl = wire(new EntryRep(new Wide("a", null)));
+            String readSuper = outcome(() -> server.read(superTmpl, null, 0, null));
+            final EntryRep ownTmpl = wire(new EntryRep(new WideSub("a", null, null)));
+            String readOwn = outcome(() -> server.read(ownTmpl, null, 0, null));
+            final EntryRep contentsTmpl = wire(new EntryRep(new Wide("a", null)));
+            String contents = outcome(() -> Integer.valueOf(firstBatchSize(
+                    server.contents(new EntryRep[] { contentsTmpl }, null, 60000L, 10L))));
+            final EntryRep severalTmpl = wire(new EntryRep(new Wide("a", null)));
+            String takeSeveral = outcome(() -> server.take(new EntryRep[] { severalTmpl }, null, 0L, 10, null));
+            String observed = text("RV4 P3 OBSERVED: first write (WideSub, no superclass named)=", evilWrite,
+                    "; honest WideSub write=", honestWrite, "; read(Wide a)=", readSuper, "; read(WideSub a)=", readOwn,
+                    "; contents(Wide a) batch=", contents, "; take several(Wide a)=", takeSeveral);
+            System.out.println(observed);
+            assertEquals(observed, "ACCEPTED", evilWrite);
+            assertEquals(observed, "ACCEPTED", honestWrite);
+            assertEquals(observed, text("EntryRep[", WideSub.class.getName(), "]"), readSuper);
+            assertEquals(observed, "1", contents);
+            assertEquals(observed, "EntryRep[] of 1", takeSeveral);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /** P3b: as P3, for a take of the superclass that is already waiting when the honest entry is written. */
+    @Test(timeout = 60000L)
+    public void r4_firstEntryOfAClassDoesNotHideLaterEntriesFromAWaitingSuperclassTake() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            String evilWrite = attempt(server, withChain(new WideSub("m", "m", "m"), new String[0], new long[0]));
+            final EntryRep superTmpl = wire(new EntryRep(new Wide("a", null)));
+            final Object[] result = new Object[1];
+            Thread waiter = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        result[0] = server.take(superTmpl, null, WAIT_MS, null);
+                    } catch (Throwable t) {
+                        result[0] = t;
+                    }
+                }
+            });
+            waiter.setDaemon(true);
+            waiter.start();
+            Thread.sleep(WRITE_AFTER_MS);
+            String honestWrite = attempt(server, wire(new EntryRep(new WideSub("a", "b", "c"))));
+            waiter.join(WAIT_LIMIT_MS);
+            String handed = result[0] instanceof EntryRep ? ((EntryRep) result[0]).classFor() : text(result[0]);
+            String observed = text("RV4 P3b OBSERVED: first write (WideSub, no superclass named)=", evilWrite,
+                    "; honest WideSub write=", honestWrite, "; waiting take(Wide a) handed=", handed);
+            System.out.println(observed);
+            assertEquals(observed, WideSub.class.getName(), handed);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * P4: the first entry of a class names another, unrelated class (Comment) as its superclass; an honest
+     * entry of the same class written after it must not be handed to a taker of Comment.
+     */
+    @Test(timeout = 60000L)
+    public void r4_firstEntryOfAClassCannotSendLaterEntriesToAnotherClasssTakers() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            long commentHash = new EntryRep(new Comment()).getHash();
+            String evilWrite = attempt(server, withChain(new WideSub("m", "m", "m"),
+                    new String[] { Comment.class.getName() }, new long[] { commentHash }));
+            String honestWrite = attempt(server, wire(new EntryRep(new WideSub("a", "b", "c"))));
+            final EntryRep t1 = wire(new EntryRep(new Comment()));
+            String take1 = outcome(() -> server.take(t1, null, 0, null));
+            final EntryRep t2 = wire(new EntryRep(new Comment()));
+            String take2 = outcome(() -> server.take(t2, null, 0, null));
+            final EntryRep ownTmpl = wire(new EntryRep(new WideSub("a", null, null)));
+            String still = outcome(() -> server.read(ownTmpl, null, 0, null));
+            String observed = text("RV4 P4 OBSERVED: first write (WideSub naming Comment)=", evilWrite,
+                    "; honest WideSub write=", honestWrite, "; take(Comment) 1=", take1, "; take(Comment) 2=", take2,
+                    "; honest entry still readable as WideSub=", still);
+            System.out.println(observed);
+            assertEquals(observed, "ACCEPTED", honestWrite);
+            assertEquals(observed, text("EntryRep[", WideSub.class.getName(), "]"), still);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
 }

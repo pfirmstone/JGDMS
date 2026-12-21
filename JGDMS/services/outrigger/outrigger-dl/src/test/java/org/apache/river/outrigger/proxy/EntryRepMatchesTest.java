@@ -18,10 +18,12 @@
 package org.apache.river.outrigger.proxy;
 
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import net.jini.core.entry.Entry;
 import net.jini.entry.AbstractEntry;
 import org.junit.Test;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 
 /**
@@ -193,5 +195,47 @@ public class EntryRepMatchesTest {
         assertEquals(false, allWildcards.matches(bare("x.Sub", null, null)));
         assertEquals(false, allWildcards.matches(bare("x.Sub", new String[] { Base.class.getName() }, null)));
         assertEquals(false, allWildcards.matches(bare("x.Sub", new String[] { Base.class.getName() }, new long[0])));
+    }
+
+    /**
+     * CL-TURNSTILE-0011: {@code shareWith} shares generic data to save memory and must never change what an
+     * entry says about its class. A second entry of the same class name whose chain or hash differs from the
+     * first one's keeps its own chain and hash; one with an identical chain is unchanged.
+     */
+    @Test
+    public void shareWithChangesNothingUnlessClassNameHashAndChainAreIdentical() throws Exception {
+        EntryRep first = rep(new Leaf("a", "b", "c"));
+
+        EntryRep same = rep(new Leaf("x", "y", "z"));
+        same.shareWith(first);
+        assertArrayEquals(first.getHashes(), same.getHashes());
+        assertArrayEquals(first.superclasses(), same.superclasses());
+
+        EntryRep otherChain = otherVersionAt(new Leaf("x", "y", "z"), 1);
+        long[] ownHashes = otherChain.getHashes();
+        otherChain.shareWith(first);
+        assertArrayEquals(ownHashes, otherChain.getHashes());
+        assertEquals(false, Arrays.equals(first.getHashes(), otherChain.getHashes()));
+
+        // Same class hash, same chain hashes, one superclass NAME different: the names are the writer's own.
+        EntryRep otherNames = rep(new Leaf("x", "y", "z"));
+        String[] names = otherNames.superclasses();
+        names[0] = "some.other.Mid";
+        Field namesField = EntryRep.class.getDeclaredField("superclasses");
+        namesField.setAccessible(true);
+        namesField.set(otherNames, names);
+        otherNames.shareWith(first);
+        assertArrayEquals(names, otherNames.superclasses());
+
+        EntryRep otherHash = otherLeafVersion(new Leaf("x", "y", "z"));
+        long hashBefore = otherHash.getHash();
+        otherHash.shareWith(first);
+        assertEquals(hashBefore, otherHash.getHash());
+
+        EntryRep otherClass = rep(new Mid("x", "y"));
+        String[] midNames = otherClass.superclasses();
+        otherClass.shareWith(first);
+        assertEquals(Mid.class.getName(), otherClass.classFor());
+        assertArrayEquals(midNames, otherClass.superclasses());
     }
 }

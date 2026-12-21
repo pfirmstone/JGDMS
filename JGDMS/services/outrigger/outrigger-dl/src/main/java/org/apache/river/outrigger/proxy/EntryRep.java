@@ -346,13 +346,30 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * then the failure of one codebase could make all entries inaccessible.
      * Each entry is usable insofar as the codebase under which it was
      * written is usable.
+     * <p>
+     * Nothing is shared unless <code>other</code> carries the same class
+     * name, class hash, superclass names and superclass hashes as this
+     * entry, so sharing saves memory and never changes what an entry says
+     * about its class. The chain is the writer's own and the server checks
+     * only its hashes, so two entries of one class name can carry different
+     * chains. MEASURED 2026-12-21 at 1f8bfa4ac (review4-fable probes P3,
+     * P3b, P4): while the first entry of a holder replaced the chain of
+     * every later one, one writer's first entry decided which superclass
+     * templates found the other writers' entries, and which other class's
+     * takers were handed them.
      * @param other object to share this entry's generic data with.
      */
     public synchronized void shareWith(EntryRep other) {
+	if (hash != other.hash
+	    || className == null || !className.equals(other.className)
+	    || !Arrays.equals(superclasses, other.superclasses)
+	    || !Arrays.equals(hashes, other.hashes))
+	{
+	    return;
+	}
 	className = other.className;
 	superclasses = other.superclasses;
 	hashes = other.hashes;
-	hash = other.hash;
     }
 
     /**

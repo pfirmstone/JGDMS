@@ -2955,30 +2955,22 @@ public class OutriggerServerImpl
 	String clazz, Txn txn, boolean takeIt, long now, FilterSet filters)
     {
 	final EntryHolder holder = contents.holderFor(clazz);
-	final String[] supertypes = holder.supertypes();
 
-	if (supertypes == null)
+	// An empty holder has no first entry, and nothing to query.
+	if (holder.supertypes() == null)
 	    return null;
 
-	final List<EntryRep> tmplsToCheck = new java.util.LinkedList<EntryRep>();	
-	for (int i=0; i<tmpls.length; i++) {
-	    final EntryRep tmpl = tmpls[i];
-	    final String tmplClass = tmpl.classFor();
-	    if (tmplClass.equals(clazz) || tmpl == EntryRep.matchAnyEntryRep()) {
-		tmplsToCheck.add(tmpl);
-	    } else {
-		for (int j=0; j<supertypes.length; j++) {
-		    if (tmplClass.equals(supertypes[j])) {
-			tmplsToCheck.add(tmpl);
-			break;
-		    }
-		}						
-	    }
-	}
-
-	return holder.continuingQuery(
-            tmplsToCheck.toArray(new EntryRep[tmplsToCheck.size()]),
-	    txn, takeIt, now, filters);
+	/* Every template is offered to the holder. EntryRep.matches refuses
+	 * a template whose class is not in the candidate's own chain
+	 * (RL-JGDMS-0376), so no template needs to be left out here for the
+	 * result to be right. The templates used to be chosen by the chain
+	 * of the holder's first entry; that chain is one writer's, and an
+	 * entry of the same class name whose chain differs from it was never
+	 * offered the templates of its own superclasses (MEASURED 2026-12-21
+	 * at 1f8bfa4ac, review4-fable probe P3: contents and take of several
+	 * templates found nothing).
+	 */
+	return holder.continuingQuery(tmpls.clone(), txn, takeIt, now, filters);
     }
 
 		
