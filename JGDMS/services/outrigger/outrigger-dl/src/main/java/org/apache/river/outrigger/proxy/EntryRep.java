@@ -1458,7 +1458,24 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 	hashes       = (long[])in.readObject();
 	// Flag-day recovery guard: a non-v2 body is refused LOUDLY here (the codec rejects
 	// version != 2) -- recovery never silently skips a bad snapshot record.
-	if (body != null) {
+	if (body != null && body.length == 0
+	    && matchAnyRep.className.equals(className))
+	{
+	    /* The match-any stand-in, logged as the template of a registration
+	     * made with a null template. Its body is empty by construction
+	     * (makeMatchAny) and is not DER, so it is restored as it was made
+	     * and not decoded. MEASURED 2026-12-21 at 1f8bfa4ac (CL-TURNSTILE-0009;
+	     * review4-fable probe P5): decoding it failed with "Unexpected end of
+	     * DER input", and one notify(null, ...) registration stopped a
+	     * persistent space restarting ("Error recovering registrations").
+	     * Only this class name is excused: an empty body under any other
+	     * class name is still decoded, and still refused.
+	     */
+	    this.sliceBytes = new byte[0][];
+	    this.absent = new boolean[0];
+	    this.entryChainCache = null;
+	    this.decoded = null;
+	} else if (body != null) {
 	    EntryV2Codec.Decoded dec = codec().decode(body);
 	    this.sliceBytes = dec.sliceBytes;
 	    this.absent = dec.absent;

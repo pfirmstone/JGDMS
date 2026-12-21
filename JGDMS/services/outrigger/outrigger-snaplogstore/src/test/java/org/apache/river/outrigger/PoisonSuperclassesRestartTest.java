@@ -2191,4 +2191,41 @@ public class PoisonSuperclassesRestartTest {
             for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
         }
     }
+
+    // ---- CL-TURNSTILE-0009: a notify(null) registration survives a restart ----
+
+    /** P5: a match-any (null template) notify registration is recovered after a restart and still fires. */
+    @Test(timeout = 60000L)
+    public void r4_matchAnyNotifyRecoveredAfterRestartStillFires() throws Exception {
+        String config = freshConfig();
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            first.notify(null, null, new StoredListener("rv4-p5-any"), 3600000L, null);
+            lastStore.close();
+            String restart;
+            int recovered = -1;
+            String write = "not attempted";
+            boolean notified = false;
+            try {
+                PersistentOutriggerImpl second = boot(config);
+                started.add(second);
+                recovered = registrationsOf(second);
+                write = attempt(second, wire(new EntryRep(new Comment("c"))));
+                notified = awaitEvents("rv4-p5-any", 1, 10000L);
+                restart = "RESTARTED";
+            } catch (Throwable t) {
+                restart = text("RESTART FAILED ", t);
+            }
+            String observed = text("RV4 P5 OBSERVED: ", restart, "; registrations after restart=", recovered,
+                    "; write=", write, "; match-any notified=", notified);
+            System.out.println(observed);
+            assertEquals(observed, "RESTARTED", restart);
+            assertEquals(observed, 1, recovered);
+            assertTrue(observed, notified);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
 }
