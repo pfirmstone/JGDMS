@@ -1485,7 +1485,9 @@ public class PoisonSuperclassesRestartTest {
     private enum WaitingCall {
         TAKE { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(t, null, ms, null); } },
         READ { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.read(t, null, ms, null); } },
-        TAKE_MULTIPLE { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { t }, null, ms, 10, null); } };
+        TAKE_MULTIPLE { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { t }, null, ms, 10, null); } },
+        /** A take of two templates whose SECOND is the one under test (the first names a Name nobody writes). */
+        TAKE_MULTIPLE_SECOND { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { wire(new EntryRep(new Name("r5-nobody-writes-this"))), t }, null, ms, 10, null); } };
 
         abstract Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception;
 
@@ -1503,10 +1505,15 @@ public class PoisonSuperclassesRestartTest {
         boolean finished;
         EntryRep handed;
         String raw;
+        /** Whether the call was still waiting when the write returned. If not, the two never met. */
+        boolean waitingWhenWritten;
+        /** How long after the write returned the call returned, in milliseconds (printed, not asserted). */
+        long returnedAfterMs;
 
         String observed(WaitingCall kind) {
             return text("F4 OBSERVED: ", kind, " write=", write, "; call finished=", finished, "; handed=",
-                    handed == null ? "nothing" : text(handed.classFor(), " hash=", handed.getHash()), "; raw=", raw);
+                    handed == null ? "nothing" : text(handed.classFor(), " hash=", handed.getHash()), "; raw=", raw,
+                    "; still waiting when the write returned=", waitingWhenWritten, "; returned ", returnedAfterMs, " ms after it");
         }
     }
 
@@ -1549,7 +1556,10 @@ public class PoisonSuperclassesRestartTest {
             Thread.sleep(WRITE_AFTER_MS);
             Meeting m = new Meeting();
             m.write = attempt(server, written);
+            m.waitingWhenWritten = waiter.isAlive();
+            long writeReturnedAt = System.currentTimeMillis();
             waiter.join(WAIT_LIMIT_MS);
+            m.returnedAfterMs = System.currentTimeMillis() - writeReturnedAt;
             m.finished = !waiter.isAlive();
             m.raw = text(result[0]);
             m.handed = kind.handedEntry(result[0]);
@@ -1566,6 +1576,8 @@ public class PoisonSuperclassesRestartTest {
         String observed = m.observed(kind);
         assertEquals(observed, "ACCEPTED", m.write);
         assertTrue(observed, m.finished);
+        assertTrue(text("the call had returned before the write did, so the two never met and nothing was measured: ", observed),
+                m.waitingWhenWritten);
         assertNull(observed, m.handed);
     }
 
@@ -1645,6 +1657,8 @@ public class PoisonSuperclassesRestartTest {
         String observed = m.observed(WaitingCall.TAKE);
         assertEquals(observed, "ACCEPTED", m.write);
         assertTrue(observed, m.finished);
+        assertTrue(text("the call had returned before the write did, so the two never met and nothing was measured: ", observed),
+                m.waitingWhenWritten);
         assertNull(observed, m.handed);
     }
 
@@ -1903,6 +1917,8 @@ public class PoisonSuperclassesRestartTest {
         String observed = m.observed(kind);
         assertEquals(observed, "ACCEPTED", m.write);
         assertTrue(observed, m.finished);
+        assertTrue(text("the call had returned before the write did, so the two never met and nothing was measured: ", observed),
+                m.waitingWhenWritten);
         assertNull(observed, m.handed);
     }
 
@@ -2369,6 +2385,18 @@ public class PoisonSuperclassesRestartTest {
         otherVersionInTheJournalWindowIsNotCaughtUp(WaitingCall.TAKE_MULTIPLE);
     }
 
+    /** The same catch-up loop of {@code getMatch}, reached by a read (review5-fable: a loop that applied {@code matches} for takes only passed the take test). Tier: moderate (one server; about 5 s). */
+    @Test(timeout = 60000L)
+    public void r5_journalCatchUpOfAReadAppliesMatches() throws Exception {
+        otherVersionInTheJournalWindowIsNotCaughtUp(WaitingCall.READ);
+    }
+
+    /** The catch-up of take of several templates, for a template that is not the first (review5-fable: a loop that applied {@code matches} to the first template only passed the one-template test). Tier: moderate (one server; about 5 s). */
+    @Test(timeout = 60000L)
+    public void r5_journalCatchUpOfTakeMultipleAppliesMatchesToEveryTemplate() throws Exception {
+        otherVersionInTheJournalWindowIsNotCaughtUp(WaitingCall.TAKE_MULTIPLE_SECOND);
+    }
+
     /**
      * Writes three entries through {@link SpaceProxy2#write(List, net.jini.core.transaction.Transaction, List)} with a
      * request the server does NOT grant as asked (Lease.ANY, which the entry lease policy grants as one day) and two
@@ -2415,6 +2443,17 @@ public class PoisonSuperclassesRestartTest {
             observed = text(observed, "; third renewed to expire in ", third.getExpiration() - renewBefore, " ms");
             System.out.println(observed);
             assertTrue(observed, third.getExpiration() >= renewBefore + 300000L && third.getExpiration() <= renewAfter + 300000L + 1000L);
+            // The id in the third lease must be the THIRD entry's: cancelling it removes p2 and leaves p0 and p1.
+            // (A server that handed the ids out in another order passed every check above: review5-fable, mutant SURVIVE-2.)
+            third.cancel();
+            final EntryRep p0 = wire(new EntryRep(new Name("p0")));
+            final EntryRep p1 = wire(new EntryRep(new Name("p1")));
+            final EntryRep p2 = wire(new EntryRep(new Name("p2")));
+            observed = text(observed, "; after cancelling the third lease: p0=", outcome(() -> server.read(p0, null, 0, null)),
+                    ", p1=", outcome(() -> server.read(p1, null, 0, null)), ", p2=", outcome(() -> server.read(p2, null, 0, null)));
+            System.out.println(observed);
+            assertTrue(observed, observed.contains(text("p0=EntryRep[", Name.class.getName(), "], p1=EntryRep[", Name.class.getName(), "], p2=")));
+            assertTrue(observed, !observed.contains("p2=EntryRep["));
         } finally {
             destroyQuietly(server);
         }
