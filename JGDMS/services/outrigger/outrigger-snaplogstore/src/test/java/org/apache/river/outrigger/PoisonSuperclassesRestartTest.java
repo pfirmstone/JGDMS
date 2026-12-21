@@ -40,8 +40,12 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.jini.config.Configuration;
 import net.jini.config.ConfigurationException;
 import net.jini.config.ConfigurationProvider;
@@ -105,6 +109,22 @@ public class PoisonSuperclassesRestartTest {
         public String b;
         public Wide() {}
         public Wide(String a, String b) { this.a = a; this.b = b; }
+    }
+
+    /** A subclass of {@link Wide}: its chain is [Wide]. */
+    public static class WideSub extends Wide {
+        private static final long serialVersionUID = 1L;
+        public String c;
+        public WideSub() {}
+        public WideSub(String a, String b, String c) { super(a, b); this.c = c; }
+    }
+
+    /** A subclass of {@link WideSub}: its chain is [WideSub, Wide], so Wide is at position 1. */
+    public static class WideLeaf extends WideSub {
+        private static final long serialVersionUID = 1L;
+        public String d;
+        public WideLeaf() {}
+        public WideLeaf(String a, String b, String c, String d) { super(a, b, c); this.d = d; }
     }
 
     @Rule
@@ -827,7 +847,18 @@ public class PoisonSuperclassesRestartTest {
             this(arg.get(ID, null, String.class));
         }
 
-        public void notify(RemoteEvent theEvent) { }
+        /** Events received, by listener id. A listener recovered after a restart is a new object with the same id. */
+        private static final ConcurrentMap<String, AtomicInteger> EVENTS = new ConcurrentHashMap<String, AtomicInteger>();
+
+        static int eventsFor(String id) {
+            AtomicInteger n = EVENTS.get(id);
+            return n == null ? 0 : n.get();
+        }
+
+        public void notify(RemoteEvent theEvent) {
+            EVENTS.putIfAbsent(id, new AtomicInteger());
+            EVENTS.get(id).incrementAndGet();
+        }
     }
 
     /** One template call of the kind a read-only client makes, with both hashes of a Comment template forged. */
@@ -1424,6 +1455,357 @@ public class PoisonSuperclassesRestartTest {
             assertEquals(observed, Long.valueOf(7L), registry.get(extra));
             assertEquals(observed, text("REFUSED Class mismatch: ", extra), other);
             assertEquals(observed, "RESTARTED, entry found", restart);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    // ---- CL-TURNSTILE-0008 / RL-JGDMS-0376: a template matches only entries of its own class version ----
+    //
+    // Templates record no class hash (CL-TURNSTILE-0003), so a call that waits, or a registration made
+    // before the first write of a class, can meet an entry written with another version of that class
+    // (another hash). EntryRep.matches binds a template to its own class hash: an entry of the template's
+    // class must carry the same hash, an entry of a subclass must carry the same hash at the position of
+    // the template's class in its chain. Match-any templates are exempt.
+
+    /** How long a waiting call waits for a write, in milliseconds. */
+    private static final long WAIT_MS = 3000L;
+
+    /** How long the write is held back so the call is waiting first, in milliseconds. */
+    private static final long WRITE_AFTER_MS = 800L;
+
+    /** The most a test waits for a waiting call to return, in milliseconds. A hang fails the test. */
+    private static final long WAIT_LIMIT_MS = 20000L;
+
+    /** A call that waits for a matching entry. */
+    private enum WaitingCall {
+        TAKE { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(t, null, ms, null); } },
+        READ { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.read(t, null, ms, null); } },
+        TAKE_MULTIPLE { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { t }, null, ms, 10, null); } };
+
+        abstract Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception;
+
+        /** The entry a call handed back, or null if it handed back none (it timed out or failed). */
+        EntryRep handedEntry(Object result) {
+            if (result instanceof EntryRep) return (EntryRep) result;
+            if (result instanceof EntryRep[] && ((EntryRep[]) result).length > 0) return ((EntryRep[]) result)[0];
+            return null;
+        }
+    }
+
+    /** What a waiting call was handed, and what the write that it waited for did. */
+    private static final class Meeting {
+        String write;
+        boolean finished;
+        EntryRep handed;
+        String raw;
+
+        String observed(WaitingCall kind) {
+            return text("F4 OBSERVED: ", kind, " write=", write, "; call finished=", finished, "; handed=",
+                    handed == null ? "nothing" : text(handed.classFor(), " hash=", handed.getHash()), "; raw=", raw);
+        }
+    }
+
+    /**
+     * Starts {@code kind} on {@code template} on its own thread, writes {@code written} after
+     * {@link #WRITE_AFTER_MS}, and returns what both did. A null template is match-any.
+     */
+    private Meeting waitingCallMeetsWrite(WaitingCall kind, EntryRep template, EntryRep written) throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        final PersistentOutriggerImpl server = boot(config);
+        try {
+            final WaitingCall call = kind;
+            final EntryRep tmpl = template;
+            final Object[] result = new Object[1];
+            Thread waiter = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        result[0] = call.call(server, tmpl, WAIT_MS);
+                    } catch (Throwable t) {
+                        result[0] = t;
+                    }
+                }
+            });
+            waiter.setDaemon(true);
+            waiter.start();
+            Thread.sleep(WRITE_AFTER_MS);
+            Meeting m = new Meeting();
+            m.write = attempt(server, written);
+            waiter.join(WAIT_LIMIT_MS);
+            m.finished = !waiter.isAlive();
+            m.raw = text(result[0]);
+            m.handed = kind.handedEntry(result[0]);
+            System.out.println(m.observed(kind));
+            return m;
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    private void otherVersionIsNotHanded(WaitingCall kind) throws Exception {
+        Meeting m = waitingCallMeetsWrite(kind, wire(new EntryRep(new Comment())),
+                withLeafHashFlipped(new Comment("v2")));
+        String observed = m.observed(kind);
+        assertEquals(observed, "ACCEPTED", m.write);
+        assertTrue(observed, m.finished);
+        assertNull(observed, m.handed);
+    }
+
+    private void ownVersionIsHanded(WaitingCall kind) throws Exception {
+        Meeting m = waitingCallMeetsWrite(kind, wire(new EntryRep(new Comment())), wire(new EntryRep(new Comment("c"))));
+        String observed = m.observed(kind);
+        assertEquals(observed, "ACCEPTED", m.write);
+        assertTrue(observed, m.finished);
+        assertNotNull(observed, m.handed);
+        assertEquals(observed, Comment.class.getName(), m.handed.classFor());
+    }
+
+    /**
+     * A take waits on a template of a class the space has never stored; a write of ANOTHER VERSION of that
+     * class (another leaf hash) is accepted, because templates record nothing and the class is unseen. The
+     * take must not be handed it: a take removes the entry, and the taker cannot use another version. At
+     * 65a4a3648 (before RL-JGDMS-0376) the take was handed it (review3-opus R3-1, MEASURED: "TOOK rep
+     * hash=...86 template hash=...87").
+     *
+     * <p>Runtime tier: moderate (one server; about 4 s).
+     */
+    @Test(timeout = 60000L)
+    public void rv3_pendingTakeIsNotHandedAnotherVersionOfItsClass() throws Exception {
+        otherVersionIsNotHanded(WaitingCall.TAKE);
+    }
+
+    /** As the take above, for a read: it must not be handed another version of its class. Tier: moderate (about 4 s). */
+    @Test(timeout = 60000L)
+    public void f4_pendingReadIsNotHandedAnotherVersionOfItsClass() throws Exception {
+        otherVersionIsNotHanded(WaitingCall.READ);
+    }
+
+    /** As the take above, for a take of several templates (a separate match site). Tier: moderate (about 4 s). */
+    @Test(timeout = 60000L)
+    public void f4_pendingTakeMultipleIsNotHandedAnotherVersionOfItsClass() throws Exception {
+        otherVersionIsNotHanded(WaitingCall.TAKE_MULTIPLE);
+    }
+
+    /** No regression: a waiting take is handed an entry written with the template's own version. Tier: fast. */
+    @Test(timeout = 60000L)
+    public void f4_pendingTakeIsHandedAnEntryOfItsOwnVersion() throws Exception {
+        ownVersionIsHanded(WaitingCall.TAKE);
+    }
+
+    /** No regression, for a read. Tier: fast. */
+    @Test(timeout = 60000L)
+    public void f4_pendingReadIsHandedAnEntryOfItsOwnVersion() throws Exception {
+        ownVersionIsHanded(WaitingCall.READ);
+    }
+
+    /** No regression, for a take of several templates. Tier: fast. */
+    @Test(timeout = 60000L)
+    public void f4_pendingTakeMultipleIsHandedAnEntryOfItsOwnVersion() throws Exception {
+        ownVersionIsHanded(WaitingCall.TAKE_MULTIPLE);
+    }
+
+    /** A rep of {@code entry} whose hash at chain position {@code k} is not the true one, off the wire. */
+    private static EntryRep withHashFlippedAt(Entry entry, int k) throws Exception {
+        EntryRep rep = new EntryRep(entry);
+        long[] other = rep.getHashes().clone();
+        other[k] ^= 1L;
+        set(rep, "hashes", other);
+        return wire(rep);
+    }
+
+    /**
+     * A take of a SUPERCLASS template (Wide) waits; a WideLeaf (chain [WideSub, Wide]) is written whose hash
+     * at the position of Wide (1) is not the true one. The write is accepted (the classes are unseen) and
+     * the take must not be handed it.
+     *
+     * <p>Runtime tier: moderate (one server; about 4 s).
+     */
+    @Test(timeout = 60000L)
+    public void f4_pendingSuperclassTakeIsNotHandedASubclassWithAnotherVersionOfTheSuperclass() throws Exception {
+        Meeting m = waitingCallMeetsWrite(WaitingCall.TAKE, wire(new EntryRep(new Wide())),
+                withHashFlippedAt(new WideLeaf("a", "b", "c", "d"), 1));
+        String observed = m.observed(WaitingCall.TAKE);
+        assertEquals(observed, "ACCEPTED", m.write);
+        assertTrue(observed, m.finished);
+        assertNull(observed, m.handed);
+    }
+
+    /**
+     * The same superclass take is handed a WideLeaf whose hash at Wide's position is the true one.
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void f4_pendingSuperclassTakeIsHandedASubclassWhoseSuperclassHashMatches() throws Exception {
+        Meeting honest = waitingCallMeetsWrite(WaitingCall.TAKE, wire(new EntryRep(new Wide())),
+                wire(new EntryRep(new WideLeaf("a", "b", "c", "d"))));
+        String observed = honest.observed(WaitingCall.TAKE);
+        assertEquals(observed, "ACCEPTED", honest.write);
+        assertNotNull(observed, honest.handed);
+        assertEquals(observed, WideLeaf.class.getName(), honest.handed.classFor());
+    }
+
+    /**
+     * Hash differs only at ANOTHER position (WideSub's, 0): the template names Wide, so only Wide's hash
+     * counts and the take is handed it. Fails a check that compares the wrong position. Tier: fast.
+     */
+    @Test(timeout = 60000L)
+    public void f4_pendingSuperclassTakeIsHandedASubclassWhoseOtherSuperclassHashDiffers() throws Exception {
+        Meeting m = waitingCallMeetsWrite(WaitingCall.TAKE, wire(new EntryRep(new Wide())),
+                withHashFlippedAt(new WideLeaf("a", "b", "c", "d"), 0));
+        String observed = m.observed(WaitingCall.TAKE);
+        assertEquals(observed, "ACCEPTED", m.write);
+        assertNotNull(observed, m.handed);
+        assertEquals(observed, WideLeaf.class.getName(), m.handed.classFor());
+    }
+
+    /**
+     * A match-any template (null) still matches everything: a waiting take(null) is handed an entry
+     * whatever version of its class it carries.
+     *
+     * <p>Runtime tier: fast.
+     */
+    @Test(timeout = 60000L)
+    public void f4_pendingMatchAnyTakeIsHandedEveryVersion() throws Exception {
+        Meeting m = waitingCallMeetsWrite(WaitingCall.TAKE, null, withLeafHashFlipped(new Comment("v2")));
+        String observed = m.observed(WaitingCall.TAKE);
+        assertEquals(observed, "ACCEPTED", m.write);
+        assertTrue(observed, m.finished);
+        assertNotNull(observed, m.handed);
+        assertEquals(observed, Comment.class.getName(), m.handed.classFor());
+    }
+
+    /** The number of entries a contents call returned in its first batch (MatchSetData.reps, by reflection; the array is padded with nulls). */
+    private static int firstBatchSize(Object matchSet) throws Exception {
+        Field f = matchSet.getClass().getDeclaredField("reps");
+        f.setAccessible(true);
+        int size = 0;
+        for (EntryRep rep : (EntryRep[]) f.get(matchSet)) {
+            if (rep != null) size++;
+        }
+        return size;
+    }
+
+    /**
+     * No regression: with an honest entry stored, a read, a contents query and a take with the honest
+     * template find it, and so does a read with a null (match-any) template.
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void f4_honestReadContentsAndTakeStillMatch() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            server.write(wire(new EntryRep(new Comment("c"))), null, Lease.FOREVER);
+            Object read = server.read(wire(new EntryRep(new Comment())), null, 0, null);
+            Object readAny = server.read(null, null, 0, null);
+            Object contents = server.contents(new EntryRep[] { wire(new EntryRep(new Comment())) }, null, 60000L, 10L);
+            int found = firstBatchSize(contents);
+            Object taken = server.take(wire(new EntryRep(new Comment())), null, 0, null);
+            String observed = text("F4 OBSERVED: read=", read, "; read(null)=", readAny, "; contents batch=", found,
+                    "; take=", taken);
+            System.out.println(observed);
+
+            assertTrue(observed, read instanceof EntryRep);
+            assertTrue(observed, readAny instanceof EntryRep);
+            assertEquals(observed, 1, found);
+            assertTrue(observed, taken instanceof EntryRep);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /** Waits until the listener has received at least {@code atLeast} events, or the limit passes. */
+    private static boolean awaitEvents(String id, int atLeast, long limitMs) throws InterruptedException {
+        long end = System.currentTimeMillis() + limitMs;
+        while (StoredListener.eventsFor(id) < atLeast && System.currentTimeMillis() < end) Thread.sleep(50L);
+        return StoredListener.eventsFor(id) >= atLeast;
+    }
+
+    /**
+     * Notify and availability registrations made BEFORE the first write of a class: one with the honest
+     * template and one with another version's template, both accepted (the class is unseen). The honest
+     * write must reach the honest registrations and a match-any one, and must not reach the other
+     * version's. The honest ones are the control: if they never fire the test proves nothing and fails.
+     *
+     * <p>Runtime tier: moderate (one server; about 3 s).
+     */
+    @Test(timeout = 60000L)
+    public void f4_notifyAndAvailabilityAreToldOnlyOfTheirOwnVersion() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            long lease = 3600000L;
+            EntryRep honest = wire(new EntryRep(new Comment()));
+            EntryRep other = withLeafHashFlipped(new Comment());
+            server.notify(honest, null, new StoredListener("f4n-honest"), lease, null);
+            server.notify(other, null, new StoredListener("f4n-other"), lease, null);
+            server.notify(null, null, new StoredListener("f4n-any"), lease, null);
+            server.registerForAvailabilityEvent(new EntryRep[] { honest }, null, true,
+                    new StoredListener("f4a-honest"), lease, null);
+            server.registerForAvailabilityEvent(new EntryRep[] { other }, null, true,
+                    new StoredListener("f4a-other"), lease, null);
+            String write = attempt(server, wire(new EntryRep(new Comment("c"))));
+            boolean honestNotified = awaitEvents("f4n-honest", 1, 10000L);
+            boolean anyNotified = awaitEvents("f4n-any", 1, 10000L);
+            boolean honestAvailable = awaitEvents("f4a-honest", 1, 10000L);
+            Thread.sleep(1500L);
+            String observed = text("F4 OBSERVED: write=", write, "; notify honest=", StoredListener.eventsFor("f4n-honest"),
+                    ", match-any=", StoredListener.eventsFor("f4n-any"), ", other version=",
+                    StoredListener.eventsFor("f4n-other"), "; availability honest=",
+                    StoredListener.eventsFor("f4a-honest"), ", other version=", StoredListener.eventsFor("f4a-other"));
+            System.out.println(observed);
+
+            assertEquals(observed, "ACCEPTED", write);
+            assertTrue(observed, honestNotified);
+            assertTrue(observed, anyNotified);
+            assertTrue(observed, honestAvailable);
+            assertEquals(observed, 0, StoredListener.eventsFor("f4n-other"));
+            assertEquals(observed, 0, StoredListener.eventsFor("f4a-other"));
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * A notify registration recovered after a restart does not fire for another version. The registrations
+     * (honest and another version's) are made before the first write, the space restarts, and the honest
+     * write on the restarted space reaches the honest registration only. Both are recovered
+     * (registrations after restart is 2), so the silence of the other one is the check at work.
+     *
+     * <p>Runtime tier: moderate (starts two servers; about 4 s).
+     */
+    @Test(timeout = 60000L)
+    public void f4_notifyRecoveredAfterRestartIsNotToldOfAnotherVersion() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            long lease = 3600000L;
+            first.notify(wire(new EntryRep(new Comment())), null, new StoredListener("f4r-honest"), lease, null);
+            first.notify(withLeafHashFlipped(new Comment()), null, new StoredListener("f4r-other"), lease, null);
+            lastStore.close();
+            PersistentOutriggerImpl second = boot(config);
+            started.add(second);
+            int recovered = registrationsOf(second);
+            String write = attempt(second, wire(new EntryRep(new Comment("c"))));
+            boolean honestNotified = awaitEvents("f4r-honest", 1, 10000L);
+            Thread.sleep(1500L);
+            String observed = text("F4 OBSERVED: registrations after restart=", recovered, "; write=", write,
+                    "; honest=", StoredListener.eventsFor("f4r-honest"), ", other version=",
+                    StoredListener.eventsFor("f4r-other"));
+            System.out.println(observed);
+
+            assertEquals(observed, 2, recovered);
+            assertEquals(observed, "ACCEPTED", write);
+            assertTrue(observed, honestNotified);
+            assertEquals(observed, 0, StoredListener.eventsFor("f4r-other"));
         } finally {
             for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
         }

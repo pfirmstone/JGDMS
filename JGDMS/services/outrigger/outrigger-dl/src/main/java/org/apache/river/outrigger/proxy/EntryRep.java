@@ -1232,12 +1232,15 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * stored slice. The {@code entrySchemaDigest} and schema table are OUTSIDE the compared
      * region (&sect;A.4.6) -- exactly as v1 compared {@code MarshalledInstance} payload bytes
      * while excluding schema/annotation.
+     * <p>The candidate must also carry the version of the template's class that the template names
+     * (see {@code isSameClassVersionAs}); a match-any template is exempt.
      * @param other object to check if it matches this objects template.
      * @return true if matches the template object this EntryRep represents.
      */
     public final boolean matches(EntryRep other) {
         synchronized (this){
             if (EntryRep.isMatchAny(this)) return true;
+            if (!isSameClassVersionAs(other)) return false;
 
             final byte[][] mine = sliceBytes;
             final boolean[] wild = absent;
@@ -1260,6 +1263,40 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
             }
         }
 	return true;	     // no mismatches, so must be OK
+    }
+
+    /**
+     * Whether {@code other} carries the version of this template's class that this template names
+     * (CL-TURNSTILE-0008, RL-JGDMS-0376). The server records no class hash for a template, so without
+     * this check a waiting take or read, or a registered notification, is handed an entry written with
+     * another version of the template's class whenever the field bytes agree, and the take removes an
+     * entry its client cannot use. If {@code other} is of this template's class the two class hashes
+     * must be equal. Otherwise this template's class must be one of {@code other}'s superclasses and
+     * its hash must equal the hash {@code other} carries at that position. A template whose class is
+     * not in {@code other}'s chain is refused: no caller selects such a pair, and a pair that is not
+     * a type match is not a template match.
+     *
+     * <p>A match-any template is exempt and is answered before this is called.
+     *
+     * @param other the candidate entry
+     * @return true if {@code other} was written with this template's version of the template's class
+     */
+    private boolean isSameClassVersionAs(EntryRep other) {
+        final String templateClass = className;
+        if (templateClass.equals(other.className)) {
+            return hash == other.hash;
+        }
+        final String[] theirNames = other.superclasses;
+        final long[] theirHashes = other.hashes;
+        if (theirNames == null || theirHashes == null) {
+            return false;
+        }
+        for (int k = 0; k < theirNames.length; k++) {
+            if (templateClass.equals(theirNames[k])) {
+                return k < theirHashes.length && hash == theirHashes[k];
+            }
+        }
+        return false;
     }
 
     @Override
