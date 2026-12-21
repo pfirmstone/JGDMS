@@ -2019,4 +2019,176 @@ public class PoisonSuperclassesRestartTest {
             destroyQuietly(server);
         }
     }
+
+    // ---- CL-TURNSTILE-0012 / RL-JGDMS-0377: names a client sends cannot break the type tree; a chain is capped ----
+
+    /** P2: a stored entry that names one superclass twice (same hash) must not break other clients' queries. */
+    @Test(timeout = 60000L)
+    public void r4_entryNamingASuperclassTwiceDoesNotBreakOtherClientsQueries() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            String honestWrite = attempt(server, wire(new EntryRep(new Wide("a", "b"))));
+            long wideHash = new EntryRep(new Wide()).getHash();
+            String wide = Wide.class.getName();
+            final EntryRep twice = withChain(new WideSub("m", "m", "m"), new String[] { wide, wide },
+                    new long[] { wideHash, wideHash });
+            String evilWrite = outcome(() -> attempt(server, twice));
+            final EntryRep wideTmpl = wire(new EntryRep(new Wide("a", null)));
+            String readWide = outcome(() -> server.read(wideTmpl, null, 0, null));
+            String readAny = outcome(() -> server.read(null, null, 0, null));
+            String observed = text("RV4 P2 OBSERVED: honest write=", honestWrite, "; write naming Wide twice=", evilWrite,
+                    "; read(Wide a)=", readWide, "; read(null)=", readAny);
+            System.out.println(observed);
+            assertEquals(observed, text("EntryRep[", wide, "]"), readWide);
+            assertTrue(observed, readAny.startsWith("EntryRep["));
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * P2b: a registered template (a client that may only register for events) naming its own class as its
+     * superclass must not break other clients' queries, before or after a restart.
+     */
+    @Test(timeout = 60000L)
+    public void r4_registeredTemplateNamingItselfAsSuperclassDoesNotBreakOtherClientsQueries() throws Exception {
+        String config = freshConfig();
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            final PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            String honestWrite = attempt(first, wire(new EntryRep(new Wide("a", "b"))));
+            EntryRep loop = new EntryRep(new Comment());
+            set(loop, "className", "rv4.Loop");
+            set(loop, "superclasses", new String[] { "rv4.Loop" });
+            set(loop, "hashes", new long[] { loop.getHash() });
+            final EntryRep tmpl = wire(loop);
+            String register = outcome(() -> first.notify(tmpl, null, new StoredListener("rv4-p2b"), 3600000L, null));
+            String readAny = outcome(() -> first.read(null, null, 0, null));
+            final EntryRep wideTmpl = wire(new EntryRep(new Wide("a", null)));
+            String readWide = outcome(() -> first.read(wideTmpl, null, 0, null));
+            lastStore.close();
+            String readAnyAfter;
+            try {
+                final PersistentOutriggerImpl second = boot(config);
+                started.add(second);
+                readAnyAfter = outcome(() -> second.read(null, null, 0, null));
+            } catch (Throwable t) {
+                readAnyAfter = text("RESTART FAILED ", t);
+            }
+            String observed = text("RV4 P2b OBSERVED: honest write=", honestWrite, "; notify with looping template=", register,
+                    "; read(null)=", readAny, "; read(Wide a)=", readWide, "; read(null) after restart=", readAnyAfter);
+            System.out.println(observed);
+            assertTrue(observed, readAny.startsWith("EntryRep["));
+            assertTrue(observed, readAnyAfter.startsWith("EntryRep["));
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
+
+    /** {@code n} distinct class names with a made-up hash each, for a superclass chain. */
+    private static String[] deepNames(int n) {
+        String[] names = new String[n];
+        for (int i = 0; i < n; i++) names[i] = text("rv4.Deep", i);
+        return names;
+    }
+
+    private static long[] deepHashes(int n) {
+        long[] hashes = new long[n];
+        Arrays.fill(hashes, 1L);
+        return hashes;
+    }
+
+    /**
+     * RL-JGDMS-0377: a rep whose superclass chain names 256 classes is accepted, one that names 257 is refused
+     * at unmarshal (the EntryRep(GetArg) constructor every server entry point decodes with), with a message
+     * that cites the ruling, and nothing of it reaches the server. After the refusal the space still answers.
+     * A 256-name template is accepted too (a read of it finds no match and does not fail).
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void r4_chainOf256NamesIsAcceptedAndOf257IsRefused() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            int cap = 256; // the number RL-JGDMS-0377 rules; deliberately not EntryRep.MAX_SUPERCLASSES
+            String atCap = attempt(server, withChain(new Wide("m", "m"), deepNames(cap), deepHashes(cap)));
+            final EntryRep tmplAtCap = withChain(new Wide("zzz", null), deepNames(cap), deepHashes(cap));
+            String readAtCap = outcome(() -> server.read(tmplAtCap, null, 0, null));
+            String refusal;
+            try {
+                withChain(new Wide("m", "m"), deepNames(cap + 1), deepHashes(cap + 1));
+                refusal = "NOT REFUSED";
+            } catch (Exception e) {
+                InvalidObjectException io = invalidObject(e);
+                refusal = io == null ? text("OTHER ", e) : text("REFUSED ", io.getMessage());
+            }
+            String refusedTemplate;
+            try {
+                withChain(new Wide("zzz", null), deepNames(cap + 1), deepHashes(cap + 1));
+                refusedTemplate = "NOT REFUSED";
+            } catch (Exception e) {
+                refusedTemplate = invalidObject(e) == null ? text("OTHER ", e) : "REFUSED";
+            }
+            String readAny = outcome(() -> server.read(null, null, 0, null));
+            String observed = text("R4 CAP OBSERVED: 256-name entry write=", atCap, "; read of a 256-name template=",
+                    readAtCap, "; 257-name entry=", refusal, "; 257-name template=", refusedTemplate, "; read(null)=", readAny);
+            System.out.println(observed);
+            assertEquals(observed, "ACCEPTED", atCap);
+            assertTrue(observed, readAtCap.endsWith("OutriggerQueryCookie")); // no match, no failure
+            assertTrue(observed, refusal.startsWith("REFUSED ") && refusal.contains("RL-JGDMS-0377"));
+            assertEquals(observed, "REFUSED", refusedTemplate);
+            assertTrue(observed, readAny.startsWith("EntryRep["));
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * A chain longer than the cap that is already in the log (written before the cap, or by a path that does not
+     * unmarshal) is neither refused nor dropped at recovery, and it breaks no query before or after the restart.
+     * Recovery restores the rep as the log holds it; refusing it would stop the space restarting (question 2 in
+     * the round 5 RESULT). The chain has 20000 distinct names; the rep is handed to the server directly, as the
+     * unmarshal check is what refuses it from a client.
+     *
+     * <p>Runtime tier: moderate (starts two servers).
+     */
+    @Test(timeout = 180000L)
+    public void r4_chainLongerThanTheCapAlreadyInTheLogBreaksNoQueryAndSurvivesARestart() throws Exception {
+        String config = freshConfig();
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            final PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            int depth = 20000;
+            EntryRep deep = new EntryRep(new Wide("m", "m"));
+            set(deep, "superclasses", deepNames(depth));
+            set(deep, "hashes", deepHashes(depth));
+            String honestWrite = attempt(first, wire(new EntryRep(new Comment("honest"))));
+            String deepWrite = outcome(() -> first.write(deep, null, Lease.FOREVER) == null ? "null" : "ACCEPTED");
+            String readAny = outcome(() -> first.read(null, null, 0, null));
+            final EntryRep wideTmpl = wire(new EntryRep(new Wide("m", null)));
+            String readWide = outcome(() -> first.read(wideTmpl, null, 0, null));
+            lastStore.close();
+            String afterRestart;
+            try {
+                final PersistentOutriggerImpl second = boot(config);
+                started.add(second);
+                afterRestart = text("read(null)=", outcome(() -> second.read(null, null, 0, null)), "; read(Wide m)=",
+                        outcome(() -> second.read(wideTmpl, null, 0, null)));
+            } catch (Throwable t) {
+                afterRestart = text("RESTART FAILED ", t);
+            }
+            String observed = text("R4 LONG OBSERVED: honest write=", honestWrite, "; chain of ", depth, " names written=",
+                    deepWrite, "; read(null)=", readAny, "; read(Wide m)=", readWide, "; after restart: ", afterRestart);
+            System.out.println(observed);
+            assertEquals(observed, "ACCEPTED", honestWrite);
+            assertTrue(observed, readAny.startsWith("EntryRep["));
+            assertTrue(observed, readWide.startsWith("EntryRep["));
+            assertTrue(observed, afterRestart.startsWith("read(null)=EntryRep["));
+            assertTrue(observed, afterRestart.contains("read(Wide m)=EntryRep["));
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
+        }
+    }
 }

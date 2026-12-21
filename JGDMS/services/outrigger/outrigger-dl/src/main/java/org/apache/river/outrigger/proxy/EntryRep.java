@@ -77,6 +77,16 @@ import net.jini.core.entry.SerialEntry;
 public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 
     /**
+     * The most classes the superclass chain of an entry or template may name; the unmarshal constructor
+     * refuses a longer one (RL-JGDMS-0377, operator 2026-12-21: "cap at 256"). The chain is client-supplied
+     * and the server builds its type tree and holder map from every name in it, so without a cap one message
+     * can carry as many names as it has bytes. 256 is far above any real class hierarchy. A rep restored
+     * from the log is not checked: a log written before the cap may hold a longer chain, and refusing it
+     * would stop the space restarting.
+     */
+    public static final int MAX_SUPERCLASSES = 256;
+
+    /**
      * The canonical {@code EntryRepV2Body} DER bytes (wire + persistence form). Replaces the
      * v1 {@code MarshalledInstance[] values}.
      */
@@ -695,6 +705,10 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 	if (entrySchemaDigest == null) throw new InvalidObjectException("null entrySchemaDigest");
 	String[] superclasses = (String[]) arg.get("superclasses", null);
 	if (superclasses == null) throw new InvalidObjectException("null superclasses");
+	if (superclasses.length > MAX_SUPERCLASSES)
+	    throw new InvalidObjectException(message("superclasses.length (",
+	        superclasses.length, ") exceeds the cap of ", MAX_SUPERCLASSES,
+	        " (RL-JGDMS-0377)"));
 	/*
 	 * A null element is used as a class name by the server (a null key in its
 	 * holder lookup and type tree) and an honest client never sends one.
