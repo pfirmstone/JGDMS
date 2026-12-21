@@ -1807,9 +1807,11 @@ public class OutriggerServerImpl
 
 	final long[] rslt = new long[entries.length * 3];
 	for (int i=0; i<entries.length; i++) {
-	    rslt[i] = leaseData[i].duration;
-	    rslt[i+1] = entries[i].id().getMostSignificantBits();
-	    rslt[i+2] = entries[i].id().getLeastSignificantBits();
+	    // One (duration, id high, id low) triple per entry, as
+	    // SpaceProxy2.write(List, ...) reads it (CL-TURNSTILE-0007).
+	    rslt[3 * i] = leaseData[i].duration;
+	    rslt[3 * i + 1] = entries[i].id().getMostSignificantBits();
+	    rslt[3 * i + 2] = entries[i].id().getLeastSignificantBits();
 	}
 	return rslt;
     }

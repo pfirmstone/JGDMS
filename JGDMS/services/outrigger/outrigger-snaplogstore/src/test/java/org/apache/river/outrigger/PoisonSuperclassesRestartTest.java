@@ -1810,4 +1810,46 @@ public class PoisonSuperclassesRestartTest {
             for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
         }
     }
+
+    // ---- CL-TURNSTILE-0007: the batch write returns one (duration, id high, id low) triple per entry ----
+
+    /**
+     * A batch of three entries with three different lease requests: the result holds three triples, in the
+     * order of the entries, each with its own granted duration and its own entry's id. SpaceProxy2.write
+     * (list form) reads the result three longs at a time (duration, high bits, low bits). At 435fdc3ad
+     * the server filled the slots at i, i+1 and i+2 instead of 3i, 3i+1 and 3i+2, so each entry overwrote
+     * the one before it (MEASURED by review3-opus: length 9, raw [60000, 120000, 180000, hi2, lo2, 0, 0,
+     * 0, 0]).
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void f5_batchWriteReturnsATripleForEachEntryWithItsOwnLease() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            EntryRep[] reps = { wire(new EntryRep(new Name("b0"))), wire(new EntryRep(new Name("b1"))),
+                    wire(new EntryRep(new Name("b2"))) };
+            long[] leases = { 60000L, 120000L, 180000L };
+            long[] r = server.write(reps, null, leases);
+            StringBuilder sb = new StringBuilder("F5 OBSERVED: length=");
+            sb.append(r.length).append("; raw=").append(Arrays.toString(r));
+            for (int i = 0; i < reps.length; i++) {
+                sb.append("; entry ").append(i).append(" id high=").append(reps[i].id().getMostSignificantBits())
+                  .append(" low=").append(reps[i].id().getLeastSignificantBits());
+            }
+            String observed = sb.toString();
+            System.out.println(observed);
+
+            assertEquals(observed, 9, r.length);
+            for (int i = 0; i < reps.length; i++) {
+                assertEquals(observed, leases[i], r[3 * i]);
+                assertEquals(observed, reps[i].id().getMostSignificantBits(), r[3 * i + 1]);
+                assertEquals(observed, reps[i].id().getLeastSignificantBits(), r[3 * i + 2]);
+            }
+        } finally {
+            destroyQuietly(server);
+        }
+    }
 }
