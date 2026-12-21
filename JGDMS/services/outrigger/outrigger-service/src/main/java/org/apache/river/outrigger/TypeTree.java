@@ -235,18 +235,29 @@ class TypeTree {
 	//The given EntryRep will add its className to the
 	//subtype list of all its supertypes.
 
+	/*
+	 * Every pair of the chain is added, also above a pair the tree already
+	 * knows. The walk used to stop at the first known pair, taking the rest
+	 * of the chain to be there already; but the pair may have come from a
+	 * rep whose chain ended there (the names are the client's own), and then
+	 * every later entry of the class stayed out of the buckets of the
+	 * superclasses above, where no template of those classes found it.
+	 * MEASURED 2026-12-22 at 797cf098a (review5-fable,
+	 * r5_firstEntryWithAShortChainDoesNotHideLaterEntriesFromSuperclassTemplates
+	 * of PoisonSuperclassesRestartTest): read(Wide) found nothing after an
+	 * honest WideLeaf write. A chain is at most
+	 * EntryRep.MAX_SUPERCLASSES names except when restored from an old log,
+	 * and the loop is linear in it.
+	 */
 	String prevClass = classFor;
 	for (int i = 0; i < superclasses.length; i++) {
-	    if (!addKnown(superclasses[i], prevClass)) {
-		return;
-	    }
+	    addKnown(superclasses[i], prevClass);
 	    prevClass = superclasses[i];
 	}
 
-	// If we are here prevClass must have java.Object as its
-	// direct superclass (we don't store "java.Object" in
-	// EntryRep.superclasses since that would be redundant) and
-	// prevClass is not already in the the tree.  Place it in the
+	// prevClass is now the last name of the chain: it has java.Object as
+	// its direct superclass (we don't store "java.Object" in
+	// EntryRep.superclasses since that would be redundant). Place it in the
 	// "net.jini.core.entry.Entry" bucket so it does not get lost
 	// if it does not have any sub-classes.
 	//

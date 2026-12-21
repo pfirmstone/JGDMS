@@ -2037,6 +2037,41 @@ public class PoisonSuperclassesRestartTest {
         }
     }
 
+    /**
+     * The first stored entry of a class names only the first of the class's two superclasses (review5-fable F1). An honest entry of the class written later must still be found by a template of the
+     * superclass the first one left out ({@code TypeTree.addTypes} used to stop at the first pair it knew).
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void r5_firstEntryWithAShortChainDoesNotHideLaterEntriesFromSuperclassTemplates() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            EntryRep honest = new EntryRep(new WideLeaf("a", "b", "c", "d"));
+            String[] names = honest.superclasses();
+            long[] hashes = honest.getHashes();
+            String first = attempt(server, withChain(new WideLeaf("x", "x", "x", "x"), new String[] { names[0] },
+                    new long[] { hashes[0] }));
+            String write = attempt(server, wire(new EntryRep(new WideLeaf("a", "b", "c", "d"))));
+            final EntryRep top = wire(new EntryRep(new Wide("a", null)));
+            Object viaTop = server.read(top, null, 0, null);
+            final EntryRep own = wire(new EntryRep(new WideLeaf("a", null, null, null)));
+            Object viaOwn = server.read(own, null, 0, null);
+            String observed = text("R5 F2 SHORT ENTRY OBSERVED: WideLeaf chain=", Arrays.toString(names),
+                    "; first WideLeaf entry naming only ", names[0], "=", first, "; honest WideLeaf write=", write,
+                    "; read(WideLeaf a)=", viaOwn instanceof EntryRep ? "an entry" : "nothing",
+                    "; read(Wide a)=", viaTop instanceof EntryRep ? "an entry" : "nothing");
+            System.out.println(observed);
+            assertEquals(observed, 2, names.length);
+            assertEquals(observed, "ACCEPTED", first);
+            assertEquals(observed, "ACCEPTED", write);
+            assertTrue(observed, viaOwn instanceof EntryRep);
+            assertTrue(observed, viaTop instanceof EntryRep);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
     // ---- CL-TURNSTILE-0012 / RL-JGDMS-0377: names a client sends cannot break the type tree; a chain is capped ----
 
     /** P2: a stored entry that names one superclass twice (same hash) must not break other clients' queries. */
