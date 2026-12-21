@@ -1487,7 +1487,9 @@ public class PoisonSuperclassesRestartTest {
         READ { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.read(t, null, ms, null); } },
         TAKE_MULTIPLE { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { t }, null, ms, 10, null); } },
         /** A take of two templates whose SECOND is the one under test (the first names a Name nobody writes). */
-        TAKE_MULTIPLE_SECOND { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { wire(new EntryRep(new Name("r5-nobody-writes-this"))), t }, null, ms, 10, null); } };
+        TAKE_MULTIPLE_SECOND { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { wire(new EntryRep(new Name("r5-nobody-writes-this"))), t }, null, ms, 10, null); } },
+        /** A take of two templates whose FIRST is the one under test (the second names a Name nobody writes). */
+        TAKE_MULTIPLE_FIRST { Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception { return s.take(new EntryRep[] { t, wire(new EntryRep(new Name("r5-nobody-writes-this"))) }, null, ms, 10, null); } };
 
         abstract Object call(PersistentOutriggerImpl s, EntryRep t, long ms) throws Exception;
 
@@ -1570,15 +1572,25 @@ public class PoisonSuperclassesRestartTest {
         }
     }
 
+    /**
+     * The call was handed nothing, and it was still waiting when the write returned. The second check comes after
+     * the first so that a server that hands the entry fails with the entry shown, not with "never met" (a handed
+     * call may have returned before the write did). The second check turns a run in which the call timed out
+     * before the write, so nothing was measured, from a vacuous pass into a failure.
+     */
+    private static void assertNotHandedAndMet(Meeting m, String observed) {
+        assertNull(observed, m.handed);
+        assertTrue(text("the call had returned before the write did, so the two never met and nothing was measured: ", observed),
+                m.waitingWhenWritten);
+    }
+
     private void otherVersionIsNotHanded(WaitingCall kind) throws Exception {
         Meeting m = waitingCallMeetsWrite(kind, wire(new EntryRep(new Comment())),
                 withLeafHashFlipped(new Comment("v2")));
         String observed = m.observed(kind);
         assertEquals(observed, "ACCEPTED", m.write);
         assertTrue(observed, m.finished);
-        assertTrue(text("the call had returned before the write did, so the two never met and nothing was measured: ", observed),
-                m.waitingWhenWritten);
-        assertNull(observed, m.handed);
+        assertNotHandedAndMet(m, observed);
     }
 
     private void ownVersionIsHanded(WaitingCall kind) throws Exception {
@@ -1657,9 +1669,7 @@ public class PoisonSuperclassesRestartTest {
         String observed = m.observed(WaitingCall.TAKE);
         assertEquals(observed, "ACCEPTED", m.write);
         assertTrue(observed, m.finished);
-        assertTrue(text("the call had returned before the write did, so the two never met and nothing was measured: ", observed),
-                m.waitingWhenWritten);
-        assertNull(observed, m.handed);
+        assertNotHandedAndMet(m, observed);
     }
 
     /**
@@ -1917,9 +1927,7 @@ public class PoisonSuperclassesRestartTest {
         String observed = m.observed(kind);
         assertEquals(observed, "ACCEPTED", m.write);
         assertTrue(observed, m.finished);
-        assertTrue(text("the call had returned before the write did, so the two never met and nothing was measured: ", observed),
-                m.waitingWhenWritten);
-        assertNull(observed, m.handed);
+        assertNotHandedAndMet(m, observed);
     }
 
     /**
@@ -2300,36 +2308,47 @@ public class PoisonSuperclassesRestartTest {
     // ---- review4 test gaps: the journal catch-up match sites, the batch lease through the proxy, a class outside the chain ----
 
     /**
-     * Stands in for the server's {@code types} tree. The first time the server asks it for the subtypes of a class
-     * after {@link #arm}, it runs one action first. A waiting call asks for them after it has created its journal
-     * iterator and before it scans, so a write made by the action lands in the journal window that the catch-up
-     * loop after the scan reads (review4-opus R4-3: no test reached that loop).
+     * Stands in for the server's {@code templates}. The first time a waiting call registers its watcher after
+     * {@link #arm}, it runs one action first. A waiting call registers its watcher after its scan, so a write made
+     * by the action is past the scan and is processed by the journal before the watcher exists: only the catch-up
+     * loop after the registration can hand it over (review6-opus R6-1). The earlier hook, on the type tree, ran
+     * before the scan, where an honest entry is found by the scan and the catch-up never decides.
+     *
+     * <p>The journal keeps its own reference to the real object, so the hook only sees registrations.
      */
-    static final class HookedTypeTree extends TypeTree {
-        private final TypeTree real;
+    static final class HookedTransitionWatchers extends TransitionWatchers {
+        private final TransitionWatchers real;
         private volatile Runnable once;
 
-        HookedTypeTree(TypeTree real) { this.real = real; }
+        HookedTransitionWatchers(OutriggerServerImpl server, TransitionWatchers real) {
+            super(server);
+            this.real = real;
+        }
 
         void arm(Runnable action) { once = action; }
 
         @Override
-        java.util.Iterator<String> subTypes(String className) {
+        void add(TransitionWatcher watcher, EntryRep template) {
             Runnable action = once;
             once = null;
             if (action != null) action.run();
-            return real.subTypes(className);
+            real.add(watcher, template);
         }
 
         @Override
-        void addTypes(EntryRep bits) { real.addTypes(bits); }
+        java.util.SortedSet<TransitionWatcher> allMatches(EntryTransition transition, long ordinal) {
+            return real.allMatches(transition, ordinal);
+        }
+
+        @Override
+        void reap() { real.reap(); }
     }
 
-    private static HookedTypeTree hookTypes(PersistentOutriggerImpl server) throws Exception {
-        Field f = OutriggerServerImpl.class.getDeclaredField("types");
+    private static HookedTransitionWatchers hookTemplates(PersistentOutriggerImpl server) throws Exception {
+        Field f = OutriggerServerImpl.class.getDeclaredField("templates");
         f.setAccessible(true);
-        Object impl = implOf(server);
-        HookedTypeTree hooked = new HookedTypeTree((TypeTree) f.get(impl));
+        OutriggerServerImpl impl = (OutriggerServerImpl) implOf(server);
+        HookedTransitionWatchers hooked = new HookedTransitionWatchers(impl, (TransitionWatchers) f.get(impl));
         f.set(impl, hooked);
         return hooked;
     }
@@ -2337,40 +2356,75 @@ public class PoisonSuperclassesRestartTest {
     /** How long the hook waits after its write so the journal thread has processed the transition, in milliseconds. */
     private static final long JOURNAL_SETTLE_MS = 600L;
 
+    /** What a call was handed when the write it met was made in its journal window. */
+    private static final class CatchUp {
+        String write = "hook did not run";
+        EntryRep handed;
+        String raw;
+
+        String observed(WaitingCall kind) {
+            return text("R4 CATCH-UP OBSERVED: ", kind, " hook write=", write, "; handed=",
+                    handed == null ? "nothing" : text(handed.classFor(), " hash=", handed.getHash()), "; raw=", raw);
+        }
+    }
+
     /**
-     * A write of ANOTHER VERSION of the template's class lands in the journal between the call's journal iterator
-     * and its first scan, and is processed before the call registers its watcher. The scan does not match it, so
-     * only the catch-up loop reads it, and that loop must apply {@code matches}: the call must not be handed it.
-     * Mutants M10 and M11 of review4-opus (the loop without {@code tmpl.matches(rep)}) survived every suite
-     * before this test: the first scan and the watcher were the only match sites any test reached.
+     * Runs {@code kind} on {@code template}; {@code written} is written after the call's scan and before its
+     * watcher is registered, and the journal has processed it by then. Only the catch-up loop can hand it over.
      */
-    private void otherVersionInTheJournalWindowIsNotCaughtUp(final WaitingCall kind) throws Exception {
+    private CatchUp callWithAWriteInItsJournalWindow(WaitingCall kind, EntryRep template, final EntryRep written,
+            long waitMs) throws Exception {
         final PersistentOutriggerImpl server = boot(freshConfig());
         try {
-            HookedTypeTree tree = hookTypes(server);
-            final EntryRep tmpl = wire(new EntryRep(new Comment()));
-            final EntryRep other = withLeafHashFlipped(new Comment("v2"));
-            final String[] write = new String[] { "hook did not run" };
-            tree.arm(new Runnable() {
+            final CatchUp result = new CatchUp();
+            hookTemplates(server).arm(new Runnable() {
                 public void run() {
                     try {
-                        write[0] = attempt(server, other);
+                        result.write = attempt(server, written);
                         Thread.sleep(JOURNAL_SETTLE_MS);
                     } catch (Exception e) {
-                        write[0] = text("FAILED ", e);
+                        result.write = text("FAILED ", e);
                     }
                 }
             });
-            Object result = kind.call(server, tmpl, WAIT_MS);
-            EntryRep handed = kind.handedEntry(result);
-            String observed = text("R4 CATCH-UP OBSERVED: ", kind, " hook write=", write[0], "; handed=",
-                    handed == null ? "nothing" : handed.classFor(), "; raw=", result == null ? "null" : result.getClass().getName());
-            System.out.println(observed);
-            assertEquals(observed, "ACCEPTED", write[0]);
-            assertNull(observed, handed);
+            Object returned = kind.call(server, template, waitMs);
+            result.handed = kind.handedEntry(returned);
+            result.raw = returned == null ? "null" : returned.getClass().getName();
+            System.out.println(result.observed(kind));
+            return result;
         } finally {
             destroyQuietly(server);
         }
+    }
+
+    /**
+     * A write of ANOTHER VERSION of the template's class lands in the journal after the call's scan and is
+     * processed before the call registers its watcher. The scan does not match it, so only the catch-up loop reads
+     * it, and that loop must apply {@code matches}: the call must not be handed it. Mutants M10 and M11 of
+     * review4-opus (the loop without {@code tmpl.matches(rep)}) survived every suite before this test: the first
+     * scan and the watcher were the only match sites any test reached.
+     */
+    private void otherVersionInTheJournalWindowIsNotCaughtUp(final WaitingCall kind) throws Exception {
+        CatchUp c = callWithAWriteInItsJournalWindow(kind, wire(new EntryRep(new Comment())),
+                withLeafHashFlipped(new Comment("v2")), WAIT_MS);
+        String observed = c.observed(kind);
+        assertEquals(observed, "ACCEPTED", c.write);
+        assertNull(observed, c.handed);
+    }
+
+    /**
+     * The twin of the above for an entry of the template's own version: the catch-up loop must hand it over. A
+     * loop that handed nothing (review6-opus mutants M4, M5) left every call that met a write in this window
+     * waiting out its timeout while the entry sat in the space, and no test failed. The call waits
+     * {@link #WAIT_POSITIVE_MS} and returns when the entry is handed.
+     */
+    private void ownVersionInTheJournalWindowIsCaughtUp(final WaitingCall kind) throws Exception {
+        CatchUp c = callWithAWriteInItsJournalWindow(kind, wire(new EntryRep(new Comment())),
+                wire(new EntryRep(new Comment("c"))), WAIT_POSITIVE_MS);
+        String observed = c.observed(kind);
+        assertEquals(observed, "ACCEPTED", c.write);
+        assertNotNull(observed, c.handed);
+        assertEquals(observed, Comment.class.getName(), c.handed.classFor());
     }
 
     /** The single-template catch-up in {@code getMatch} (take, read). Tier: moderate (one server; about 5 s). */
@@ -2395,6 +2449,46 @@ public class PoisonSuperclassesRestartTest {
     @Test(timeout = 60000L)
     public void r5_journalCatchUpOfTakeMultipleAppliesMatchesToEveryTemplate() throws Exception {
         otherVersionInTheJournalWindowIsNotCaughtUp(WaitingCall.TAKE_MULTIPLE_SECOND);
+    }
+
+    /**
+     * The catch-up of take of several templates, for the template that IS the first of two (review6-opus M6: a loop
+     * that applied {@code matches} to the last template only passed every test, because the one-template take and
+     * the second-of-two take both test the last template). Tier: moderate (one server; about 5 s).
+     */
+    @Test(timeout = 60000L)
+    public void r7_journalCatchUpOfTakeMultipleAppliesMatchesToTheFirstTemplate() throws Exception {
+        otherVersionInTheJournalWindowIsNotCaughtUp(WaitingCall.TAKE_MULTIPLE_FIRST);
+    }
+
+    /** The catch-up of {@code getMatch} hands a waiting take an entry of its own version (review6-opus R6-1). Tier: fast (one server; about 1 s). */
+    @Test(timeout = 60000L)
+    public void r7_journalCatchUpHandsAWaitingTakeItsEntry() throws Exception {
+        ownVersionInTheJournalWindowIsCaughtUp(WaitingCall.TAKE);
+    }
+
+    /** As the take above, for a read (the same loop, reached with {@code takeIt} false). Tier: fast (about 1 s). */
+    @Test(timeout = 60000L)
+    public void r7_journalCatchUpHandsAWaitingReadItsEntry() throws Exception {
+        ownVersionInTheJournalWindowIsCaughtUp(WaitingCall.READ);
+    }
+
+    /** The catch-up of {@code doTakeMultiple} hands a take of one template its entry. Tier: fast (about 1 s). */
+    @Test(timeout = 60000L)
+    public void r7_journalCatchUpHandsATakeOfSeveralTemplatesItsEntry() throws Exception {
+        ownVersionInTheJournalWindowIsCaughtUp(WaitingCall.TAKE_MULTIPLE);
+    }
+
+    /** As above where the template that matches is the first of two. Tier: fast (about 1 s). */
+    @Test(timeout = 60000L)
+    public void r7_journalCatchUpHandsATakeOfSeveralTemplatesItsEntryWhenTheMatchIsFirst() throws Exception {
+        ownVersionInTheJournalWindowIsCaughtUp(WaitingCall.TAKE_MULTIPLE_FIRST);
+    }
+
+    /** As above where the template that matches is the second of two. Tier: fast (about 1 s). */
+    @Test(timeout = 60000L)
+    public void r7_journalCatchUpHandsATakeOfSeveralTemplatesItsEntryWhenTheMatchIsSecond() throws Exception {
+        ownVersionInTheJournalWindowIsCaughtUp(WaitingCall.TAKE_MULTIPLE_SECOND);
     }
 
     /**
@@ -2443,17 +2537,19 @@ public class PoisonSuperclassesRestartTest {
             observed = text(observed, "; third renewed to expire in ", third.getExpiration() - renewBefore, " ms");
             System.out.println(observed);
             assertTrue(observed, third.getExpiration() >= renewBefore + 300000L && third.getExpiration() <= renewAfter + 300000L + 1000L);
-            // The id in the third lease must be the THIRD entry's: cancelling it removes p2 and leaves p0 and p1.
-            // (A server that handed the ids out in another order passed every check above: review5-fable, mutant SURVIVE-2.)
-            third.cancel();
-            final EntryRep p0 = wire(new EntryRep(new Name("p0")));
-            final EntryRep p1 = wire(new EntryRep(new Name("p1")));
-            final EntryRep p2 = wire(new EntryRep(new Name("p2")));
-            observed = text(observed, "; after cancelling the third lease: p0=", outcome(() -> server.read(p0, null, 0, null)),
-                    ", p1=", outcome(() -> server.read(p1, null, 0, null)), ", p2=", outcome(() -> server.read(p2, null, 0, null)));
+            // Each lease must carry its OWN entry's id: cancelling the leases in order removes p0, then p1, then p2,
+            // and after each cancel exactly those entries are gone. Pinning only the third id let a server that
+            // swapped the ids of entries 0 and 1 pass (review6-opus R6-3, mutant M7).
+            for (int i = 0; i < 3; i++) {
+                ((Lease) leases.get(i)).cancel();
+                observed = text(observed, "; after cancelling lease ", i, ": ");
+                for (int j = 0; j < 3; j++) {
+                    boolean stored = server.read(wire(new EntryRep(new Name(text("p", j)))), null, 0, null) instanceof EntryRep;
+                    observed = text(observed, "p", j, "=", stored ? "stored " : "gone ");
+                    assertEquals(observed, j > i, stored);
+                }
+            }
             System.out.println(observed);
-            assertTrue(observed, observed.contains(text("p0=EntryRep[", Name.class.getName(), "], p1=EntryRep[", Name.class.getName(), "], p2=")));
-            assertTrue(observed, !observed.contains("p2=EntryRep["));
         } finally {
             destroyQuietly(server);
         }
@@ -2552,6 +2648,11 @@ public class PoisonSuperclassesRestartTest {
      * the type tree, the pair (first superclass, class) came from the template, and the tree took the rest of the
      * chain above that pair as already listed. MEASURED 2026-12-22 at 797cf098a: read(Wide) found nothing.
      *
+     * <p>This is a combined regression test: either repair alone passes it (review6-sonnet F2, review6-opus Q3).
+     * It fails only with both reverted, the template names back in the tree and the early return back in addTypes;
+     * {@link #r5_registeredTemplatesLeaveNothingInTheTypeTree} and
+     * {@link #r5_firstEntryWithAShortChainDoesNotHideLaterEntriesFromSuperclassTemplates} each fail for one.
+     *
      * <p>Runtime tier: fast (one server).
      */
     @Test(timeout = 60000L)
@@ -2575,11 +2676,64 @@ public class PoisonSuperclassesRestartTest {
                     "; read(Wide a)=", viaTop instanceof EntryRep ? "an entry" : "nothing");
             System.out.println(observed);
             assertEquals(observed, 2, names.length);
+            assertEquals(observed, 1, registrationsOf(server));
             assertEquals(observed, "ACCEPTED", write);
             assertTrue(observed, viaOwn instanceof EntryRep);
             assertTrue(observed, viaTop instanceof EntryRep);
         } finally {
             destroyQuietly(server);
+        }
+    }
+
+    /**
+     * Notify and availability registered with a SUPERCLASS template (Wide) are told of an entry of a subclass
+     * (WideLeaf, then WideSub), before and after a restart; a notify registered after the restart is told too.
+     * The registrations leave nothing in the type tree (5263749eb), so delivery rests on
+     * {@code TransitionWatchers.allMatches} finding the watchers by the entry's own superclass names; no other test
+     * registers a superclass template for a subclass entry (review6-sonnet F3, review6-opus Q3 mutant M10). Both
+     * registrations are recovered after the restart (registrations is 2), so the second event is the recovered
+     * registration at work.
+     *
+     * <p>Runtime tier: moderate (starts two servers; about 5 s).
+     */
+    @Test(timeout = 60000L)
+    public void r7_superclassTemplateRegistrationsAreToldOfSubclassEntriesBeforeAndAfterRestart() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+        try {
+            PersistentOutriggerImpl first = boot(config);
+            started.add(first);
+            long lease = 3600000L;
+            EntryRep top = wire(new EntryRep(new Wide("a", null)));
+            first.notify(top, null, new StoredListener("r7-n1"), lease, null);
+            first.registerForAvailabilityEvent(new EntryRep[] { top }, null, true, new StoredListener("r7-a1"), lease, null);
+            String w1 = attempt(first, wire(new EntryRep(new WideLeaf("a", "b", "c", "d"))));
+            boolean n1 = awaitEvents("r7-n1", 1, 10000L);
+            boolean a1 = awaitEvents("r7-a1", 1, 10000L);
+            lastStore.close();
+            PersistentOutriggerImpl second = boot(config);
+            started.add(second);
+            int recovered = registrationsOf(second);
+            second.notify(top, null, new StoredListener("r7-n2"), lease, null);
+            String w2 = attempt(second, wire(new EntryRep(new WideSub("a", "b", "c"))));
+            boolean n1b = awaitEvents("r7-n1", 2, 10000L);
+            boolean a1b = awaitEvents("r7-a1", 2, 10000L);
+            boolean n2 = awaitEvents("r7-n2", 1, 10000L);
+            String observed = text("R7 OBSERVED: write1=", w1, " notify=", n1, " availability=", a1, "; recovered=", recovered,
+                    "; write2=", w2, " notify after restart=", n1b, " availability after restart=", a1b,
+                    " notify registered after restart=", n2);
+            System.out.println(observed);
+            assertEquals(observed, "ACCEPTED", w1);
+            assertTrue(observed, n1);
+            assertTrue(observed, a1);
+            assertEquals(observed, 2, recovered);
+            assertEquals(observed, "ACCEPTED", w2);
+            assertTrue(observed, n1b);
+            assertTrue(observed, a1b);
+            assertTrue(observed, n2);
+        } finally {
+            for (int i = started.size() - 1; i >= 0; i--) destroyQuietly(started.get(i));
         }
     }
 }
