@@ -79,10 +79,18 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
     /**
      * The most classes the superclass chain of an entry or template may name; the unmarshal constructor
      * refuses a longer one (RL-JGDMS-0377, operator 2026-12-21: "cap at 256"). The chain is client-supplied
-     * and the server builds its type tree and holder map from every name in it, so without a cap one message
-     * can carry as many names as it has bytes. 256 is far above any real class hierarchy. A rep restored
-     * from the log is not checked: a log written before the cap may hold a longer chain, and refusing it
-     * would stop the space restarting.
+     * and the server walks every name of it for each rep it checks, stores or matches; the cap bounds that
+     * work for one rep. 256 is far above any real class hierarchy.
+     *
+     * <p>It does NOT bound the names one message or one client leaves in the server: one batch write of 2000
+     * reps of 256 names each was accepted and left 512000 names in the type tree and the hash registry
+     * (MEASURED 2026-12-22 at 797cf098a over the real JERI dispatch, review5-fable probe P5). The stream
+     * decodes the whole array before this check runs; that is bounded by the stream's input limit, not here.
+     *
+     * <p>A rep restored from the log is not checked: a log written before the cap may hold a longer chain, and
+     * refusing it would stop the space restarting. Such an entry stays in the space but no client can receive
+     * it, because this same constructor runs on the client: a read of it fails to unmarshal and a take removes
+     * it at the server and then fails (MEASURED 2026-12-22, review5-fable probe P3, 300 names).
      */
     public static final int MAX_SUPERCLASSES = 256;
 

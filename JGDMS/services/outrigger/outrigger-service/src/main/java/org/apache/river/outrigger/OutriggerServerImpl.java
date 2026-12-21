@@ -2245,10 +2245,17 @@ public class OutriggerServerImpl
 	    tmpl = EntryRep.matchAnyEntryRep();
 
 	/*
-	 * This entry may be a new type if the notification request
-	 * arrives before any entry of the type is written.
+	 * The template's class names are NOT added to the type tree. The tree
+	 * is read only to find the holders of stored entries (find, contents,
+	 * take of several); a registration is found by class name in
+	 * <code>templates</code>, and an entry adds its own names when it is
+	 * written (addWrittenRep). Adding them here let a client that may only
+	 * register for events grow the tree without bound, since nothing is
+	 * ever removed from it: MEASURED 2026-12-22 at 797cf098a (review5-fable
+	 * probe P2), 1000 registrations of 256 fresh names each, all cancelled,
+	 * left 256000 keys and took the median read(null) from 25 us to 83 ms.
+	 * The cap of RL-JGDMS-0377 bounds one chain, not the sum of them.
 	 */
-	types.addTypes(tmpl);
 
 	return tmpl;
     }

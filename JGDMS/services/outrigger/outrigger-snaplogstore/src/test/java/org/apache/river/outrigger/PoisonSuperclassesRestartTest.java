@@ -2421,4 +2421,91 @@ public class PoisonSuperclassesRestartTest {
             destroyQuietly(server);
         }
     }
+
+    // ---- review5-fable F1: a registered template leaves nothing in the type tree ----
+
+    /** How many class names the server's type tree holds ({@code TypeTree.subclasses}). */
+    private static int typeTreeKeysOf(PersistentOutriggerImpl server) throws Exception {
+        Field types = OutriggerServerImpl.class.getDeclaredField("types");
+        types.setAccessible(true);
+        Field keys = TypeTree.class.getDeclaredField("subclasses");
+        keys.setAccessible(true);
+        return ((Map<?, ?>) keys.get(types.get(implOf(server)))).size();
+    }
+
+    /**
+     * A notify registration and an availability registration, each with a template of 256 class names the space has
+     * never seen, leave the type tree as they found it. Nothing is ever removed from the tree and every match-any
+     * query walks all of it, so while templates were added to it a client that may only register for events could
+     * slow every other client's queries without limit: the cap of RL-JGDMS-0377 bounds one chain, not the sum.
+     * MEASURED 2026-12-22 at 797cf098a (review5-fable probe P2): 1000 such registrations, all cancelled, left
+     * 256000 names and took the median read(null) from 25 us to 83 ms.
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void r5_registeredTemplatesLeaveNothingInTheTypeTree() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            String honest = attempt(server, wire(new EntryRep(new Comment("honest"))));
+            int before = typeTreeKeysOf(server);
+            EntryRep n = new EntryRep(new Comment());
+            set(n, "className", "rv5.NotifyLeaf");
+            set(n, "superclasses", deepNames(256));
+            set(n, "hashes", deepHashes(256));
+            EntryRep a = new EntryRep(new Comment());
+            set(a, "className", "rv5.AvailabilityLeaf");
+            set(a, "superclasses", deepNames(256));
+            set(a, "hashes", deepHashes(256));
+            server.notify(wire(n), null, new StoredListener("r5-f1-notify"), 60000L, null);
+            server.registerForAvailabilityEvent(new EntryRep[] { wire(a) }, null, true, new StoredListener("r5-f1-avail"),
+                    60000L, null);
+            int after = typeTreeKeysOf(server);
+            String observed = text("R5 F1 OBSERVED: honest write=", honest, "; registrations=", registrationsOf(server),
+                    "; type tree names before=", before, ", after two registrations of 256 unseen names=", after);
+            System.out.println(observed);
+            assertEquals(observed, "ACCEPTED", honest);
+            assertEquals(observed, 2, registrationsOf(server));
+            assertEquals(observed, before, after);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
+    /**
+     * A registration whose template names only the first of its class's two superclasses must not hide entries of
+     * that class, written later, from a template of the superclass it left out. While a template's names went into
+     * the type tree, the pair (first superclass, class) came from the template, and the tree took the rest of the
+     * chain above that pair as already listed. MEASURED 2026-12-22 at 797cf098a: read(Wide) found nothing.
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void r5_registeredTemplateWithAShortChainDoesNotHideLaterEntriesFromSuperclassTemplates() throws Exception {
+        final PersistentOutriggerImpl server = boot(freshConfig());
+        try {
+            EntryRep honest = new EntryRep(new WideLeaf("a", "b", "c", "d"));
+            String[] names = honest.superclasses();
+            long[] hashes = honest.getHashes();
+            final EntryRep shortTmpl = withChain(new WideLeaf("a", "b", "c", "d"), new String[] { names[0] },
+                    new long[] { hashes[0] });
+            String register = outcome(() -> server.notify(shortTmpl, null, new StoredListener("r5-f1-short"), 60000L, null));
+            String write = attempt(server, wire(new EntryRep(new WideLeaf("a", "b", "c", "d"))));
+            final EntryRep top = wire(new EntryRep(new Wide("a", null)));
+            Object viaTop = server.read(top, null, 0, null);
+            final EntryRep own = wire(new EntryRep(new WideLeaf("a", null, null, null)));
+            Object viaOwn = server.read(own, null, 0, null);
+            String observed = text("R5 F1 SHORT OBSERVED: WideLeaf chain=", Arrays.toString(names),
+                    "; notify with a WideLeaf template naming only ", names[0], "=", register, "; honest WideLeaf write=", write,
+                    "; read(WideLeaf a)=", viaOwn instanceof EntryRep ? "an entry" : "nothing",
+                    "; read(Wide a)=", viaTop instanceof EntryRep ? "an entry" : "nothing");
+            System.out.println(observed);
+            assertEquals(observed, 2, names.length);
+            assertEquals(observed, "ACCEPTED", write);
+            assertTrue(observed, viaOwn instanceof EntryRep);
+            assertTrue(observed, viaTop instanceof EntryRep);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
 }
