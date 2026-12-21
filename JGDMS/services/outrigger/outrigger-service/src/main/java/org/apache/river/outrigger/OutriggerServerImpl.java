@@ -4718,18 +4718,60 @@ public class OutriggerServerImpl
 
 	Txn txn = getTxn(mgr, id);
 
-	/* Make all state changes (in memory and on disk) atomic wrt.
-	 * to operations trying to use the txn.
+	/* Only a transaction that voted PREPARED is committed. The store
+	 * applies a commit record whatever state it holds for the
+	 * transaction, so a record for one that never prepared would commit
+	 * its writes and takes at the next recovery. This is a consistency
+	 * check, not an access control: a caller that can call this method
+	 * can call prepare() first.
+	 *
+	 * The check, the record and the state change are made under the
+	 * txn's monitor, as in prepare() and abort(), so an abort comes
+	 * wholly before this, and no commit record follows an abort record,
+	 * or wholly after. The refusal comes before makeInactive(), which
+	 * would end the transaction's operations for good, and leaves the
+	 * transaction in the table for its manager to prepare or abort.
+	 *
+	 * Nothing may wait for the log under this monitor: Txn.store takes
+	 * it on the log thread.
 	 */
-	txn.makeInactive();
-	try {
+	synchronized (txn) {
+	    requirePreparedToCommit(txn, mgr, id);
 
-	    if (log != null)
-		log.commitOp(txn.getId());
+	    /* Make all state changes (in memory and on disk) atomic wrt.
+	     * to operations trying to use the txn. This does not wait here:
+	     * a transaction that is not ACTIVE holds no operations and can
+	     * take none (Txn.ensureActive), so the monitor is held from the
+	     * check above to the remove below.
+	     */
+	    txn.makeInactive();
+	    try {
 
-	    txn.commit(this);
-	} finally {	    
-	    txnTable.remove(mgr, id);
+		if (log != null)
+		    log.commitOp(txn.getId());
+
+		txn.commit(this);
+	    } finally {
+		txnTable.remove(mgr, id);
+	    }
+	}
+    }
+
+    /**
+     * Refuse, with an <code>IllegalStateException</code>, a commit of a
+     * transaction that has not voted PREPARED. A transaction that is
+     * already COMMITTED passes, because <code>Txn.commit</code> treats a
+     * repeated commit as done. Call under the txn's monitor.
+     */
+    private void requirePreparedToCommit(Txn txn, TransactionManager mgr,
+					 long id)
+    {
+	final int state = txn.getState();
+	if (state != PREPARED && state != COMMITTED) {
+	    throw logAndThrow(new IllegalStateException("committing "
+		+ org.apache.river.constants.TxnConstants.getName(state)
+		+ " txn [mgr:" + mgr
+		+ ", id:" + id + "]"), txnLogger);
 	}
     }
 
