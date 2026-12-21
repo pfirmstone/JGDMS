@@ -4787,10 +4787,23 @@ public class OutriggerServerImpl
 	 */
 	synchronized (txn) {
 	    /* Make all state changes (in memory and on disk) atomic wrt.
-	     * to operations trying to use the txn.
+	     * to operations trying to use the txn. This releases the
+	     * monitor while it waits for an ACTIVE transaction's
+	     * operations, so the state is read after it.
 	     */
 	    txn.makeInactive();
 	    try {
+		/* A committed transaction is not aborted. Txn.abort refuses
+		 * it, but only after the abort record would be logged, and
+		 * an abort record after a commit record is a record of a
+		 * decision that was never made.
+		 */
+		if (txn.getState() == COMMITTED) {
+		    throw logAndThrow(new IllegalStateException(
+			"aborting COMMITTED txn [mgr:" + mgr
+			+ ", id:" + id + "]"), txnLogger);
+		}
+
 		if (log != null)
 		    log.abortOp(txn.getId());
 
@@ -4808,22 +4821,31 @@ public class OutriggerServerImpl
 	txnLogger.entering("OutriggerServerImpl", "prepareAndCommit");
         Txn txn = getTxn(mgr, id);
 
-	/* Make all state changes (in memory and on disk) atomic wrt.
-	 * to operations trying to use the txn.
+	/* The vote and the commit record are made under the txn's monitor,
+	 * as in commit(), so an abort comes wholly before this, and no
+	 * commit record follows an abort record, or wholly after. Nothing
+	 * may wait for the log under this monitor: Txn.store takes it on the
+	 * log thread.
 	 */
-	txn.makeInactive();
+	synchronized (txn) {
+	    /* Make all state changes (in memory and on disk) atomic wrt.
+	     * to operations trying to use the txn. This releases the
+	     * monitor while it waits, so the state is read after it.
+	     */
+	    txn.makeInactive();
 
-        int result = txn.prepare(this);
-	if (result == PREPARED) {
+	    int result = txn.prepare(this);
+	    if (result == PREPARED) {
 
-            if (log != null)
-                log.commitOp(txn.getId());
- 
-            txn.commit(this);
-	    result = COMMITTED;
+		if (log != null)
+		    log.commitOp(txn.getId());
+
+		txn.commit(this);
+		result = COMMITTED;
+	    }
+	    txnTable.remove(mgr, id);
+	    return result;
 	}
-	txnTable.remove(mgr, id);
-	return result;
     }
 
     /**
