@@ -23,10 +23,13 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import net.jini.entry.AbstractEntry;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
@@ -76,5 +79,29 @@ public class EntryRepRestoreTest {
         } catch (IOException expected) {
             // the DER decode refuses it, as before
         }
+    }
+
+    /**
+     * An entry whose class name is the stand-in's but whose body is a real encoding is decoded at restore, and keeps
+     * its slices; only an EMPTY body under that name is the stand-in (review5-sonnet F1: dropping the empty-body
+     * test from the guard in {@link EntryRep#restore} passed every test). Without the test such an entry came
+     * back with no slices, unlike the entry that was stored; a client can send one, since the unmarshal
+     * constructor checks no class name.
+     *
+     * <p>Runtime tier: fast (no server, no I/O beyond memory).
+     */
+    @Test
+    public void nonEmptyBodyUnderTheStandInsClassNameIsStillDecodedAtRestore() throws Exception {
+        EntryRep rep = new EntryRep(new Thing("a"));
+        Field className = EntryRep.class.getDeclaredField("className");
+        className.setAccessible(true);
+        className.set(rep, EntryRep.matchAnyClassName());
+        assertEquals(1, rep.numFields());
+        assertNotNull(rep.sliceBytes(0));
+        EntryRep restored = storedAndRestored(rep);
+        assertEquals(EntryRep.matchAnyClassName(), restored.classFor());
+        assertEquals(rep.numFields(), restored.numFields());
+        assertEquals(false, restored.isWildcard(0));
+        assertTrue(Arrays.equals(rep.sliceBytes(0), restored.sliceBytes(0)));
     }
 }
