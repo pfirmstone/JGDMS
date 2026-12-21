@@ -1852,4 +1852,56 @@ public class PoisonSuperclassesRestartTest {
             destroyQuietly(server);
         }
     }
+
+    // ---- CL-TURNSTILE-0010: a template of a class with no fields is not the match-any template ----
+
+    /** No fields and no superclass but Object: its legacy class hash is the hash of the match-any stand-in. */
+    public static class Marker implements Entry {
+        private static final long serialVersionUID = 1L;
+        public Marker() {}
+    }
+
+    /**
+     * A waiting take of a class with no fields is not handed another version of that class. The legacy hash
+     * of such a class is the hash of the match-any stand-in (both 957977401221134810, MEASURED by
+     * review4-fable and review4-opus at 1f8bfa4ac), so {@code isMatchAny} took the template for match-any
+     * and skipped the version check: CL-TURNSTILE-0008 again, for a marker class. Without the class name in
+     * {@code isMatchAny} the take removed the other version's entry.
+     *
+     * <p>Runtime tier: moderate (one server; about 4 s).
+     */
+    @Test(timeout = 60000L)
+    public void r4_pendingTakeOfAFieldlessClassIsNotHandedAnotherVersionOfIt() throws Exception {
+        otherVersionOfMarkerIsNotHanded(WaitingCall.TAKE);
+    }
+
+    /** As the take above, for a read. Tier: moderate (about 4 s). */
+    @Test(timeout = 60000L)
+    public void r4_pendingReadOfAFieldlessClassIsNotHandedAnotherVersionOfIt() throws Exception {
+        otherVersionOfMarkerIsNotHanded(WaitingCall.READ);
+    }
+
+    private void otherVersionOfMarkerIsNotHanded(WaitingCall kind) throws Exception {
+        Meeting m = waitingCallMeetsWrite(kind, wire(new EntryRep(new Marker())), withLeafHashFlipped(new Marker()));
+        String observed = m.observed(kind);
+        assertEquals(observed, "ACCEPTED", m.write);
+        assertTrue(observed, m.finished);
+        assertNull(observed, m.handed);
+    }
+
+    /**
+     * The control: the same waiting take is handed an entry of its own version. A refusal that also refused
+     * this one would pass the test above.
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void r4_pendingTakeOfAFieldlessClassIsHandedItsOwnVersion() throws Exception {
+        Meeting m = waitingCallMeetsWrite(WaitingCall.TAKE, wire(new EntryRep(new Marker())),
+                wire(new EntryRep(new Marker())));
+        String observed = m.observed(WaitingCall.TAKE);
+        assertEquals(observed, "ACCEPTED", m.write);
+        assertNotNull(observed, m.handed);
+        assertEquals(observed, Marker.class.getName(), m.handed.classFor());
+    }
 }

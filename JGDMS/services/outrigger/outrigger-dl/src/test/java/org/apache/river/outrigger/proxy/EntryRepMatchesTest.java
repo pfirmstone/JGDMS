@@ -136,4 +136,62 @@ public class EntryRepMatchesTest {
         assertEquals(true, rep(new Base("a")).matches(rep(new Leaf("a", "b", "c"))));
         assertEquals(false, rep(new Base("a")).matches(rep(new Leaf("z", "b", "c"))));
     }
+
+    /**
+     * No fields and no superclass but Object: the legacy class hash is the digest of nothing, which is
+     * also the hash of the match-any stand-in, and neither has a field slice. MEASURED 2026-12-21 at
+     * 1f8bfa4ac: both hashes 957977401221134810, so {@code matchAnyRep.equals} was true of a Marker
+     * template and it skipped the class-version check (review4-fable F1).
+     */
+    public static class Marker implements Entry {
+        public Marker() { }
+    }
+
+    public static class MarkerSub extends Marker {
+        public String v;
+        public MarkerSub() { }
+        public MarkerSub(String v) { this.v = v; }
+    }
+
+    @Test
+    public void fieldlessTemplateMatchesItsOwnVersion() throws Exception {
+        assertEquals(true, rep(new Marker()).matches(rep(new Marker())));
+        assertEquals(true, rep(new Marker()).matches(rep(new MarkerSub("v"))));
+    }
+
+    @Test
+    public void fieldlessTemplateIsNotTakenForMatchAny() throws Exception {
+        // Another version of Marker itself, of Marker under a subclass, and an unrelated class.
+        assertEquals(false, rep(new Marker()).matches(otherLeafVersion(new Marker())));
+        assertEquals(false, rep(new Marker()).matches(otherVersionAt(new MarkerSub("v"), 0)));
+        assertEquals(false, rep(new Marker()).matches(rep(new Other("q"))));
+    }
+
+    /** A candidate as {@code restore} can leave it: built with the recovery constructor, fields set directly. */
+    private static EntryRep bare(String className, String[] superclasses, long[] hashes) throws Exception {
+        EntryRep rep = new EntryRep();
+        setField(rep, "className", className);
+        setField(rep, "superclasses", superclasses);
+        setField(rep, "hashes", hashes);
+        return rep;
+    }
+
+    private static void setField(EntryRep rep, String name, Object value) throws Exception {
+        Field f = EntryRep.class.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(rep, value);
+    }
+
+    /**
+     * Nothing checks a rep restored from the log the way the wire constructor checks one off the wire, so
+     * the chain arrays can be null or of unequal length there. Such a candidate is refused, not matched and
+     * not an error. (review4-fable: with either guard removed no test failed.)
+     */
+    @Test
+    public void candidateWithoutChainArraysOrWithTooFewHashesIsRefused() throws Exception {
+        EntryRep allWildcards = rep(new Base());
+        assertEquals(false, allWildcards.matches(bare("x.Sub", null, null)));
+        assertEquals(false, allWildcards.matches(bare("x.Sub", new String[] { Base.class.getName() }, null)));
+        assertEquals(false, allWildcards.matches(bare("x.Sub", new String[] { Base.class.getName() }, new long[0])));
+    }
 }

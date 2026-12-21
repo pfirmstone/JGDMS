@@ -815,9 +815,22 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
     /**
      * Return <code>true</code> if the given rep is that ``match any''
      * <code>EntryRep</code>.
+     *
+     * <p>The class name is compared as well as {@code equals}, because
+     * {@code equals} alone (same class hash, same field slices) is also
+     * true of a template of any class that has no fields and extends
+     * {@code Object}: the legacy hash of such a class is the digest of
+     * nothing, which is the stand-in's hash. MEASURED 2026-12-21 at
+     * 1f8bfa4ac (EntryRepMatchesTest, fieldless Marker class: both hashes
+     * 957977401221134810, 0 fields): such a template was taken for
+     * match-any, so it skipped the class-version check of
+     * {@code matches} (RL-JGDMS-0376) and matched another version of its
+     * class. A stand-in recovered from the log is a copy, not the same
+     * object, so identity cannot be the test.
      */
     private static boolean isMatchAny(EntryRep rep) {
-	return matchAnyRep.equals(rep);
+	return matchAnyRep.className.equals(rep.className)
+	    && matchAnyRep.equals(rep);
     }
 
     /**
@@ -1273,8 +1286,10 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * entry its client cannot use. If {@code other} is of this template's class the two class hashes
      * must be equal. Otherwise this template's class must be one of {@code other}'s superclasses and
      * its hash must equal the hash {@code other} carries at that position. A template whose class is
-     * not in {@code other}'s chain is refused: no caller selects such a pair, and a pair that is not
-     * a type match is not a template match.
+     * not in {@code other}'s chain is refused. Callers do select such pairs: the type tree and a
+     * holder's entries are built from names the clients send, so a scan can offer a template to a
+     * candidate whose chain does not hold the template's class (review4-fable F6, probe P3 at
+     * 1f8bfa4ac). A pair that is not a type match is not a template match.
      *
      * <p>A match-any template is exempt and is answered before this is called.
      *
