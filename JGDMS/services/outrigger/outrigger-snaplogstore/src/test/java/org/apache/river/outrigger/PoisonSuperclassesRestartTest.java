@@ -2036,6 +2036,40 @@ public class PoisonSuperclassesRestartTest {
         otherVersionOfMarkerIsNotHanded(WaitingCall.READ);
     }
 
+    /**
+     * A stored entry of a class with no fields is found by a single read, readIfExists and take, with its
+     * own template and with the match-any template. Such an entry has nothing for the per-field index to
+     * hold, and an empty index aborted every indexed search, so each of these calls returned no entry
+     * while contents found it (CL-TURNSTILE-0016). A waiting call met the later write through the
+     * journal instead, which is why the waiting-call tests above passed.
+     *
+     * <p>Runtime tier: fast (one server).
+     */
+    @Test(timeout = 60000L)
+    public void r9_storedFieldlessEntryIsFoundByASingleReadOrTake() throws Exception {
+        exporter = new ProxyExporter();
+        String config = writeConfig(new File(tmp.getRoot(), "space").getAbsolutePath().replace('\\', '/'));
+        PersistentOutriggerImpl server = boot(config);
+        try {
+            server.write(wire(new EntryRep(new Marker())), null, Lease.FOREVER);
+            Object matchAny = server.read(null, null, 0, null);
+            Object own = server.read(wire(new EntryRep(new Marker())), null, 0, null);
+            Object ifExists = server.readIfExists(wire(new EntryRep(new Marker())), null, 0, null);
+            Object taken = server.take(wire(new EntryRep(new Marker())), null, 0, null);
+            int left = firstBatchSize(server.contents(new EntryRep[] { null }, null, 60000L, 10L));
+            String observed = text("R9 OBSERVED: read(null)=", matchAny, "; read(Marker)=", own,
+                    "; readIfExists(Marker)=", ifExists, "; take(Marker)=", taken, "; left in the space=", left);
+            System.out.println(observed);
+            for (Object found : new Object[] { matchAny, own, ifExists, taken }) {
+                assertTrue(observed, found instanceof EntryRep);
+                assertEquals(observed, Marker.class.getName(), ((EntryRep) found).classFor());
+            }
+            assertEquals(observed, 0, left);
+        } finally {
+            destroyQuietly(server);
+        }
+    }
+
     private void otherVersionOfMarkerIsNotHanded(WaitingCall kind) throws Exception {
         Meeting m = waitingCallMeetsWrite(kind, wire(new EntryRep(new Marker())), withLeafHashFlipped(new Marker()));
         String observed = m.observed(kind);

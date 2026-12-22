@@ -182,9 +182,11 @@ final class EntryFieldIndex {
      *             (a superclass template); only its own fields are considered.
      */
     CandidateSet candidates(EntryRep tmpl) {
-        if (lines.isEmpty()) {
-            return ABORT;   // nothing indexed yet -> no entry can match
-        }
+        // No early ABORT on an empty index: an entry of a class with no fields is held but never
+        // indexed, so an empty index is not an empty holder. That shortcut (933a15883) made every
+        // read, readIfExists, take and takeIfExists miss a stored fieldless entry, including a
+        // match-any one, while contents found it (CL-TURNSTILE-0016). A constrained field
+        // still aborts below, because its line is absent.
         final int tmplFields = tmpl.numFields();
 
         int bestOffset = -1, bestSize = Integer.MAX_VALUE;
