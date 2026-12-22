@@ -43,6 +43,7 @@ public class LogStore implements Store {
     private final String	path;
     private final BackEnd		be;
     private final int			maxOps;
+    private final long			maxLogCloseDelay;
 
     /** Logger for logging persistent store related information */
     private static final Logger logger = 
@@ -69,6 +70,17 @@ public class LogStore implements Store {
 				OutriggerServerImpl.COMPONENT_NAME,
 				"maxOps",
 				1000, 1, Integer.MAX_VALUE);
+
+	/* 30 s lets a long queue of records, each an append and a sync,
+	 * through on a slow disk.
+	 */
+	maxLogCloseDelay = Config.getLongEntry(config,
+				OutriggerServerImpl.COMPONENT_NAME,
+				"maxLogCloseDelay",
+				30000, 0, Long.MAX_VALUE);
+	logger.log(Level.CONFIG,
+		"close and destroy wait at most {0} ms for the log",
+		Long.valueOf(maxLogCloseDelay));
     }
 
     /**
@@ -96,7 +108,8 @@ public class LogStore implements Store {
 	    //
 	    log = new LogOutputFile(
 		new File(path, LogFile.LOG_TYPE).getAbsolutePath(),
-		maxOps);
+		maxOps,
+		maxLogCloseDelay);
 
 	    log.observable().addObserver(be);
 	} catch (IOException e) {
@@ -111,8 +124,26 @@ public class LogStore implements Store {
 
     /**
      * Destroy everything.
+     *
+     * @throws IOException if a record is still being written after
+     *         <code>maxLogCloseDelay</code>. Nothing is deleted then, so the
+     *         directory is still a store that a space can start on. The log
+     *         takes no further record.
      */
     public void destroy() throws IOException {
+	/* The log first: once the snapshot is deleted, log files left behind
+	 * would recover as part of the space, or as a space that was destroyed.
+	 */
+	if (!log.stopRecords()) {
+	    logger.log(Level.WARNING,
+		"A record is still being written; the store is left intact in {0}",
+		path);
+	    be.close();
+	    throw new IOException(new StringBuilder()
+		.append("store busy; left intact in ")
+		.append(path)
+		.toString());
+	}
 	be.destroy();
 	log.destroy();
 	new File(path).delete();

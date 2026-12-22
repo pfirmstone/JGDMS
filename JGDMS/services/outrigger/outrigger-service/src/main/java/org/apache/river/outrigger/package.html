@@ -559,6 +559,30 @@ new {@link net.jini.discovery.LookupDiscoveryManager}(
       Obtained at service start and restart.
   </table>
 
+<a name="maxLogCloseDelay"></a>
+<table summary="Describes the maxLogCloseDelay configuration entry"
+	 border="0" cellpadding="2">
+    <tr valign="top">
+      <th scope="col" summary="layout"> <font size="+1">&#X2022;</font>
+      <th scope="col" align="left" colspan="2"> <font size="+1">
+      <code>maxLogCloseDelay</code></font>
+    <tr valign="top"> <td> &nbsp <th scope="row" align="right">
+      Type: <td> <code>long</code>
+    <tr valign="top"> <td> &nbsp <th scope="row" align="right">
+      Default: <td> <code>30000</code>
+    <tr valign="top"> <td> &nbsp <th scope="row" align="right">
+
+      Description: <td> Longest time, in milliseconds, that closing or
+      destroying the persistent store waits for the log record being written.
+      Only consulted if {@link
+      org.apache.river.outrigger.snaplogstore.LogStore
+      org.apache.river.outrigger.snaplogstore.LogStore} is being used for the <a
+      href="#store">store</a> configuration entry. After it, the log takes no
+      further record; destroying the space then deletes nothing from the store
+      and logs the failure. Must not be negative.
+      Obtained at service start and restart.
+  </table>
+
 <a name="maxServerQueryTimeout"></a>
 <table summary="Describes the maxServerQueryTimeout configuration entry"
 	 border="0" cellpadding="2">

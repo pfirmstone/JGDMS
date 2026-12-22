@@ -22,16 +22,17 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.Serializable;
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -47,12 +48,15 @@ import java.util.stream.Stream;
 import net.jini.config.Configuration;
 import net.jini.config.ConfigurationException;
 import net.jini.core.entry.Entry;
+import net.jini.core.event.RemoteEvent;
+import net.jini.core.event.RemoteEventListener;
 import net.jini.core.lease.Lease;
 import net.jini.core.transaction.UnknownTransactionException;
 import net.jini.core.transaction.server.ServerTransaction;
 import net.jini.core.transaction.server.TransactionConstants;
 import net.jini.core.transaction.server.TransactionManager;
 import net.jini.core.transaction.server.TransactionParticipant;
+import net.jini.id.UuidFactory;
 import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
@@ -77,20 +81,21 @@ import org.junit.rules.Timeout;
  * For the crash the store directory is copied as soon as the call returns, and
  * a second space is booted from the copy. While the call runs, a record ahead
  * of its own is stalled (a join-state record that is slow to serialise, as a
- * slow disk would be slow to write; the store serialises that record in its
- * turn, where it serialises an entry, a registration and a transaction before
- * their turn). A space
- * that returns without waiting for its record is copied without it. Nothing
- * here depends on how the store orders or writes its records. Each case has a
+ * slow disk would be slow to write). A space that returns without waiting for
+ * its record is copied without it. The stall relies on the store: it has to
+ * serialise the join state in the record's turn, and to take records in turn.
+ * Each case checks that first, with a record that must not finish behind the
+ * stalled one, so a store that changes either fails there. Each case has a
  * control that stalls nothing and closes the store before the copy is taken.
  * The copy holds what the operating system has buffered, so these cases do not
  * see a missing sync.
  *
- * <p>The other cases: records from many threads stay whole, a closed store
- * refuses a record, {@code close} and {@code destroy} wait a limited time for
- * the record being written, and a record that cannot be written leaves the log
- * readable. With the default attributes that last is the join-state record of
- * every space.
+ * <p>The other cases: records from many threads stay whole, a client object
+ * slow to serialise holds up its own caller only, a closed store refuses a
+ * record, {@code close} and {@code destroy} wait a limited time for the record
+ * being written, a {@code destroy} that gives up leaves a store a space can
+ * start on, and a record that cannot be written leaves the log readable. With
+ * the default attributes that last is the join-state record of every space.
  */
 public class LogDurabilityCrashRecoveryTest {
 
@@ -99,10 +104,12 @@ public class LogDurabilityCrashRecoveryTest {
     private static final String STALLED = "stalled";
     /** How long a call is given to return ahead of the stalled record. */
     private static final long RETURN_WINDOW_MILLIS = 2000;
-    /** How long another caller's record may take while a manager is stalled. */
+    /** How long another caller's record may take while a client object is stalled. */
     private static final long OTHER_CALLER_MILLIS = 10000;
-    /** The store's wait for its lock, in the cases that let the wait run out. */
-    private static final long SHORT_LOCK_WAIT_MILLIS = 1000;
+    /** The store's wait for its log, in the cases that let the wait run out. */
+    private static final long SHORT_CLOSE_DELAY_MILLIS = 1000;
+    /** The store's wait for its log if the configuration says nothing. */
+    private static final long SHIPPED_CLOSE_DELAY_MILLIS = 30000;
     private static final int CALLERS = 8;
     private static final int CONCURRENT_WRITES = 200;
 
@@ -110,6 +117,8 @@ public class LogDurabilityCrashRecoveryTest {
     private static final class Stall {
         final CountDownLatch entered = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
+        /** Of {@link #stallAnEarlierRecord}: the stalled call and one behind it. */
+        Future<?> held, behind;
 
         void await() throws IOException {
             entered.countDown();
@@ -175,6 +184,35 @@ public class LogDurabilityCrashRecoveryTest {
         public void abort(long id, long waitFor) { throw new UnsupportedOperationException(); }
     }
 
+    /** A listener that is slow to serialise while a stall is set. */
+    @AtomicSerial
+    public static class SlowListener implements RemoteEventListener, Serializable {
+        private static final long serialVersionUID = 1L;
+        private static final String NAME = "name";
+
+        public static SerialForm[] serialForm() {
+            return new SerialForm[] { new SerialForm(NAME, String.class) };
+        }
+
+        public static void serialize(PutArg arg, SlowListener l) throws IOException {
+            final Stall s = stall;
+            if (s != null) s.await();
+            arg.put(NAME, l.name);
+            arg.writeArgs();
+        }
+
+        private final String name;
+
+        public SlowListener(GetArg arg) throws IOException, ClassNotFoundException {
+            this(arg.get(NAME, null, String.class));
+        }
+
+        public SlowListener(String name) { this.name = name; }
+
+        @Override
+        public void notify(RemoteEvent event) {}
+    }
+
     private static volatile LogStore lastStore;
     private static volatile LogOps lastLog;
 
@@ -221,7 +259,12 @@ public class LogDurabilityCrashRecoveryTest {
     }
 
     private PersistentOutriggerImpl boot(File dir) throws Exception {
-        final String text = new StringBuilder()
+        return boot(dir, null);
+    }
+
+    /** A space on the directory; a null delay leaves the store's own. */
+    private PersistentOutriggerImpl boot(File dir, Long maxLogCloseDelay) throws Exception {
+        final StringBuilder config = new StringBuilder()
             .append("import org.apache.river.outrigger.PoisonSuperclassesRestartTest;\n")
             .append("import org.apache.river.outrigger.LogDurabilityCrashRecoveryTest;\n")
             .append("org.apache.river.outrigger {\n")
@@ -230,11 +273,14 @@ public class LogDurabilityCrashRecoveryTest {
             .append("\";\n")
             .append("    store = LogDurabilityCrashRecoveryTest.openStore(this);\n")
             .append("    serverExporter = new PoisonSuperclassesRestartTest.ProxyExporter();\n")
-            .append("    initialLookupGroups = new String[]{};\n")
-            .append("}\n")
-            .toString();
+            .append("    initialLookupGroups = new String[]{};\n");
+        if (maxLogCloseDelay != null) {
+            config.append("    maxLogCloseDelay = ")
+                    .append(maxLogCloseDelay.longValue())
+                    .append("L;\n");
+        }
         final File f = tmp.newFile();
-        Files.write(f.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        Files.write(f.toPath(), config.append("}\n").toString().getBytes(StandardCharsets.UTF_8));
         final PersistentOutriggerImpl server =
                 new PersistentOutriggerImpl(new String[] { f.getAbsolutePath() }, null);
         started.add(server);
@@ -245,22 +291,29 @@ public class LogDurabilityCrashRecoveryTest {
     /**
      * Leaves a record ahead of the next operation's unwritten: a join-state
      * record that stalls while it is serialised, which the store does in the
-     * record's turn. Once released it fails, so it is never written and the
-     * copy has no join state to recover.
+     * record's turn. Returns once a record behind it has been seen to wait.
+     * Released, it is written if <code>written</code>, with no join state in
+     * it, so a space cannot recover from a copy taken after that. Otherwise it
+     * fails and is never written.
      */
-    private Stall stallAnEarlierRecord() throws Exception {
+    private Stall stallAnEarlierRecord(boolean written) throws Exception {
         final Stall s = stall = new Stall();
         final StorableObject<?> slow = (StorableObject<?>) Proxy.newProxyInstance(
                 StorableObject.class.getClassLoader(),
                 new Class<?>[] { StorableObject.class }, (proxy, method, args) -> {
             if (method.getName().equals("store")) {
                 s.await();
-                throw new UnsupportedOperationException("the stalled record is abandoned");
+                if (!written) {
+                    throw new UnsupportedOperationException("the stalled record is abandoned");
+                }
             }
             return null;
         });
-        calls.submit(() -> lastLog.joinStateOp(slow));
+        s.held = calls.submit(() -> lastLog.joinStateOp(slow));
         assertTrue("the earlier record did not stall", s.entered.await(10, TimeUnit.SECONDS));
+        s.behind = calls.submit(() -> lastLog.renewOp(UuidFactory.generate(), 0L));
+        assertFalse("premise: a record behind the stalled one did not wait",
+                finishesWithin(s.behind, RETURN_WINDOW_MILLIS));
         return s;
     }
 
@@ -301,7 +354,7 @@ public class LogDurabilityCrashRecoveryTest {
             lastStore.close();
             return boot(crashImage(dir));
         }
-        final Stall s = stallAnEarlierRecord();
+        final Stall s = stallAnEarlierRecord(false);
         final Future<?> call = calls.submit(operation);
         returnedEarly = finishesWithin(call, RETURN_WINDOW_MILLIS);
         if (!returnedEarly) {
@@ -489,6 +542,24 @@ public class LogDurabilityCrashRecoveryTest {
                 waited);
     }
 
+    /** As for a manager: a listener is the client's object too. */
+    @Test
+    public void aListenerSlowToSerialiseDoesNotHoldUpAnotherCaller() throws Exception {
+        final PersistentOutriggerImpl first = boot(tmp.newFolder("space"));
+        final Stall s = stall = new Stall();
+        final Future<?> registration = calls.submit(() -> first.notify(
+                new EntryRep(new Item("l")), null, new SlowListener("l"), Lease.FOREVER, null));
+        assertTrue("the registration did not stall", s.entered.await(10, TimeUnit.SECONDS));
+        final Future<?> write = calls.submit(
+                () -> first.write(new EntryRep(new Item("a")), null, Lease.FOREVER));
+        final boolean waited = !finishesWithin(write, OTHER_CALLER_MILLIS);
+        s.release.countDown();
+        registration.get(30, TimeUnit.SECONDS);
+        observed("another caller's write waited for a stalled listener=", waited);
+        assertFalse("another caller's write waited for a listener that is slow to serialise",
+                waited);
+    }
+
     @Test(expected = RejectedExecutionException.class)
     public void aWriteAfterTheStoreIsClosedIsRefused() throws Exception {
         final PersistentOutriggerImpl first = boot(tmp.newFolder("space"));
@@ -499,14 +570,34 @@ public class LogDurabilityCrashRecoveryTest {
     // ---- closing and destroying while a record is being written ----
 
     /**
-     * Shortens the store's wait for its lock, after checking the value it ships
-     * with, which is too long to sit through.
+     * The limit the store works to, as it reports it: the shipped one is too
+     * long to sit through.
      */
-    private static void shortenTheLockWait() throws Exception {
-        final Field wait = lastLog.getClass().getDeclaredField("lockWaitMillis");
-        wait.setAccessible(true);
-        assertEquals("the shipped wait", 30000L, wait.getLong(lastLog));
-        wait.setLong(lastLog, SHORT_LOCK_WAIT_MILLIS);
+    @Test
+    public void theStoreWaitsThirtySecondsForItsLogUnlessConfigured() throws Exception {
+        final List<Object> limits = Collections.synchronizedList(new ArrayList<Object>());
+        final Logger storeLogger = Logger.getLogger(OutriggerServerImpl.storeLoggerName);
+        final Level level = storeLogger.getLevel();
+        final Handler handler = new Handler() {
+            public void publish(LogRecord r) {
+                if (r.getLevel() == Level.CONFIG && r.getMessage().contains("for the log")) {
+                    limits.add(r.getParameters()[0]);
+                }
+            }
+            public void flush() {}
+            public void close() {}
+        };
+        storeLogger.addHandler(handler);
+        storeLogger.setLevel(Level.CONFIG);
+        try {
+            boot(tmp.newFolder("space"));
+            boot(tmp.newFolder("other"), SHORT_CLOSE_DELAY_MILLIS);
+        } finally {
+            storeLogger.setLevel(level);
+            storeLogger.removeHandler(handler);
+        }
+        assertEquals(Arrays.<Object>asList(SHIPPED_CLOSE_DELAY_MILLIS, SHORT_CLOSE_DELAY_MILLIS),
+                limits);
     }
 
     private static void assertRefused(PersistentOutriggerImpl server) throws Exception {
@@ -526,7 +617,7 @@ public class LogDurabilityCrashRecoveryTest {
     public void closeWaitsForTheRecordsAheadOfIt() throws Exception {
         final File dir = tmp.newFolder("space");
         final PersistentOutriggerImpl first = boot(dir);
-        final Stall s = stallAnEarlierRecord();
+        final Stall s = stallAnEarlierRecord(false);
         final Future<?> write = calls.submit(
                 () -> first.write(new EntryRep(new Item("a")), null, Lease.FOREVER));
         assertFalse("the write did not wait its turn",
@@ -546,60 +637,126 @@ public class LogDurabilityCrashRecoveryTest {
     }
 
     /**
+     * Lets a stalled record go once close() or destroy() has given up on it.
+     * The record must still be written in full, then the log takes no other,
+     * and its thread closes the file.
+     */
+    private void assertTheStalledRecordIsWrittenAndTheLogClosed(Stall s,
+            PersistentOutriggerImpl server, File dir) throws Exception {
+        final long before = bytesLogged(dir);
+        s.release.countDown();
+        s.held.get(30, TimeUnit.SECONDS);
+        try {
+            s.behind.get(30, TimeUnit.SECONDS);
+            fail("a record that was waiting was accepted by a closed log");
+        } catch (ExecutionException e) {
+            assertTrue(text("the waiting record failed: ", e.getCause()),
+                    e.getCause() instanceof RejectedExecutionException);
+        }
+        assertTrue("the record in progress was not written", bytesLogged(dir) > before);
+        assertRefused(server);
+        /* Windows will not delete a file that is open; elsewhere this passes
+         * whether or not the file was closed.
+         */
+        for (File file : dir.listFiles()) {
+            assertTrue(text("still open: ", file), file.delete());
+        }
+    }
+
+    private static long bytesLogged(File dir) {
+        long bytes = 0;
+        for (File file : dir.listFiles()) {
+            if (file.getName().startsWith("LogStore.")) bytes += file.length();
+        }
+        return bytes;
+    }
+
+    /**
      * An I/O failure exits the JVM with the lock held, and the shutdown hook
-     * calls close(). So close() gives up after a while, and leaves the log
-     * open: closing it under a writer would fail that write.
+     * calls close(). So close() gives up after a while, and leaves the file to
+     * the writer: closing it under one would fail its write.
      */
     @Test
     public void closeGivesUpOnARecordThatDoesNotFinish() throws Exception {
         final File dir = tmp.newFolder("space");
-        final PersistentOutriggerImpl first = boot(dir);
-        shortenTheLockWait();
-        final Stall s = stallAnEarlierRecord();
+        final PersistentOutriggerImpl first = boot(dir, SHORT_CLOSE_DELAY_MILLIS);
+        final Stall s = stallAnEarlierRecord(true);
         final Future<?> close = calls.submit(() -> {
             lastStore.close();
             return null;
         });
         assertTrue("close() waited without limit", finishesWithin(close, OTHER_CALLER_MILLIS));
-        s.release.countDown();
-        first.write(new EntryRep(new Item("a")), null, Lease.FOREVER);
-        assertTrue("a write after close() gave up was lost",
-                present(boot(crashImage(dir)), "a"));
+        close.get();
+        assertTheStalledRecordIsWrittenAndTheLogClosed(s, first, dir);
     }
 
-    /** How many log files the store directory holds; none if it has gone. */
-    private static int logFiles(File dir) {
-        final String[] names = dir.list();
-        int count = 0;
-        if (names != null) {
-            for (String name : names) {
-                if (name.startsWith("LogStore.")) count++;
-            }
+    /** What the call threw, or null. It has to finish within the time limit. */
+    private static Throwable failureOf(Future<?> call) throws Exception {
+        try {
+            call.get(OTHER_CALLER_MILLIS, TimeUnit.MILLISECONDS);
+            return null;
+        } catch (ExecutionException e) {
+            return e.getCause();
         }
-        return count;
     }
 
     /**
-     * destroy() leaves the log alone while a record is being written, also when
-     * its thread is interrupted: the wait runs its time and nothing is deleted.
+     * destroy() does not delete a log that a record is being written to. It
+     * says so, also from an interrupted thread, which stays interrupted.
      */
     @Test
-    public void destroyKeepsTheLogWhileARecordDoesNotFinish() throws Exception {
+    public void destroyGivesUpOnARecordThatDoesNotFinish() throws Exception {
         final File dir = tmp.newFolder("space");
-        final PersistentOutriggerImpl first = boot(dir);
-        shortenTheLockWait();
-        final Stall s = stallAnEarlierRecord();
+        final PersistentOutriggerImpl first = boot(dir, SHORT_CLOSE_DELAY_MILLIS);
+        final Stall s = stallAnEarlierRecord(true);
         final Future<Boolean> destroy = calls.submit(() -> {
             Thread.currentThread().interrupt();
-            lastStore.destroy();
+            try {
+                lastStore.destroy();
+                throw new AssertionError("destroy() reported success");
+            } catch (IOException busy) {
+                observed("destroy() threw ", busy);
+            }
             return Thread.interrupted();
         });
-        assertTrue("destroy() waited without limit",
-                finishesWithin(destroy, OTHER_CALLER_MILLIS));
-        assertTrue("destroy() deleted the log under a writer", logFiles(dir) > 0);
-        assertTrue("the interrupt was lost", destroy.get());
+        assertTrue("the interrupt was lost",
+                destroy.get(OTHER_CALLER_MILLIS, TimeUnit.MILLISECONDS));
+        assertTheStalledRecordIsWrittenAndTheLogClosed(s, first, dir);
+    }
+
+    /**
+     * A destroy() that gives up deletes nothing: the snapshot holds what the
+     * log files no longer need to, and without it a space started on the
+     * directory would have only part of the store.
+     */
+    @Test
+    public void destroyThatGivesUpLeavesAStoreThatRestarts() throws Exception {
+        final File dir = tmp.newFolder("space");
+        boot(dir).write(new EntryRep(new Item("old")), null, Lease.FOREVER);
+        lastStore.close();
+        final PersistentOutriggerImpl second = boot(dir, SHORT_CLOSE_DELAY_MILLIS);
+        second.write(new EntryRep(new Item("new")), null, Lease.FOREVER);
+        final Stall s = stallAnEarlierRecord(false);
+        final List<String> files = Arrays.asList(dir.list());
+        assertTrue(text("premise: no snapshot to lose among ", files),
+                files.stream().anyMatch(name -> name.startsWith("Snapshot.")));
+
+        final Throwable failure = failureOf(calls.submit(() -> {
+            lastStore.destroy();
+            return null;
+        }));
+
+        final List<String> left = Arrays.asList(dir.list());
+        observed("destroy() that gave up threw ", failure, "; files left=", left);
+        assertTrue(text("destroy() did not say the store is busy: ", failure),
+                failure instanceof IOException);
+        assertTrue(text("destroy() deleted part of the store, left ", left, " of ", files),
+                left.containsAll(files));
+        final PersistentOutriggerImpl third = boot(crashImage(dir));
+        assertTrue("an entry in the snapshot was lost", present(third, "old"));
+        assertTrue("an entry in the log was lost", present(third, "new"));
         s.release.countDown();
-        assertRefused(first);
+        assertRefused(second);
     }
 
     // ---- a record that cannot be written ----

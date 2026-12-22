@@ -47,10 +47,14 @@ import org.apache.river.outrigger.proxy.StorableResource;
  * can hold while it calls in here. {@code Txn.store} takes the transaction's
  * monitor, which {@code prepare} already holds. An entry, a registration and
  * a transaction are serialised before the lock is taken, so the lock is not
- * held while code chosen by a client runs (see {@code record}).
+ * held while their client code runs (see {@code record}). The join state is
+ * the exception: it is serialised under the lock (see {@code joinStateOp}),
+ * lookup attributes set by an administrator included.
  * <p>
- * Shutdown: {@code close} and {@code destroy} wait a limited time for the lock,
- * and leave the log alone if they do not get it.
+ * Shutdown: {@code close} and {@code destroy} wait a limited time for the lock.
+ * If they do not get it, the log takes no further record, its files are left as
+ * they are, and the thread that is writing closes the file when it has
+ * finished.
  * <p>
  * Failure: an unchecked failure while writing a record, such as an object that
  * cannot be stored, is logged at SEVERE and not thrown, because the server does
@@ -73,20 +77,22 @@ public class LogOutputFile implements LogOps {
      * transaction monitor's.
      */
     private final AccessControlContext context;
-    /* Written under lock, except by a destroy() that could not get it. */
+    /* Once set, no record is accepted. Set under lock, except when the lock
+     * could not be had in time.
+     */
     private volatile boolean closed;
     /* How long close() and destroy() wait for the lock. The fair lock serves
-     * the records already waiting first, each an append and a sync, and 30 s
-     * lets a long queue of them through on a slow disk. The wait is limited
-     * because LogOutputFileImpl calls System.exit from inside a record, so
-     * with the lock held, and the shutdown hook calls close(): without a limit
-     * the JVM does not exit. Not final: a test shortens it.
+     * the records already waiting first, each an append and a sync. The wait
+     * is limited because LogOutputFileImpl calls System.exit from inside a
+     * record, so with the lock held, and the shutdown hook calls close():
+     * without a limit close() never returns there.
      */
-    private long lockWaitMillis = 30000;
+    private final long lockWaitMillis;
 
-    LogOutputFile(String basePath, int maxOps) throws IOException {
+    LogOutputFile(String basePath, int maxOps, long lockWaitMillis) throws IOException {
 	this.logFile = new LogOutputFileImpl(basePath, maxOps);
 	this.context = AccessController.getContext();
+	this.lockWaitMillis = lockWaitMillis;
     }
 
     /**
@@ -110,8 +116,9 @@ public class LogOutputFile implements LogOps {
      * LogDurabilityCrashRecoveryTest stalled one manager and a write, a take,
      * a prepare and a commit by other callers each waited for it). It is safe
      * to serialise first only where the object cannot change before its record
-     * is written: the caller holds its monitor, or no other thread has the
-     * object yet.
+     * is written: the caller holds its monitor, or no other thread can change
+     * it yet. A registration is already in the space's table by then, under a
+     * cookie that has not been returned to anyone.
      *
      * @throws RejectedExecutionException if the log has been closed
      */
@@ -141,6 +148,11 @@ public class LogOutputFile implements LogOps {
 	    }
 	} finally {
 	    lock.unlock();
+	    /* close() or destroy() gave up waiting while this thread had the
+	     * lock: the file is left to it to close.
+	     */
+	    if (closed)
+		closeFileIfFree();
 	}
 	if (failure != null)
 	    logger.log(Level.SEVERE,
@@ -262,23 +274,49 @@ public class LogOutputFile implements LogOps {
     }
 
     /**
-     * Closes and deletes the log. No record is accepted afterwards.
-     * <p>
-     * If the record in progress does not finish in time, the log files are not
-     * deleted and stay in their directory. LogOutputFileImpl is not safe to
-     * destroy under a writer: the writer would get an I/O error, and that
-     * exits the JVM.
+     * Closes the file, unless another thread has the lock: a thread that has it
+     * for a record calls this again once it has let go, if the log is closed.
      */
-    void destroy() {
+    private void closeFileIfFree() {
+	if (!lock.tryLock())
+	    return;
+	try {
+	    logFile.close();
+	} catch (IOException ex) {
+	    logger.log(Level.WARNING, "Unable to close LogFile", ex);
+	} finally {
+	    lock.unlock();
+	}
+    }
+
+    /**
+     * Stops the log taking records, after those that callers are already
+     * waiting to write. The files stay as they are.
+     *
+     * @return false if the record in progress did not finish in time. The log
+     *         takes no further record all the same, and the thread writing it
+     *         closes the file when it has finished. Closing or deleting it
+     *         before then would give that thread an I/O error, and that exits
+     *         the JVM.
+     */
+    boolean stopRecords() {
 	if (!lockWithinLimit()) {
 	    closed = true;
-	    logger.log(Level.WARNING,
-		"A record is still being written; the log files are left in {0}",
-		logFile.baseDir);
-	    return;
+	    closeFileIfFree();
+	    return false;
 	}
 	try {
 	    closed = true;
+	} finally {
+	    lock.unlock();
+	}
+	return true;
+    }
+
+    /** Closes and deletes the log. Call only after {@link #stopRecords} has returned true. */
+    void destroy() {
+	lock.lock();
+	try {
 	    logFile.destroy();
 	} finally {
 	    lock.unlock();
@@ -288,21 +326,23 @@ public class LogOutputFile implements LogOps {
     
     /**
      * Closes the log after the records that callers are already waiting to
-     * write.
+     * write. No record is accepted afterwards.
      * <p>
-     * If they do not finish in time, this returns with the log still open:
-     * LogOutputFileImpl is not safe to close under a writer. Records go on
-     * being written in turn, synced as before, and the operating system closes
-     * the file when the process ends.
+     * If the record in progress does not finish in time, this returns with the
+     * file still open and that record unfinished. Records that are waiting, or
+     * that come later, are refused with a
+     * <code>RejectedExecutionException</code> once it finishes, and its thread
+     * then closes the file. If it never finishes, they wait, and the operating
+     * system closes the file when the process ends.
      */
     void close() throws IOException {
-	if (!lockWithinLimit()) {
+	if (!stopRecords()) {
 	    logger.log(Level.WARNING,
-		"A record is still being written; the log is left open");
+		"A record is still being written; its thread will close the log");
 	    return;
 	}
+	lock.lock();
 	try {
-	    closed = true;
 	    logFile.close();
 	} catch (IOException ex) {
 	    logger.log(Level.WARNING, "Unable to close LogFile", ex);
