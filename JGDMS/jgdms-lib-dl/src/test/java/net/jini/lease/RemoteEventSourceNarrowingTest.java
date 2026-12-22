@@ -238,4 +238,16 @@ public class RemoteEventSourceNarrowingTest {
                     e.getCause() instanceof NullPointerException);
         }
     }
+
+    /* The two tests above call check(GetArg) themselves; this one shows the constructor does. */
+    @Test(expected = NullPointerException.class)
+    public void basicRenewalFailureEvent_constructorRunsTheCheck() throws Exception {
+        java.util.Map<String, Object> extra = new java.util.HashMap<>();
+        extra.put("marshalledLease", null);
+        extra.put("marshalledThrowable", null);
+        new BasicRenewalFailureEvent(new FakeGetArg(new FakeLeaseRenewalSet(),
+                LeaseRenewalSet.RENEWAL_FAILURE_EVENT_ID, BasicRenewalFailureEvent.class, extra,
+                net.jini.core.event.RemoteEvent.class, RenewalFailureEvent.class,
+                BasicRenewalFailureEvent.class));
+    }
 }
