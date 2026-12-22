@@ -86,10 +86,8 @@ import net.jini.io.context.DeserializationCompletion;
  *       {@code IMPLICIT} tag would overwrite that load-bearing outer tag (X.680 §31.2.7 forbids
  *       {@code IMPLICIT}-tagging a type whose outer tag carries meaning). {@code atomicSerialObject}
  *       is {@code EXPLICIT} for the same reason: the inner record may be a {@code SEQUENCE}, a
- *       {@code [8]} proxy record or a {@code [7]} enum leaf, so its inner tag is load-bearing and must
- *       be preserved for {@link ObjectCodec#decodeNested} to dispatch. It is never DER {@code NULL}:
- *       {@link #decode} refuses that, although the design memo (§4.1) and STD-006 still name it as
- *       the form of a stateless record.</li>
+ *       {@code [8]} proxy record, or DER {@code NULL}, so its inner tag is load-bearing and must be
+ *       preserved for {@link ObjectCodec#decodeNested} to dispatch.</li>
  * </ul>
  *
  * <h3>Null elements</h3>
@@ -426,17 +424,6 @@ final class AnyCodec {
                         .append("constructed (EXPLICIT), got primitive (fail-secure)").toString());
             }
             byte[] innerTlv = readExplicitInner(reader);
-            // Fence (d), one encoding per value: a null Any value is the bare DER NULL handled
-            // above and is never written inside this wrapper. decodeNested reads NULL as null, which
-            // is right for a typed nested field and wrong here: with both forms read, a set:any held
-            // null twice and a map:{any}{any} two null keys, each pair passing the strictly ascending
-            // check because the two encodings differ (measured 2026-12-23 at 0a752ddfd: the set
-            // 31 06 05 00 B4 02 05 00 decoded to [null, null]).
-            if (innerTlv[0] == TAG_NULL) {
-                throw new DerException(new StringBuilder("AnyCodec.decode: atomicSerialObject Any tag [20] must not ")
-                        .append("wrap NULL: a null Any value is the bare DER NULL (fail-secure, one encoding per value)")
-                        .toString());
-            }
             // Fence (a): EVERY Any->atomicSerialObject step counts as one nesting level and is
             // bounded, BEFORE recursing -- under Any the wire (not the schema) chooses to nest an
             // object, so an unbounded chain is a StackOverflow DoS.
