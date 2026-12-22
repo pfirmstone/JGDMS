@@ -21,6 +21,7 @@ import au.net.zeus.jgdms.der.DerException;
 import au.net.zeus.jgdms.der.DerReader;
 import au.net.zeus.jgdms.der.DerWriter;
 import au.net.zeus.jgdms.der.Tag;
+import au.net.zeus.jgdms.der.getarg.ResolutionContext;
 import au.net.zeus.jgdms.der.object.fixtures.AnyFieldRecord;
 import au.net.zeus.jgdms.der.object.fixtures.Greeter;
 import au.net.zeus.jgdms.der.object.fixtures.GreeterHandler;
@@ -36,12 +37,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -240,5 +243,47 @@ class AnyFieldBoundsTest {
         IOException e = assertThrows(IOException.class,
                 () -> decodeOpenSlot(DerWriter.writeTlv(ANY_RECORD, two)));
         assertTrue(chainContains(e, "trailing"), e::toString);
+    }
+
+    /** Defines its own copy of one class, so that where a class was loaded from shows. */
+    private static final class OwnCopyLoader extends ClassLoader {
+        private final String own;
+
+        OwnCopyLoader(Class<?> own) {
+            super(own.getClassLoader());
+            this.own = own.getName();
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!own.equals(name)) {
+                return super.loadClass(name, resolve);
+            }
+            Class<?> copy = findLoadedClass(name);
+            if (copy != null) {
+                return copy;
+            }
+            String file = new StringBuilder(name.replace('.', '/')).append(".class").toString();
+            try (InputStream in = getParent().getResourceAsStream(file)) {
+                byte[] b = in.readAllBytes();
+                return defineClass(name, b, 0, b.length);
+            } catch (IOException e) {
+                throw new ClassNotFoundException(name, e);
+            }
+        }
+    }
+
+    /** The late decode resolves class names against the endpoint's loader, not the system loader. */
+    @Test
+    void aRecordInAnObjectFieldIsLoadedThroughTheResolutionContext() throws Exception {
+        ClassLoader endpoint = new OwnCopyLoader(NestedValue.class);
+        SchemaChain.Result chain = SchemaGenerator.generateChain(AnyFieldRecord.class);
+        byte[] bytes = ObjectCodec.encodeHierarchy(new AnyFieldRecord(new NestedValue(5, "five")), chain);
+
+        Object held = ObjectCodec.decodeHierarchy(AnyFieldRecord.class, chain, bytes, null,
+                new ResolutionContext(endpoint, false, endpoint)).getValue();
+
+        assertEquals(NestedValue.class.getName(), held.getClass().getName());
+        assertSame(endpoint, held.getClass().getClassLoader());
     }
 }
