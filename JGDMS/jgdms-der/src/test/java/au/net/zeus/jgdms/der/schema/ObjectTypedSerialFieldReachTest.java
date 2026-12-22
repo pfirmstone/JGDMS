@@ -87,16 +87,21 @@ class ObjectTypedSerialFieldReachTest {
 
     /**
      * Matches {@code new SerialForm(<anything-but-comma>, Object.class)} in comment-stripped source,
-     * with the class named plainly or qualified ({@code AtomicSerial.SerialForm}) and with or
-     * without the third ({@code unshared}) argument. Main sources already use both the qualified
-     * name and the three-argument constructor for other types, so a pattern that knows only the
-     * plain two-argument form lets a new {@code Object} field through unseen.
+     * with either class named plainly or qualified ({@code AtomicSerial.SerialForm},
+     * {@code java.lang.Object}) and with or without the third ({@code unshared}) argument. Main
+     * sources already use both the qualified {@code SerialForm} and the three-argument constructor
+     * for other types, so a pattern that knows only the plain two-argument form lets a new
+     * {@code Object} field through unseen.
      */
     private static final Pattern SITE_PATTERN = Pattern.compile(
             new StringBuilder("new\\s+(?:[A-Za-z_$][\\w$]*\\s*\\.\\s*)*SerialForm\\s*\\(")
-            .append("\\s*([^,]+?)\\s*,\\s*Object\\.class\\s*(?:,[^()]*)?\\)").toString());
+            .append("\\s*([^,]+?)\\s*,\\s*(?:java\\s*\\.\\s*lang\\s*\\.\\s*)?Object\\.class")
+            .append("\\s*(?:,[^()]*)?\\)").toString());
 
-    /** Every way a serial field can be declared {@code Object}; a type that only ends in "Object" is not one. */
+    /**
+     * The spellings of a {@code SerialForm} whose type argument is the class literal; a type that only
+     * ends in "Object" is not one. A {@code Class} passed in a variable is not seen by this scan.
+     */
     @Test
     void scan_seesEverySpellingOfAnObjectTypedField(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("Spellings.java");
@@ -108,13 +113,16 @@ class ObjectTypedSerialFieldReachTest {
                 "            new SerialForm(\"unshared\", Object.class, true),",
                 "            new AtomicSerial.SerialForm(\"qualified\", Object.class),",
                 "            new org.apache.river.api.io.AtomicSerial.SerialForm(\"full\", Object.class, false),",
+                "            new SerialForm(\"lang\", java.lang.Object.class),",
+                "            new SerialForm(\"notLang\", java.rmi.MarshalledObject.class),",
                 "            new SerialForm(\"other\", MarshalledObject.class, true),",
                 "        };",
                 "    }",
                 "}"));
         List<String> hits = new ArrayList<>();
         scanFile(file, hits);
-        assertEquals(List.of("Spellings.plain", "Spellings.unshared", "Spellings.qualified", "Spellings.full"), hits);
+        assertEquals(List.of("Spellings.plain", "Spellings.unshared", "Spellings.qualified", "Spellings.full",
+                "Spellings.lang"), hits);
     }
 
     @Test
