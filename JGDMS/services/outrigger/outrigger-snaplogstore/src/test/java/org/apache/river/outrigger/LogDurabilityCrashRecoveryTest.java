@@ -44,6 +44,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -267,7 +268,7 @@ public class LogDurabilityCrashRecoveryTest {
         }
     }).around(Timeout.seconds(120));
 
-    private final List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
+    private final List<OutriggerServerWrapper> started = new ArrayList<OutriggerServerWrapper>();
     private final ExecutorService calls = Executors.newFixedThreadPool(CALLERS);
     /** Whether the last held operation returned ahead of the stalled record. */
     private boolean returnedEarly;
@@ -1139,6 +1140,11 @@ public class LogDurabilityCrashRecoveryTest {
      */
     @Test
     public void exitFromInsideARecordEndsTheJvmWhileARenewalWaits() throws Exception {
+        assertChildJvmExits("the child JVM did not exit from inside its record:\n");
+    }
+
+    /** Runs {@link #main} with the arguments and expects it to exit with CHILD_EXIT. */
+    private void assertChildJvmExits(String wrongExit, String... args) throws Exception {
         final File childTmp = tmp.newFolder("child");
         final List<String> command = new ArrayList<String>();
         command.add(new File(new File(System.getProperty("java.home"), "bin"), "java").getPath());
@@ -1148,6 +1154,7 @@ public class LogDurabilityCrashRecoveryTest {
         command.add("-cp");
         command.add(System.getProperty("java.class.path"));
         command.add(LogDurabilityCrashRecoveryTest.class.getName());
+        command.addAll(Arrays.asList(args));
         final File output = tmp.newFile();
         final Process child = new ProcessBuilder(command)
                 .redirectErrorStream(true).redirectOutput(output).start();
@@ -1156,7 +1163,7 @@ public class LogDurabilityCrashRecoveryTest {
         final String said = new String(Files.readAllBytes(output.toPath()),
                 StandardCharsets.ISO_8859_1);
         assertTrue(text("the child JVM did not end:\n", said), exited);
-        assertEquals(text("the child JVM did not exit from inside its record:\n", said),
+        assertEquals(text(wrongExit, said),
                 CHILD_EXIT, child.exitValue());
     }
 
@@ -1173,9 +1180,24 @@ public class LogDurabilityCrashRecoveryTest {
     public static void main(String[] args) throws Exception {
         final LogDurabilityCrashRecoveryTest t = new LogDurabilityCrashRecoveryTest();
         t.tmp.create();
+        if (args.length > 0 && args[0].equals("listeners")) {
+            listenersHeld = new CountDownLatch(1);
+            t.journalBehindListeners(t.transientBoot(SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING));
+            startWatchdog();
+            System.exit(CHILD_EXIT);
+        }
         t.exitFromTheStalledRecord = true;
         final Stall s = t.renewalAndReaperBehindAStalledRecord(
                 t.boot(t.tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING));
+        startWatchdog();
+        s.release.countDown();
+        // The exit ends this; without it, fail rather than return normally.
+        Thread.sleep(2 * CHILD_HUNG_MILLIS);
+        Runtime.getRuntime().halt(98);
+    }
+
+    /** Halts the child JVM, saying where its threads are, if it does not end. */
+    private static void startWatchdog() {
         final Thread watchdog = new Thread(() -> {
             try {
                 Thread.sleep(CHILD_HUNG_MILLIS);
@@ -1187,10 +1209,6 @@ public class LogDurabilityCrashRecoveryTest {
         });
         watchdog.setDaemon(true);
         watchdog.start();
-        s.release.countDown();
-        // The exit ends this; without it, fail rather than return normally.
-        Thread.sleep(2 * CHILD_HUNG_MILLIS);
-        Runtime.getRuntime().halt(98);
     }
 
     // ---- a snapshot writer that does not finish ----
@@ -1301,24 +1319,25 @@ public class LogDurabilityCrashRecoveryTest {
         }
     }
 
-    /** A space that is not persistent has no log, so it does not read the delay. */
+    /** A space that is not persistent reads the delay, so a negative one is refused. */
     @Test
-    public void aTransientSpaceIgnoresTheLogCloseDelay() throws Exception {
-        final File f = tmp.newFile();
-        Files.write(f.toPath(), text(
-                "import org.apache.river.outrigger.PoisonSuperclassesRestartTest;\n",
-                "org.apache.river.outrigger {\n",
-                "    serverExporter = new PoisonSuperclassesRestartTest.ProxyExporter();\n",
-                "    initialLookupGroups = new String[]{};\n",
-                "    maxLogCloseDelay = -1L;\n",
-                "}\n").getBytes(StandardCharsets.UTF_8));
-        final TransientOutriggerImpl server =
-                new TransientOutriggerImpl(new String[] { f.getAbsolutePath() }, null);
+    public void aTransientSpaceRefusesANegativeLogCloseDelay() throws Exception {
+        Throwable thrown = null;
         try {
-            server.start();
-        } finally {
-            server.destroy();
+            transientBoot(-1L, "");
+        } catch (Throwable t) {
+            thrown = t;
         }
+        if (thrown == null) {
+            started.get(started.size() - 1).destroy();
+            fail("a transient space started with a negative maxLogCloseDelay");
+        }
+        Throwable cause = thrown;
+        while (cause != null && !(cause instanceof ConfigurationException)) {
+            cause = cause.getCause();
+        }
+        observed("a negative maxLogCloseDelay was refused with ", thrown);
+        assertTrue(text("no ConfigurationException in ", thrown), cause != null);
     }
 
     // ---- a record that cannot be written ----
@@ -1389,5 +1408,319 @@ public class LogDurabilityCrashRecoveryTest {
     public void aSpaceWithTheDefaultAttributesRestarts() throws Exception {
         final File dir = tmp.newFolder("space");
         cleanRestart(boot(dir), dir, "default attributes, clean restart");
+    }
+
+    // ---- listeners that do not answer, and logs waiting for the snapshot writer ----
+
+    /** Counted down to let the deliveries to a {@link BlockedListener} return. */
+    private static volatile CountDownLatch listenersHeld;
+
+    /** A listener that does not answer, and takes no notice of an interrupt. */
+    @AtomicSerial
+    public static class BlockedListener implements RemoteEventListener, Serializable {
+        private static final long serialVersionUID = 1L;
+        private static final String NAME = "name";
+
+        public static SerialForm[] serialForm() {
+            return new SerialForm[] { new SerialForm(NAME, String.class) };
+        }
+
+        public static void serialize(PutArg arg, BlockedListener l) throws IOException {
+            arg.put(NAME, l.name);
+            arg.writeArgs();
+        }
+
+        private final String name;
+
+        public BlockedListener(GetArg arg) throws IOException, ClassNotFoundException {
+            this(arg.get(NAME, null, String.class));
+        }
+
+        public BlockedListener(String name) { this.name = name; }
+
+        @Override
+        public void notify(RemoteEvent event) {
+            final CountDownLatch held = listenersHeld;
+            while (true) {
+                try {
+                    held.await();
+                    return;
+                } catch (InterruptedException ignored) {
+                    // a listener that does not answer
+                }
+            }
+        }
+    }
+
+    /** The threads there before the case booted its space. */
+    private final Set<Thread> threadsBefore =
+            new HashSet<Thread>(Thread.getAllStackTraces().keySet());
+
+    /** A space that is not persistent, started; a null delay leaves the entry out. */
+    private TransientOutriggerImpl transientBoot(Long maxLogCloseDelay, String entries)
+            throws Exception {
+        final StringBuilder config = new StringBuilder()
+            .append("import org.apache.river.outrigger.PoisonSuperclassesRestartTest;\n")
+            .append("org.apache.river.outrigger {\n")
+            .append("    serverExporter = new PoisonSuperclassesRestartTest.ProxyExporter();\n")
+            .append("    initialLookupGroups = new String[]{};\n");
+        if (maxLogCloseDelay != null) {
+            config.append("    maxLogCloseDelay = ")
+                    .append(maxLogCloseDelay.longValue())
+                    .append("L;\n");
+        }
+        config.append(entries);
+        final File f = tmp.newFile();
+        Files.write(f.toPath(), config.append("}\n").toString().getBytes(StandardCharsets.UTF_8));
+        final TransientOutriggerImpl server =
+                new TransientOutriggerImpl(new String[] { f.getAbsolutePath() }, null);
+        started.add(server);
+        server.start();
+        return server;
+    }
+
+    /** Polls until the named thread's stack shows the text, or fails with the stack. */
+    private static void assertStackShows(String threadName, String part, String message)
+            throws InterruptedException {
+        final long end = System.currentTimeMillis() + 15000;
+        String stack = stacks(threadName);
+        while (!stack.contains(part) && System.currentTimeMillis() < end) {
+            Thread.sleep(50);
+            stack = stacks(threadName);
+        }
+        assertTrue(text(message, stack), stack.contains(part));
+    }
+
+    /**
+     * One registration whose listener does not answer and more matching
+     * writes than there are delivery slots. Returns with the journal waiting
+     * for a slot and the template reaper waiting for the registration.
+     */
+    private void journalBehindListeners(OutriggerServerWrapper server) throws Exception {
+        final CountDownLatch held = listenersHeld;
+        undo.add(held::countDown);
+        server.notify(new EntryRep(new Item("ev")), null, new BlockedListener("b"),
+                Lease.FOREVER, null);
+        for (int i = 0; i < 520; i++) {
+            server.write(new EntryRep(new Item("ev")), null, Lease.FOREVER);
+        }
+        assertStackShows("OperationJournal", "acquireUninterruptibly",
+                "premise: the journal is not waiting for a delivery slot:");
+        assertStackShows("Template Reaping Thread", "(BLOCKED)",
+                "premise: the template reaper is not waiting for the registration:");
+    }
+
+    /** Whether the destroy thread of the space just destroyed ends in time. */
+    private boolean destroyThreadEndsWithin(long millis) throws InterruptedException {
+        final long appearBy = System.currentTimeMillis() + 5000;
+        Thread destroy = null;
+        while (destroy == null && System.currentTimeMillis() < appearBy) {
+            for (Thread t : Thread.getAllStackTraces().keySet()) {
+                if (t.getName().equals("DestroyThread") && !threadsBefore.contains(t)) {
+                    destroy = t;
+                }
+            }
+            if (destroy == null) Thread.sleep(10);
+        }
+        if (destroy == null) return true;
+        destroy.join(millis);
+        return !destroy.isAlive();
+    }
+
+    private void assertDestroyEnds(long millis, String message) throws InterruptedException {
+        if (!destroyThreadEndsWithin(millis)) {
+            fail(text(message, stacks("DestroyThread"), stacks("OperationJournal"),
+                    stacks("Template Reaping Thread")));
+        }
+    }
+
+    /** The space's threads that are still alive, in any space of this JVM. */
+    private String leftRunning() {
+        final List<String> names = Arrays.asList("OperationJournal", "Template Reaping Thread",
+                "Entry Reaping Thread", "Contents Query Reaping Thread",
+                "Expiration Op Queue", "TxnMonitor");
+        final StringBuilder b = new StringBuilder();
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (!t.isAlive() || !names.contains(t.getName())) continue;
+            b.append("\n  ").append(t.getName()).append(" daemon=").append(t.isDaemon())
+                    .append(" state=").append(t.getState());
+            if (threadsBefore.contains(t)) b.append(" (was there before this case)");
+        }
+        return b.toString();
+    }
+
+    @Test
+    public void aTransientSpaceIsDestroyedWhileListenersDoNotAnswer() throws Exception {
+        listenersHeld = new CountDownLatch(1);
+        final TransientOutriggerImpl server = transientBoot(null, QUICK_REAPING);
+        journalBehindListeners(server);
+
+        server.destroy();
+        assertDestroyEnds(10000, "destroy did not end while the journal waited for listeners:");
+        final long end = System.currentTimeMillis() + 5000;
+        String left = leftRunning();
+        while (left.length() > 0 && System.currentTimeMillis() < end) {
+            Thread.sleep(50);
+            left = leftRunning();
+        }
+        assertTrue(text("threads left running after destroy:", left), left.length() == 0);
+    }
+
+    @Test
+    public void aTransientSpaceBoundsItsDestroyWhileListenersDoNotAnswer() throws Exception {
+        listenersHeld = new CountDownLatch(1);
+        final TransientOutriggerImpl server =
+                transientBoot(SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING);
+        journalBehindListeners(server);
+
+        server.destroy();
+        assertDestroyEnds(10000, "destroy did not end while the journal waited for listeners:");
+        observed("T2 left running after destroy: ", leftRunning());
+    }
+
+    @Test
+    public void aPersistentSpaceLeavesNoThreadBehindWhileListenersDoNotAnswer()
+            throws Exception {
+        listenersHeld = new CountDownLatch(1);
+        final PersistentOutriggerImpl server =
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING);
+        journalBehindListeners(server);
+
+        server.destroy();
+        assertDestroyEnds(20000, "destroy did not end:");
+        Thread.sleep(2000);
+        final String left = leftRunning();
+        observed("T3 left running after destroy: ", left);
+        assertTrue(text("threads that keep the JVM from ending were left behind:", left),
+                left.length() == 0);
+    }
+
+    /** The shutdown hook of a space that is not persistent waits behind them too. */
+    @Test
+    public void exitEndsTheJvmOfATransientSpaceWhileListenersDoNotAnswer() throws Exception {
+        assertChildJvmExits("the child JVM did not exit with listeners not answering:\n",
+                "listeners");
+    }
+
+    /**
+     * Holds the snapshot writer as it takes up a log while logs pile up behind
+     * it, then lets it work through them, each taking a while. Returns with it
+     * two logs or more into that list.
+     *
+     * @param taken counts the logs the writer takes up after the held one
+     * @return how many entries, "e0" upwards, were written
+     */
+    private int snapshotWriterWithLogsWaiting(PersistentOutriggerImpl server,
+            AtomicInteger taken) throws Exception {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch gate = new CountDownLatch(1);
+        undo.add(gate::countDown);
+        final AtomicInteger seen = new AtomicInteger();
+        final Logger storeLogger = Logger.getLogger(OutriggerServerImpl.storeLoggerName);
+        addHandler(storeLogger, new Handler() {
+            public void publish(LogRecord r) {
+                if (r.getMessage() == null || !r.getMessage().startsWith("processing")
+                        || !Thread.currentThread().getClass().getSimpleName()
+                                .equals("ConsumerThread")) return;
+                if (seen.getAndIncrement() == 0) {
+                    entered.countDown();
+                    while (true) {
+                        try {
+                            gate.await();
+                            return;
+                        } catch (InterruptedException ignored) {
+                            // held whatever it is told
+                        }
+                    }
+                }
+                taken.incrementAndGet();
+                // Stands in for the time one snapshot of a large space takes.
+                final long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300);
+                while (System.nanoTime() < end) {
+                    try {
+                        Thread.sleep(10);
+                    } catch (InterruptedException ignored) {
+                        // writing a snapshot does not answer an interrupt
+                    }
+                }
+            }
+            public void flush() {}
+            public void close() {}
+        });
+        // Set after addHandler, which keeps the level to put back.
+        storeLogger.setLevel(Level.FINE);
+        int written = 0;
+        for (; written < 100 && !entered.await(100, TimeUnit.MILLISECONDS); written++) {
+            server.write(new EntryRep(new Item(text("e", written))), null, Lease.FOREVER);
+        }
+        assertTrue("the snapshot writer did not stall", entered.await(10, TimeUnit.SECONDS));
+        for (int i = 0; i < 20; i++, written++) {
+            server.write(new EntryRep(new Item(text("e", written))), null, Lease.FOREVER);
+        }
+        gate.countDown();
+        assertStackShows("LogStore snapshot writer", "Object.wait",
+                "premise: the snapshot writer did not come to wait:");
+        server.write(new EntryRep(new Item(text("e", written))), null, Lease.FOREVER);
+        written++;
+        final long end = System.currentTimeMillis() + 10000;
+        while (taken.get() < 2 && System.currentTimeMillis() < end) Thread.sleep(20);
+        assertTrue(text("premise: the writer did not take up two logs: ", taken.get()),
+                taken.get() >= 2);
+        return written;
+    }
+
+    @Test
+    public void destroyEndsWithLogsWaitingForTheSnapshotWriter() throws Exception {
+        final File dir = tmp.newFolder("space");
+        final PersistentOutriggerImpl first =
+                boot(dir, SHORT_CLOSE_DELAY_MILLIS, ONE_RECORD_A_LOG);
+        final AtomicInteger taken = new AtomicInteger();
+        snapshotWriterWithLogsWaiting(first, taken);
+        final int before = taken.get();
+        final List<String> files = Arrays.asList(dir.list());
+
+        final long start = System.nanoTime();
+        final Future<?> destroy = calls.submit(() -> {
+            lastStore.destroy();
+            return null;
+        });
+        Throwable failure;
+        try {
+            failure = failureWithin(destroy, 15000);
+        } catch (TimeoutException slow) {
+            failure = slow;
+        }
+        final long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        final int after = taken.get();
+        final String[] now = dir.list();
+        final Object left = now == null ? "no directory" : Arrays.asList(now);
+        observed("T5 destroy: elapsed=", elapsed, " ms failure=", failure,
+                " logs taken before=", before, " after=", after, " files before=", files,
+                " files left=", left);
+        assertTrue(text("destroy() left the store with logs waiting for the snapshot writer: ",
+                failure), failure == null);
+        assertFalse(text("destroy() left ", left), dir.exists());
+    }
+
+    @Test
+    public void closeWithLogsWaitingLosesNothing() throws Exception {
+        final File dir = tmp.newFolder("space");
+        final PersistentOutriggerImpl first =
+                boot(dir, SHORT_CLOSE_DELAY_MILLIS, ONE_RECORD_A_LOG);
+        final AtomicInteger taken = new AtomicInteger();
+        final int written = snapshotWriterWithLogsWaiting(first, taken);
+        final int before = taken.get();
+
+        await(calls.submit(() -> {
+            lastStore.close();
+            return null;
+        }), 15000);
+        observed("T5b close: entries written=", written, " logs taken before=", before,
+                " after=", taken.get(), " LogStore files after close=",
+                named(dir, "LogStore.").size());
+        final PersistentOutriggerImpl second = boot(crashImage(dir));
+        for (int i = 0; i < written; i++) {
+            assertTrue(text("write lost: e", i), present(second, text("e", i)));
+        }
     }
 }

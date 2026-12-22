@@ -38,6 +38,7 @@ import org.apache.river.thread.wakeup.RetryTask;
 import org.apache.river.thread.wakeup.WakeupManager;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 
 /**
@@ -72,6 +73,10 @@ class Notifier implements org.apache.river.constants.TimeConstants {
     /** back-pressure semaphore for pending event delivery */
     private static final int MAX_PENDING_EVENTS = 500;
     private final Semaphore pendingSemaphore = new Semaphore(MAX_PENDING_EVENTS);
+    /* Set by terminate(). From then on a delivery is dropped, not queued: the
+     * space is closing or being destroyed and sends no further events.
+     */
+    private volatile boolean terminated;
 
     private final static int	MAX_ATTEMPTS = 10;	// max times to retry
 
@@ -114,6 +119,18 @@ class Notifier implements org.apache.river.constants.TimeConstants {
      * the constructor completed.
      */
     void terminate() {
+	/* Before anything that can throw. The operation journal waits in
+	 * enqueueDelivery, without limit and deaf to interrupts, while every
+	 * slot is held by a delivery to a listener that does not answer, and
+	 * it waits with the registration locked, so the template reaper then
+	 * waits for that lock. A client could hold both for ever with one
+	 * registration and MAX_PENDING_EVENTS + 1 matching writes, and the
+	 * shutdown hook and the destroy thread wait for those threads
+	 * (review 2026-12-23 of 5a95ac682, measured on a transient space:
+	 * destroy did not end and System.exit did not return).
+	 */
+	terminated = true;
+	pendingSemaphore.release(MAX_PENDING_EVENTS);
 	pending.shutdown();
 	wakeupMgr.stop();	
 	wakeupMgr.cancelAll();	
@@ -129,13 +146,29 @@ class Notifier implements org.apache.river.constants.TimeConstants {
      */
     void enqueueDelivery(EventSender sender, AccessControlContext context) {
 	pendingSemaphore.acquireUninterruptibly();
-	pending.execute(() -> {
-	    try {
-		new NotifyTask(sender, context).run();
-	    } finally {
+	boolean queued = false;
+	try {
+	    if (terminated)
+		return;
+	    pending.execute(() -> {
+		try {
+		    new NotifyTask(sender, context).run();
+		} finally {
+		    pendingSemaphore.release();
+		}
+	    });
+	    queued = true;
+	} catch (RejectedExecutionException e) {
+	    // terminate() shut the executor down after the test above
+	    if (!terminated)
+		throw e;
+	} finally {
+	    /* A slot kept by a delivery that was never queued is lost for
+	     * good, and MAX_PENDING_EVENTS of them stop the journal.
+	     */
+	    if (!queued)
 		pendingSemaphore.release();
-	    }
-	});
+	}
     }
 
     /*

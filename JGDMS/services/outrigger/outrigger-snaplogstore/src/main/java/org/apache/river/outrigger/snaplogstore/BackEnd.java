@@ -394,6 +394,11 @@ class BackEnd implements Observer {
 	    notify();		// For the case is it waiting
 	}
 
+	/** Whether this thread has been told to stop. */
+	boolean stopRequested() {
+	    return interrupted;
+	}
+
 	// Set a local flag just in case someone clears the thread's own
 	// interrupted status.
 	//
@@ -689,6 +694,17 @@ class BackEnd implements Observer {
 	}
 
 	while (it.hasNext()) {
+	    /* Told to stop: no further log. Each log taken up costs a whole
+	     * snapshot, and a client decides how many are waiting, since one
+	     * call with maxOps entries fills a log. A writer that went through
+	     * its whole list first could not be stopped within
+	     * maxLogCloseDelay, and destroy() then deleted nothing (review
+	     * 2026-12-23 of 5a95ac682). Stopping here leaves a snapshot and
+	     * the logs that follow it, as a crash at this point does. Not
+	     * while a space starts: it must read every log.
+	     */
+	    if (!all && consumer.stopRequested())
+		return;
 	    LogInputFile log = (LogInputFile)it.next();
 	    logger.log(Level.FINE, "processing {0})", log);
 

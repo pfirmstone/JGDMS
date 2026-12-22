@@ -573,7 +573,7 @@ new {@link net.jini.discovery.LookupDiscoveryManager}(
     <tr valign="top"> <td> &nbsp <th scope="row" align="right">
 
       Description: <td> Limit, in milliseconds, on each of the waits of closing
-      and destroying a persistent space. A disk that stops leaves a log record
+      and destroying a space. A disk that stops leaves a log record
       unfinished, and every thread that has a record to write, or wants a lock
       such a thread holds, waits behind it. The waits are:
       <ul>
@@ -584,6 +584,8 @@ new {@link net.jini.discovery.LookupDiscoveryManager}(
       <li>for the thread that writes snapshots;
       <li>for the log records already queued and the one being written.
       </ul>
+      The first two apply to a space that is not persistent as well: its
+      threads can be held without a log, by a lock that a remote call keeps.
       A thread still running after its wait is logged with its stack. The last
       two are waits of {@link
       org.apache.river.outrigger.snaplogstore.LogStore
@@ -602,7 +604,7 @@ new {@link net.jini.discovery.LookupDiscoveryManager}(
       error exits the JVM while it holds the log, and that exit then waits this
       long for the store to close, and as long for any thread waiting behind
       that record.
-      Obtained at service start and restart, for a persistent space.
+      Obtained at service start and restart.
   </table>
 
 <a name="maxServerQueryTimeout"></a>

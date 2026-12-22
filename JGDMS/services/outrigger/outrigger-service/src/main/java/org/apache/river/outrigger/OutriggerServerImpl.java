@@ -624,8 +624,8 @@ public class OutriggerServerImpl
 
     /**
      * How long closing and destroying the space wait for the threads they
-     * stop, see {@link #maxLogCloseDelay(Configuration)}. Without limit for a
-     * space that is not persistent: it has no log to wait behind.
+     * stop, see {@link #maxLogCloseDelay(Configuration)}. A space that is not
+     * persistent has it too: its threads can be held without a log.
      */
     private final long maxLogCloseDelay;
 
@@ -1489,9 +1489,14 @@ public class OutriggerServerImpl
             h.maxUnexportDelay = Config.getLongEntry(config, COMPONENT_NAME, 
                 "maxUnexportDelay", 2 * MINUTES, 0, Long.MAX_VALUE);
 
-            /* A space that is not persistent has no log to wait behind. */
-            h.maxLogCloseDelay =
-                persistent ? maxLogCloseDelay(config) : Long.MAX_VALUE;
+            /* Read for a space that is not persistent too. The threads these
+             * waits are for can be held without a log: by a lock that a remote
+             * call keeps, or the journal in Notifier.enqueueDelivery behind
+             * listeners that do not answer. Without a limit a client that held
+             * one kept such a space from being destroyed and its JVM from
+             * exiting (review 2026-12-23 of 5a95ac682).
+             */
+            h.maxLogCloseDelay = maxLogCloseDelay(config);
 
             h.unexportRetryDelay = Config.getLongEntry(config, COMPONENT_NAME,
                 "unexportRetryDelay", SECONDS, 1, Long.MAX_VALUE);
