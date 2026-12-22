@@ -599,7 +599,9 @@ new {@link net.jini.discovery.LookupDiscoveryManager}(
       wait when a space is closed or shut down. Destroying a space still waits
       for the threads in the first three items, up to a minute for each item,
       because a thread left writing would make it leave the store; it does not
-      wait for log records. The waits follow one another, so closing and destroying
+      wait for log records, and once a record has failed to finish it does not
+      wait for the thread that writes snapshots either, as the store is then
+      left in any case. The waits follow one another, so closing and destroying
       can take several times this value. Destroying a space also waits, up to
       <a href="#maxUnexportDelay"><code>maxUnexportDelay</code></a>, for remote
       calls in progress, which may be waiting for the log. There is no upper

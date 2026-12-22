@@ -74,7 +74,7 @@ public class LogStore implements Store {
 				"maxOps",
 				1000, 1, Integer.MAX_VALUE);
 
-	maxLogCloseDelay = OutriggerServerImpl.maxLogCloseDelay(config);
+	maxLogCloseDelay = Teardown.maxLogCloseDelay(config);
 	logger.log(Level.CONFIG,
 		"close and destroy wait at most {0} ms for the log",
 		Long.valueOf(maxLogCloseDelay));

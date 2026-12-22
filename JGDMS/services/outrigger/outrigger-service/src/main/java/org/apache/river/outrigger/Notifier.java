@@ -40,6 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The notifier thread.  This thread is responsible for notifying
@@ -71,7 +72,7 @@ class Notifier implements org.apache.river.constants.TimeConstants {
     /** pending notifications tasks */
     private final ExecutorService pending;
     /** back-pressure semaphore for pending event delivery */
-    private static final int MAX_PENDING_EVENTS = 500;
+    static final int MAX_PENDING_EVENTS = 500;
     private final Semaphore pendingSemaphore = new Semaphore(MAX_PENDING_EVENTS);
     /* Set by terminate(). From then on a delivery is dropped, not queued: the
      * space is closing or being destroyed and sends no further events.
@@ -146,6 +147,11 @@ class Notifier implements org.apache.river.constants.TimeConstants {
      */
     void enqueueDelivery(EventSender sender, AccessControlContext context) {
 	pendingSemaphore.acquireUninterruptibly();
+	/* This delivery's slot, given back once. An executor that runs the
+	 * task on the caller's thread can have the task give it back and then
+	 * throw out of execute, which looks like a task that was never queued.
+	 */
+	final AtomicBoolean slotHeld = new AtomicBoolean(true);
 	boolean queued = false;
 	try {
 	    if (terminated)
@@ -154,7 +160,7 @@ class Notifier implements org.apache.river.constants.TimeConstants {
 		try {
 		    new NotifyTask(sender, context).run();
 		} finally {
-		    pendingSemaphore.release();
+		    releaseSlot(slotHeld);
 		}
 	    });
 	    queued = true;
@@ -167,8 +173,13 @@ class Notifier implements org.apache.river.constants.TimeConstants {
 	     * good, and MAX_PENDING_EVENTS of them stop the journal.
 	     */
 	    if (!queued)
-		pendingSemaphore.release();
+		releaseSlot(slotHeld);
 	}
+    }
+
+    private void releaseSlot(AtomicBoolean held) {
+	if (held.getAndSet(false))
+	    pendingSemaphore.release();
     }
 
     /*

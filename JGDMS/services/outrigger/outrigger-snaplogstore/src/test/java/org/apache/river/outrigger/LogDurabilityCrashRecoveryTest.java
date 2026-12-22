@@ -35,6 +35,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -1181,8 +1182,12 @@ public class LogDurabilityCrashRecoveryTest {
         command.add(LogDurabilityCrashRecoveryTest.class.getName());
         command.addAll(Arrays.asList(args));
         final File output = tmp.newFile();
-        final Process child = new ProcessBuilder(command)
-                .redirectErrorStream(true).redirectOutput(output).start();
+        final ProcessBuilder builder = new ProcessBuilder(command)
+                .redirectErrorStream(true).redirectOutput(output);
+        // The environment can name a debugger's port too.
+        builder.environment().keySet().removeAll(
+                Arrays.asList("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"));
+        final Process child = builder.start();
         final boolean exited = child.waitFor(90, TimeUnit.SECONDS);
         if (!exited) child.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
         final String said = new String(Files.readAllBytes(output.toPath()),
@@ -1242,6 +1247,18 @@ public class LogDurabilityCrashRecoveryTest {
     private static final String ONE_RECORD_A_LOG = "    maxOps = 1;\n";
 
     /**
+     * Whether this is said by the snapshot writer of a space this case booted,
+     * as it takes up a log. The thread that starts a space says it too, and so
+     * may a writer an earlier case left behind; both are let through.
+     */
+    private boolean isThisCasesSnapshotWriter(LogRecord r) {
+        final Thread t = Thread.currentThread();
+        return r.getMessage() != null && r.getMessage().startsWith("processing")
+                && t.getClass().getSimpleName().equals("ConsumerThread")
+                && !threadsBefore.contains(t);
+    }
+
+    /**
      * Holds the thread that writes snapshots as it takes up its next log, as a
      * disk that has stopped would: an interrupt does not release it.
      */
@@ -1251,11 +1268,7 @@ public class LogDurabilityCrashRecoveryTest {
         final Logger storeLogger = Logger.getLogger(OutriggerServerImpl.storeLoggerName);
         addHandler(storeLogger, new Handler() {
             public void publish(LogRecord r) {
-                // The snapshot writer says this as it takes up a log. So does the
-                // thread that starts a space, which is let through.
-                if (r.getMessage() == null || !r.getMessage().startsWith("processing")
-                        || !Thread.currentThread().getClass().getSimpleName()
-                                .equals("ConsumerThread")) return;
+                if (!isThisCasesSnapshotWriter(r)) return;
                 s.entered.countDown();
                 while (true) {
                     try {
@@ -1272,9 +1285,11 @@ public class LogDurabilityCrashRecoveryTest {
         // Set after addHandler, which keeps the level to put back.
         storeLogger.setLevel(Level.FINE);
         // A write can come while the writer is busy, and it misses that log.
-        for (int i = 0; i < 100 && !s.entered.await(100, TimeUnit.MILLISECONDS); i++) {
+        // At least one is made: the writer can stall on a log from the start.
+        int writes = 0;
+        do {
             server.write(new EntryRep(new Item("old")), null, Lease.FOREVER);
-        }
+        } while (++writes < 100 && !s.entered.await(100, TimeUnit.MILLISECONDS));
         assertStalls("the snapshot writer did not stall", s);
         return s;
     }
@@ -1465,16 +1480,53 @@ public class LogDurabilityCrashRecoveryTest {
 
         @Override
         public void notify(RemoteEvent event) {
-            final CountDownLatch held = listenersHeld;
-            while (true) {
-                try {
-                    held.await();
-                    return;
-                } catch (InterruptedException ignored) {
-                    // a listener that does not answer
-                }
+            awaitDespiteInterrupts(listenersHeld);
+        }
+    }
+
+    /**
+     * Waits for the latch and takes no notice of an interrupt, which the
+     * thread keeps.
+     */
+    private static void awaitDespiteInterrupts(CountDownLatch latch) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                latch.await();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
             }
         }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    /**
+     * An executor that does not return from execute while the listeners are
+     * held. Called from the configuration file.
+     */
+    public static ExecutorService executorThatDoesNotReturn() {
+        return new AbstractExecutorService() {
+            private volatile boolean shutdown;
+
+            @Override
+            public void execute(Runnable delivery) {
+                awaitDespiteInterrupts(listenersHeld);
+            }
+            @Override
+            public void shutdown() { shutdown = true; }
+            @Override
+            public List<Runnable> shutdownNow() {
+                shutdown = true;
+                return Collections.emptyList();
+            }
+            @Override
+            public boolean isShutdown() { return shutdown; }
+            @Override
+            public boolean isTerminated() { return false; }
+            @Override
+            public boolean awaitTermination(long time, TimeUnit unit) { return false; }
+        };
     }
 
     /** The threads there before the case booted its space. */
@@ -1522,15 +1574,26 @@ public class LogDurabilityCrashRecoveryTest {
      * for a slot and the template reaper waiting for the registration.
      */
     private void journalBehindListeners(OutriggerServerWrapper server) throws Exception {
+        journalHeldDelivering(server, 520, "acquireUninterruptibly");
+    }
+
+    /**
+     * One registration with a listener that does not answer, and that many
+     * matching writes. Returns with the journal held, delivering, where its
+     * stack shows {@code frame}, and the template reaper waiting for the
+     * registration.
+     */
+    private void journalHeldDelivering(OutriggerServerWrapper server, int writes, String frame)
+            throws Exception {
         final CountDownLatch held = listenersHeld;
         undo.add(held::countDown);
         server.notify(new EntryRep(new Item("ev")), null, new BlockedListener("b"),
                 Lease.FOREVER, null);
-        for (int i = 0; i < 520; i++) {
+        for (int i = 0; i < writes; i++) {
             server.write(new EntryRep(new Item("ev")), null, Lease.FOREVER);
         }
-        assertStackShows("OperationJournal", "acquireUninterruptibly",
-                "premise: the journal is not waiting for a delivery slot:");
+        assertStackShows("OperationJournal", frame,
+                text("premise: the journal is not held in ", frame, ":"));
         assertStackShows("Template Reaping Thread", "(BLOCKED)",
                 "premise: the template reaper is not waiting for the registration:");
     }
@@ -1559,17 +1622,18 @@ public class LogDurabilityCrashRecoveryTest {
         }
     }
 
-    /** The space's threads that are still alive, in any space of this JVM. */
+    /** The threads of spaces this case booted that are still alive. */
     private String leftRunning() {
         final List<String> names = Arrays.asList("OperationJournal", "Template Reaping Thread",
                 "Entry Reaping Thread", "Contents Query Reaping Thread",
                 "Expiration Op Queue", "TxnMonitor");
         final StringBuilder b = new StringBuilder();
         for (Thread t : Thread.getAllStackTraces().keySet()) {
-            if (!t.isAlive() || !names.contains(t.getName())) continue;
+            if (!t.isAlive() || threadsBefore.contains(t) || !names.contains(t.getName())) {
+                continue;
+            }
             b.append("\n  ").append(t.getName()).append(" daemon=").append(t.isDaemon())
                     .append(" state=").append(t.getState());
-            if (threadsBefore.contains(t)) b.append(" (was there before this case)");
         }
         return b.toString();
     }
@@ -1620,6 +1684,27 @@ public class LogDurabilityCrashRecoveryTest {
                 left.length() == 0);
     }
 
+    /**
+     * terminate() frees a journal that waits for a delivery slot, so the cases
+     * above do not need the delay. It cannot free one that a configured
+     * executor holds in execute; only the delay ends the destroy thread then.
+     */
+    @Test
+    public void aTransientSpaceStopsWaitingForAJournalThatTerminateCannotFree() throws Exception {
+        listenersHeld = new CountDownLatch(1);
+        final TransientOutriggerImpl server = transientBoot(SHORT_CLOSE_DELAY_MILLIS,
+                text(QUICK_REAPING, "    notificationsExecutorService = ",
+                        LogDurabilityCrashRecoveryTest.class.getName(),
+                        ".executorThatDoesNotReturn();\n"));
+        journalHeldDelivering(server, 1, "awaitDespiteInterrupts");
+        final Warnings warnings = warnings(OutriggerServerImpl.lifecycleLoggerName);
+
+        server.destroy();
+        assertDestroyEnds(10000, "destroy did not end while an executor held the journal:");
+        warnings.assertContains("OperationJournal is still running after");
+        warnings.assertContains("Template Reaping Thread is still running after");
+    }
+
     /** The shutdown hook of a space that is not persistent waits behind them too. */
     @Test
     public void exitEndsTheJvmOfATransientSpaceWhileListenersDoNotAnswer() throws Exception {
@@ -1644,9 +1729,7 @@ public class LogDurabilityCrashRecoveryTest {
         final Logger storeLogger = Logger.getLogger(OutriggerServerImpl.storeLoggerName);
         addHandler(storeLogger, new Handler() {
             public void publish(LogRecord r) {
-                if (r.getMessage() == null || !r.getMessage().startsWith("processing")
-                        || !Thread.currentThread().getClass().getSimpleName()
-                                .equals("ConsumerThread")) return;
+                if (!isThisCasesSnapshotWriter(r)) return;
                 if (seen.getAndIncrement() == 0) {
                     entered.countDown();
                     while (true) {
@@ -1683,12 +1766,13 @@ public class LogDurabilityCrashRecoveryTest {
             server.write(new EntryRep(new Item(text("e", written))), null, Lease.FOREVER);
         }
         gate.countDown();
-        assertStackShows("LogStore snapshot writer", "Object.wait",
-                "premise: the snapshot writer did not come to wait:");
-        server.write(new EntryRep(new Item(text("e", written))), null, Lease.FOREVER);
-        written++;
+        // A write can come while the writer is busy, and it misses that log.
         final long end = System.currentTimeMillis() + 10000;
-        while (taken.get() < 2 && System.currentTimeMillis() < end) Thread.sleep(20);
+        while (taken.get() < 2 && System.currentTimeMillis() < end) {
+            server.write(new EntryRep(new Item(text("e", written))), null, Lease.FOREVER);
+            written++;
+            Thread.sleep(100);
+        }
         assertTrue(text("premise: the writer did not take up two logs: ", taken.get()),
                 taken.get() >= 2);
         return written;
@@ -1743,6 +1827,8 @@ public class LogDurabilityCrashRecoveryTest {
         observed("T5b close: entries written=", written, " logs taken before=", before,
                 " after=", taken.get(), " LogStore files after close=",
                 named(dir, "LogStore.").size());
+        assertTrue(text("premise: no logs were left for the next start: ",
+                named(dir, "LogStore.")), named(dir, "LogStore.").size() > 1);
         final PersistentOutriggerImpl second = boot(crashImage(dir));
         for (int i = 0; i < written; i++) {
             assertTrue(text("write lost: e", i), present(second, text("e", i)));

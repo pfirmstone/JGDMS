@@ -250,27 +250,6 @@ public class OutriggerServerImpl
 	"persistenceDirectory";
 
     /**
-     * Reads the <code>maxLogCloseDelay</code> configuration entry: the longest
-     * time closing and destroying wait for the log, and for each thread, or
-     * set of threads stopped together, that may be waiting for it. The server
-     * and the snaplogstore both use it, so it is read here, with one default
-     * and one range.
-     *
-     * @param config the server's configuration
-     * @return the delay in milliseconds, zero or more
-     * @throws ConfigurationException if the entry is not a non-negative long
-     */
-    public static long maxLogCloseDelay(Configuration config)
-	throws ConfigurationException
-    {
-	/* 30 s lets a long queue of records, each an append and a sync,
-	 * through on a slow disk.
-	 */
-	return Config.getLongEntry(config, COMPONENT_NAME, "maxLogCloseDelay",
-				   30 * SECONDS, 0, Long.MAX_VALUE);
-    }
-
-    /**
      * List of <code>org.apache.river.outrigger.EntryHolder</code>s for 
      * each specific type.
      */
@@ -553,7 +532,7 @@ public class OutriggerServerImpl
 
     /**
      * How long closing and destroying the space wait for the threads they
-     * stop, see {@link #maxLogCloseDelay(Configuration)}. A space that is not
+     * stop, see {@link Teardown#maxLogCloseDelay}. A space that is not
      * persistent has it too: its threads can be held without a log.
      */
     private final long maxLogCloseDelay;
@@ -1425,7 +1404,7 @@ public class OutriggerServerImpl
              * one kept such a space from being destroyed and its JVM from
              * exiting (review 2026-12-23 of 5a95ac682).
              */
-            h.maxLogCloseDelay = maxLogCloseDelay(config);
+            h.maxLogCloseDelay = Teardown.maxLogCloseDelay(config);
 
             h.unexportRetryDelay = Config.getLongEntry(config, COMPONENT_NAME,
                 "unexportRetryDelay", SECONDS, 1, Long.MAX_VALUE);

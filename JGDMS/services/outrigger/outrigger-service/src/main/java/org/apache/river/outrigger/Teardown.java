@@ -20,6 +20,9 @@ package org.apache.river.outrigger;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import net.jini.config.Configuration;
+import net.jini.config.ConfigurationException;
+import org.apache.river.config.Config;
 import org.apache.river.constants.TimeConstants;
 
 /**
@@ -34,6 +37,28 @@ public final class Teardown {
 	1 * TimeConstants.MINUTES;
 
     private Teardown() {
+    }
+
+    /**
+     * Reads the <code>maxLogCloseDelay</code> configuration entry: the longest
+     * time closing and destroying wait for the log, and for each thread, or
+     * set of threads stopped together, that may be waiting for it. The server
+     * and the snaplogstore both use it, so it is read here, with one default
+     * and one range.
+     *
+     * @param config the server's configuration
+     * @return the delay in milliseconds, zero or more
+     * @throws ConfigurationException if the entry is not a non-negative long
+     */
+    public static long maxLogCloseDelay(Configuration config)
+	throws ConfigurationException
+    {
+	/* 30 s lets a long queue of records, each an append and a sync,
+	 * through on a slow disk.
+	 */
+	return Config.getLongEntry(config, OutriggerServerImpl.COMPONENT_NAME,
+				   "maxLogCloseDelay",
+				   30 * TimeConstants.SECONDS, 0, Long.MAX_VALUE);
     }
 
     /**
