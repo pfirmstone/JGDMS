@@ -753,6 +753,38 @@ public class CodebaseVerificationResolveTest {
         assertTrue(verifiedCheck(marker, url), !"not verified".equals(verifiedCheck(marker, url)));
     }
 
+    /**
+     * One INCONCLUSIVE jar makes the whole codebase not verified, wherever it
+     * stands in the path.  With the jar that drew INCONCLUSIVE first and a
+     * COMPLIANT one after it, a mutant that let the last jar's verdict decide
+     * left every test green and marked this loader verified (Fable review
+     * 2026-12-23).  Strict mode is off, so the INCONCLUSIVE jar is admitted.
+     */
+    @Test
+    public void aCodebaseWithOneInconclusiveJarIsNotVerified_whicheverJarItIs() throws Exception {
+        byte[] app = jar("a", null, null);
+        byte[] extra = jar("e", null, null);
+        PreferredProxyCodebaseProvider.setInconclusiveStrictMode(false);
+        try {
+            for (int inconclusiveIndex = 0; inconclusiveIndex < 2; inconclusiveIndex++) {
+                String appPath = new StringBuilder("/app").append(inconclusiveIndex).append(".jar").toString();
+                String extraPath = new StringBuilder("/extra").append(inconclusiveIndex).append(".jar").toString();
+                server.serve(appPath, app);
+                server.serve(extraPath, extra);
+                verdicts.put(sha256(app), inconclusiveIndex == 0 ? VerdictType.INCONCLUSIVE : VerdictType.COMPLIANT);
+                verdicts.put(sha256(extra), inconclusiveIndex == 1 ? VerdictType.INCONCLUSIVE : VerdictType.COMPLIANT);
+                String url = server.url(appPath);
+                assertEquals("service", resolve(new StringBuilder(url).append(' ')
+                        .append(server.url(extraPath)).toString()));
+                Class<?> marker = loaderFor(url).loadClass("p.Marker");
+                assertEquals(new StringBuilder("the INCONCLUSIVE jar is number ").append(inconclusiveIndex).toString(),
+                        "not verified", verifiedCheck(marker, url));
+            }
+        } finally {
+            PreferredProxyCodebaseProvider.resetInconclusiveStrictMode();
+        }
+    }
+
     @Test
     public void aLoaderBuiltWithNoVerdictCheckIsNotVerified() throws Exception {
         VerdictRegistryHolder.set(null);
