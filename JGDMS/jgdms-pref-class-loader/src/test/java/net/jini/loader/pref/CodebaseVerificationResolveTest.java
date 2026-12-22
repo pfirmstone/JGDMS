@@ -744,6 +744,47 @@ public class CodebaseVerificationResolveTest {
     }
 
     // ------------------------------------------------------------------
+    // Fable review round 5: a line of PERMISSIONS.LIST names any class
+    // ------------------------------------------------------------------
+
+    /** What ran of {@link ListTripwire}: 100 for its static initialiser, 1 for each constructor call. */
+    static final AtomicInteger LIST_TRIPWIRE = new AtomicInteger();
+
+    /** A class of the client's own class path that is not a Permission. */
+    public static final class ListTripwire {
+        static {
+            LIST_TRIPWIRE.addAndGet(100);
+        }
+
+        public ListTripwire(String name) {
+            LIST_TRIPWIRE.incrementAndGet();
+        }
+    }
+
+    /**
+     * The codebase writes its PERMISSIONS.LIST, and the type of a line is any
+     * class name.  The loader that resolve() builds on a COMPLIANT jar read the
+     * list and ran the constructor of the named class of the client's own
+     * class path, with the line's argument, inside the loader's doPrivileged.
+     * The bytecode analysis reads the type as a name only, so such a list is
+     * COMPLIANT to it (both measured, Fable review round 5, 2026-12-23).
+     * Runtime tier: fast.
+     */
+    @Test
+    public void aListLineNamingAClassThatIsNotAPermissionRunsNoneOfItsCode() throws Exception {
+        byte[] list = new StringBuilder("(").append(ListTripwire.class.getName())
+                .append(" \"argument\")\n").toString().getBytes(StandardCharsets.UTF_8);
+        byte[] app = jarWithEntry("e", "META-INF/PERMISSIONS.LIST", list);
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+
+        assertEquals("service", resolve(url));
+        assertNotNull("control: resolve() built a loader", loaderFor(url));
+        assertEquals("code of a class named in PERMISSIONS.LIST ran", 0, LIST_TRIPWIRE.get());
+    }
+
+    // ------------------------------------------------------------------
     // Opus F6 / Fable 7: the verified copy is private, held and removed
     // ------------------------------------------------------------------
 

@@ -456,6 +456,14 @@ import org.apache.river.api.net.Uri;
             throws InstantiationException, IllegalAccessException, 
             IllegalArgumentException, InvocationTargetException 
     {
+        // Before any constructor is run: the cast below came after it, so a
+        // class that is not a Permission had its constructor run with a name
+        // and actions taken from a policy file or a codebase's
+        // PERMISSIONS.LIST (Fable review round 5, 2026-12-23).
+        if (!Permission.class.isAssignableFrom(targetType)) {
+            throw new IllegalArgumentException(
+                    Messages.getString("security.150", targetType));//$NON-NLS-1$
+        }
 
         // let's guess the best order for trying constructors
         Class[][] argTypes;

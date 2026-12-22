@@ -41,11 +41,26 @@ public final class AdvisoryPermissionParser {
 	try {
 	    // Can't call LoadClass.forName from ext loader,
 	    // ext loader used to enable package access to PolicyUtils
-	    Class<?> klass = Class.forName(entry.getType(), true, loader);
-	    return PolicyUtils.instantiatePermission(klass, entry.getName(), entry.getActions());
+	    //
+	    // The type is chosen by whoever wrote the line, which for a
+	    // codebase's PERMISSIONS.LIST is the codebase.  It is loaded without
+	    // being initialised, and nothing of it runs unless it is a
+	    // Permission.  Until 2026-12-23 any class the loader has was
+	    // initialised and its public (String, String), (String) or ()
+	    // constructor was run with the line's arguments, in the privileged
+	    // scope of the class loader that read the list; the cast to
+	    // Permission failed only afterwards (Fable review round 5; measured,
+	    // AdvisoryPermissionParserTest and CodebaseVerificationResolveTest).
+	    // A jar whose list names such a class is COMPLIANT to the bytecode
+	    // analysis, which reads the type only as a name.
+	    Class<?> klass = Class.forName(entry.getType(), false, loader);
+	    if (Permission.class.isAssignableFrom(klass)) {
+		return PolicyUtils.instantiatePermission(klass, entry.getName(), entry.getActions());
+	    }
 	} catch (Exception e) {
-	    return new UnresolvedPermission(entry.getType(), entry.getName(), entry.getActions(), null);
+	    // not there, or it cannot be constructed: unresolved, as below
 	}
+	return new UnresolvedPermission(entry.getType(), entry.getName(), entry.getActions(), null);
     }
 
     /**
