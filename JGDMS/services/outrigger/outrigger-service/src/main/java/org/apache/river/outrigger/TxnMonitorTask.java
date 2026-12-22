@@ -125,6 +125,12 @@ class TxnMonitorTask extends RetryTask
     /** count of RemoteExceptions */
     private final AtomicInteger		failCnt;
 
+    /** count of failures to unpack the manager of a prepared transaction */
+    private final AtomicInteger		unpackFailures = new AtomicInteger();
+
+    /** count of unexpected failures that did not end the task */
+    private final AtomicInteger		unexpectedFailures = new AtomicInteger();
+
     /** 
      * The next time we need to poll the transaction manager 
      * to get <code>txn</code>'s actual state.
@@ -262,6 +268,52 @@ class TxnMonitorTask extends RetryTask
      * transaction is no longer interesting to anyone.
      */
     public boolean tryOnce() {
+	try {
+	    return poll();
+	} catch (RuntimeException e) {
+	    if (!keepMonitoring(e)) throw e;
+	    return false;
+	} catch (Error e) {
+	    if (!keepMonitoring(e)) throw e;
+	    return false;
+	}
+    }
+
+    /**
+     * An unexpected failure ends the task, and the transaction is then
+     * never polled again: the executor discards the exception, and
+     * <code>TxnMonitor</code> keeps handing out the ended task, also after
+     * the space votes <code>PREPARED</code>. That is not acceptable for a
+     * transaction the space still holds. Only the manager's commit or abort
+     * settles a prepared one, and whatever failed (a manager that refuses
+     * the caller, a codebase that is down, a moment of low memory) may be
+     * repaired later; an active one becomes prepared when the manager says
+     * so. The retry backs off as for any other failure.
+     *
+     * @return <code>true</code> if the transaction is active or prepared, so
+     *         the task goes on
+     */
+    private boolean keepMonitoring(Throwable t) {
+	final int state;
+	synchronized (txn) {
+	    state = txn.getState();
+	}
+	if (state != ACTIVE && state != PREPARED)
+	    return false;
+	mustQuery = true;
+	// Retried every BETWEEN_EXCEPTIONS while prepared: log at the given
+	// level one time in MAX_FAILURES, as for a manager that does not answer.
+	final Level level = (unexpectedFailures.incrementAndGet() % MAX_FAILURES == 1)
+	    ? Level.INFO : Levels.FAILED;
+	if (logger.isLoggable(level)) {
+	    logger.log(level, "Unexpected failure while checking the state of "
+		+ TxnConstants.getName(state) + " transaction " + txn
+		+ ", will keep it and retry", t);
+	}
+	return true;
+    }
+
+    private boolean poll() {
 	if (logger.isLoggable(Level.FINEST)) {
 	    logger.log(Level.FINEST, "{0} attempt {1} mustQuery:{2}", 
 	        new Object[]{this, Integer.valueOf(attempt()), 
@@ -361,10 +413,9 @@ class TxnMonitorTask extends RetryTask
 	    if (cat == ThrowableConstants.BAD_INVOCATION ||
 		cat == ThrowableConstants.BAD_OBJECT)
 	    {
-		// Not likely to get better, give up
-		logUnpackingFailure("definite exception", Level.INFO,
-				    true, e);				    
-		return true;
+		// Not likely to get better, give up unless prepared
+		return dropAfterUnpackFailure("definite exception",
+					      Level.INFO, e);
 	    } else if (cat == ThrowableConstants.INDEFINITE) {
 		// try, try, again
 		logUnpackingFailure("indefinite exception", Levels.FAILED,
@@ -384,13 +435,11 @@ class TxnMonitorTask extends RetryTask
 		return false;
 	    }
 	} catch (IOException e) {
-	    // Not likely to get better
-	    logUnpackingFailure("IOException", Level.INFO, true, e);
-	    return true;
+	    // Not likely to get better, give up unless prepared
+	    return dropAfterUnpackFailure("IOException", Level.INFO, e);
 	} catch (RuntimeException e) {
-	    // Not likely to get better
-	    logUnpackingFailure("RuntimeException", Level.INFO, true, e);
-	    return true;
+	    // Not likely to get better, give up unless prepared
+	    return dropAfterUnpackFailure("RuntimeException", Level.INFO, e);
 	} catch (ClassNotFoundException e) {
 	    // codebase probably down, keep trying
 	    logUnpackingFailure("ClassNotFoundException", Levels.FAILED, 
@@ -597,13 +646,43 @@ class TxnMonitorTask extends RetryTask
 	}
     }
 
+    /**
+     * The manager's proxy could not be unpacked or prepared, and retrying is
+     * not expected to help. An active transaction is dropped from monitoring.
+     * A prepared one is not: only the manager's commit or abort settles it,
+     * and a recovered one that is no longer polled would hold its entries
+     * until then. The state is read here, not taken from the start of the
+     * attempt, because the manager may have committed or aborted it since.
+     *
+     * @return <code>true</code> if the task is done
+     */
+    private boolean dropAfterUnpackFailure(String exceptionDescription,
+					   Level level, Throwable t)
+    {
+	final boolean drop;
+	synchronized (txn) {
+	    drop = txn.getState() != PREPARED;
+	}
+	/* A kept transaction is asked about again every
+	 * BETWEEN_EXCEPTIONS, so log at the given level one time in
+	 * MAX_FAILURES, as for a manager that does not answer.
+	 */
+	logUnpackingFailure(exceptionDescription,
+	    (drop || unpackFailures.incrementAndGet() % MAX_FAILURES == 1)
+		? level : Levels.FAILED,
+	    drop, t);
+	if (!drop)
+	    mustQuery = true;
+	return drop;
+    }
+
     /** Log failed unpacking attempt attempt */
     private void logUnpackingFailure(String exceptionDescription, Level level,
 				     boolean terminal, Throwable t) 
     {
 	if (logger.isLoggable(level)) {
 	    logger.log(level, "Encountered " + exceptionDescription +
-		"while unpacking exception to check state, " +
+		" while unpacking exception to check state, " +
 		(terminal?"dropping":"keeping") +  " monitoring task", t);
 	}
     }

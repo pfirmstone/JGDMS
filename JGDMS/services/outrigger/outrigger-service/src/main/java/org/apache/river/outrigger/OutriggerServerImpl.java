@@ -89,6 +89,7 @@ import java.security.AccessController;
 import java.security.SecureRandom;
 import java.security.PrivilegedExceptionAction;
 import java.security.PrivilegedActionException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1462,7 +1463,10 @@ public class OutriggerServerImpl
 
 	// Monitor all of the pending transactions
 	//
-	monitor(values);
+	// values is a live view of recoveredTxns, and the monitor reads what
+	// it is given later, on its own thread: hand it a copy, or the clear
+	// below empties it first and no recovered transaction is monitored.
+	monitor(new ArrayList<Txn>(values));
 	recoveredTxns.clear();		// done with this list
     }
 
