@@ -931,7 +931,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * reports the class absent with no cause (DirtyChai JDK 27,
      * {@code BuiltinClassLoader.findClassOnClassPathOrNull}), and any delegating
      * loader drops its parent's exception; a read fault of that kind still
-     * reads as absence here.
+     * reads as absence here.  The loader the service starter gives the engine
+     * ({@code ExportClassLoader}, JGDMS's {@code RFC3986URLClassLoader}) gave
+     * no cause either, so in a deployed engine this rule decided nothing; since
+     * 2026-12-23 that loader reports a jar entry it has and cannot read with
+     * the {@code IOException} as the cause (Fable review, round 4).  Not
+     * solved: a jar of the class path that could not be OPENED when it was
+     * first needed is dropped by that loader and by the JDK's
+     * ({@code URLClassPath.getLoader}) for the life of the loader, and every
+     * type in it reads as absent from then on.
      *
      * @throws UnresolvableSupertypeException if the class cannot be linked, or
      *         the loader reports a failure and not an absence

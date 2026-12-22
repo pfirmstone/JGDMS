@@ -277,6 +277,68 @@ public class SupertypeResolutionTest {
     }
 
     /**
+     * The same for the loader the engine has when it is deployed.  The service
+     * starter gives a service an {@code ExportClassLoader}, which is JGDMS's own
+     * {@code RFC3986URLClassLoader}, and that loader reported a jar entry it had
+     * and could not read as a bare {@code ClassNotFoundException}: the rule above
+     * read that as "there is no such class", so the test above passed while the
+     * deployed engine still answered NA (Fable review 2026-12-23; measured).  The
+     * fixture is that loader over a jar whose class entry is there and does not
+     * inflate.
+     */
+    @Test
+    public void aClassTheServiceLoaderHasAndCannotReadIsNotTakenForAbsent() throws Exception {
+        String entryName = "fault/Unreadable.class";
+        File jar = Files.createTempFile("bae-unreadable-", ".jar").toFile();
+        Files.write(jar.toPath(), jarWithAnEntryThatDoesNotInflate(entryName));
+        try (java.util.jar.JarFile control = new java.util.jar.JarFile(jar)) {
+            InputStream in = control.getInputStream(control.getJarEntry(entryName));
+            try {
+                in.read(new byte[64]);
+                fail("control: the fixture's entry can be read");
+            } catch (IOException expected) {
+                // the entry is there and does not inflate
+            } finally {
+                in.close();
+            }
+        }
+        org.apache.river.api.net.RFC3986URLClassLoader loader = new org.apache.river.api.net.RFC3986URLClassLoader(
+                new URL[]{ jar.toURI().toURL() }, null);
+        try {
+            try {
+                Class<?> answer = AtomicSerialComplianceVisitor.loadOrNull("fault.Unreadable", loader);
+                fail(new StringBuilder("a class the service loader has and could not read was taken for absent, answer: ")
+                        .append(answer).toString());
+            } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException expected) {
+                assertTrue(String.valueOf(expected.getCause().getCause()),
+                        expected.getCause().getCause() instanceof IOException);
+            }
+            assertNull("the control: a name the same loader does not have is absent",
+                    AtomicSerialComplianceVisitor.loadOrNull("fault.Absent", loader));
+        } finally {
+            loader.close();
+            jar.delete();
+        }
+    }
+
+    /** A jar of one entry whose compressed data no inflater accepts. */
+    private static byte[] jarWithAnEntryThatDoesNotInflate(String entryName) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (JarOutputStream jos = new JarOutputStream(bytes)) {
+            jos.putNextEntry(new JarEntry(entryName));
+            jos.write(new byte[512]);
+            jos.closeEntry();
+        }
+        byte[] jar = bytes.toByteArray();
+        // The entry's data follows its local header: 30 bytes, the name, the extra field.
+        int nameLength = (jar[26] & 0xFF) | ((jar[27] & 0xFF) << 8);
+        int extraLength = (jar[28] & 0xFF) | ((jar[29] & 0xFF) << 8);
+        // A final block of the reserved block type 3.
+        jar[30 + nameLength + extraLength] = 0x07;
+        return jar;
+    }
+
+    /**
      * A cause does not by itself mean failure: a delegating loader may wrap one
      * "no such class" in another (JGDMS's OSGi {@code BundleDelegatingClassLoader}
      * does, for every name nobody has).  Absence is a chain of nothing but

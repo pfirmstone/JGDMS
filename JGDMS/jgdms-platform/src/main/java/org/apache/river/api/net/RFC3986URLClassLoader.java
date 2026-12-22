@@ -522,6 +522,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             // ".class" for the jar's classes (the bytecode analysis behind a
             // codebase verdict) never saw it (Fable review 2026-12-23; measured,
             // CodebaseVerificationResolveTest in jgdms-pref-class-loader).
+            IOException unread = null;
             if (entry != null && entryName.equals(entry.getName())) {
                 /**
                  * Avoid recursive load class, especially the class
@@ -532,6 +533,9 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     Manifest manifest = jf.getManifest();
                     return createClass(entry, manifest, packageName, origName);
                 } catch (IOException e) {
+                    // The jar has the class and it could not be read: the
+                    // index is still tried, then the failure is reported.
+                    unread = e;
                 }
             }
             if (index != null) {
@@ -557,17 +561,19 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     }
                 }
             }
+            if (unread != null) {
+                throw new UnreadableClassException(unread);
+            }
             return null;
         }
 
-        private Class<?> createClass(JarEntry entry, Manifest manifest, String packageName, String origName) {
+        private Class<?> createClass(JarEntry entry, Manifest manifest, String packageName, String origName)
+                throws IOException {
             InputStream is = null;
             byte[] clBuf;
             try {
                 is = jf.getInputStream(entry);
                 clBuf = getBytes(is);
-            } catch (IOException e) {
-                return null;
             } finally {
                 if (is != null) {
                     try {
@@ -1266,17 +1272,44 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
     @Override
     protected Class<?> findClass(final String clsName)
             throws ClassNotFoundException {
-        Class<?> cls = AccessController.doPrivileged(
-                new PrivilegedAction<Class<?>>() {
-                    @Override
-                    public Class<?> run() {
-                        return findClassImpl(clsName);
-                    }
-                }, creationContext);
+        Class<?> cls;
+        try {
+            cls = AccessController.doPrivileged(
+                    new PrivilegedAction<Class<?>>() {
+                        @Override
+                        public Class<?> run() {
+                            return findClassImpl(clsName);
+                        }
+                    }, creationContext);
+        } catch (UnreadableClassException unread) {
+            // A jar of the search path HAS the class and reading it failed.
+            // That is reported with the IOException as the cause, as
+            // java.net.URLClassLoader reports it.  It used to be a bare
+            // ClassNotFoundException, which a caller cannot tell from "there
+            // is no such class": the bytecode analysis engine, whose loader
+            // this is under the service starter, took a Serializable super
+            // type it could not read for an absent one and answered NA (Fable
+            // review 2026-12-23; measured, SupertypeResolutionTest in
+            // bytecode-analysis-engine-service).
+            throw new ClassNotFoundException(clsName, unread.getCause());
+        }
         if (cls != null) {
             return cls;
         }
         throw new ClassNotFoundException(clsName);
+    }
+
+    /**
+     * A jar of the search path has the class file and could not read it.
+     * Carries the {@code IOException} from the handler to {@link #findClass},
+     * past the handlers that are still asked for the class.
+     */
+    private static final class UnreadableClassException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        UnreadableClassException(IOException cause) {
+            super(cause);
+        }
     }
 
     /**
@@ -1636,16 +1669,27 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             packageName = classFileName.substring(0, lastSlash);
         }
         // Query our URLHandlers for the class.
+        UnreadableClassException unread = null;
         int n = 0;
         while (true) {
             URLHandler handler = getHandler(n++);
             if (handler == null) {
                 break;
             }
-            Class<?> res = handler.findClass(packageName, classFileName, className);
-            if (res != null) {
-                return res;
+            try {
+                Class<?> res = handler.findClass(packageName, classFileName, className);
+                if (res != null) {
+                    return res;
+                }
+            } catch (UnreadableClassException e) {
+                // Another element of the search path may still have the class.
+                if (unread == null) {
+                    unread = e;
+                }
             }
+        }
+        if (unread != null) {
+            throw unread;
         }
         return null;
 
