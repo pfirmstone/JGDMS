@@ -284,6 +284,8 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
         private final Map<String, Boolean> atomicSerial = new HashMap<String, Boolean>();
         private final Map<String, Boolean> remoteField = new HashMap<String, Boolean>();
         private final Map<String, ProxyClassFacts> setConstraints = new HashMap<String, ProxyClassFacts>();
+        /** How often a walk has followed the super types of one of the jar's classes. */
+        int followed;
     }
 
     /**
@@ -318,6 +320,7 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
             }
             ProxyClassFacts f = all.get(n);
             if (f != null) {
+                walks.followed++;
                 if (f.superName != null) push(f.superName, n, stack, seen);
                 for (String i : f.interfaces) push(i, n, stack, seen);
             }
@@ -347,7 +350,7 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
      * {@code null}; kept in {@code answers} for every class passed on the way.
      */
     private static <T> T upChain(ProxyClassFacts self, Map<String, ProxyClassFacts> all,
-                                 Map<String, T> answers, ChainQuestion<T> question) {
+                                 Walks walks, Map<String, T> answers, ChainQuestion<T> question) {
         Set<String> passed = new HashSet<String>();
         ProxyClassFacts cur = self;
         T answer = null;
@@ -357,6 +360,7 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
                 break;
             }
             if (!passed.add(cur.internalName)) break;
+            walks.followed++;
             answer = question.ask(cur);
             if (answer != null) break;
             cur = all.get(cur.superName);
@@ -370,7 +374,7 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
     /** {@code @AtomicSerial}/{@code @Stateless} on the class or any in-JAR superclass. */
     private static boolean reachesAtomicSerial(ProxyClassFacts self,
                                                Map<String, ProxyClassFacts> all, Walks walks) {
-        return upChain(self, all, walks.atomicSerial, new ChainQuestion<Boolean>() {
+        return upChain(self, all, walks, walks.atomicSerial, new ChainQuestion<Boolean>() {
             @Override
             public Boolean ask(ProxyClassFacts facts) {
                 return facts.atomicSerial ? Boolean.TRUE : null;
@@ -381,7 +385,7 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
     /** A field (own or inherited within the JAR) whose type is {@code Remote} or extends it. */
     private static boolean hasRemoteInterfaceField(ProxyClassFacts self,
                                                    final Map<String, ProxyClassFacts> all, final Walks walks) {
-        return upChain(self, all, walks.remoteField, new ChainQuestion<Boolean>() {
+        return upChain(self, all, walks, walks.remoteField, new ChainQuestion<Boolean>() {
             @Override
             public Boolean ask(ProxyClassFacts facts) {
                 for (String ft : facts.objectFieldTypes) {
@@ -395,7 +399,7 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
     /** Walks the in-JAR super chain to the nearest class that concretely declares setConstraints. */
     private static ProxyClassFacts findSetConstraintsDeclarer(ProxyClassFacts self,
                                                               Map<String, ProxyClassFacts> all, Walks walks) {
-        return upChain(self, all, walks.setConstraints, new ChainQuestion<ProxyClassFacts>() {
+        return upChain(self, all, walks, walks.setConstraints, new ChainQuestion<ProxyClassFacts>() {
             @Override
             public ProxyClassFacts ask(ProxyClassFacts facts) {
                 return facts.declaresSetConstraints ? facts : null;

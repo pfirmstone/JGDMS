@@ -27,21 +27,23 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * A jar of one long chain of classes, each declaring many interfaces.  Each
  * walk of the hierarchy started again from every class, which held the engine
- * for minutes inside every cap (review round 4).  The time limits are several
- * times what the walks take with their answers kept, and well under what they
- * take without: measured 2026-12-23 on the development machine.  Runtime tier:
- * fast (about two seconds).
+ * for minutes inside every cap (review round 4; 53 s for 1,000 classes and
+ * 1,000 interfaces, measured 2026-12-23).  The steps are counted rather than
+ * timed: a walk that keeps its answers follows each class of the jar once, one
+ * that does not follows about half the square of their number.  Runtime tier:
+ * fast.
  */
 public class HierarchyWalkCostTest {
 
-    private static final int CLASSES = 1000;
-    private static final int INTERFACES = 1000;
+    private static final int CLASSES = 200;
+    private static final int INTERFACES = 20;
 
-    /** Class {@code x/C<i>} extends {@code x/C<i-1>}; {@code C0} extends {@code root}. */
+    /** Class {@code x/C<i>} extends {@code x/C<i-1>}; {@code C0} extends {@code Object}. */
     private static Map<String, byte[]> chain(boolean serializableRoot) {
         Map<String, byte[]> classes = new LinkedHashMap<String, byte[]>();
         for (int i = 0; i < CLASSES; i++) {
@@ -62,7 +64,7 @@ public class HierarchyWalkCostTest {
         return classes;
     }
 
-    @Test(timeout = 7000)
+    @Test
     public void theSerializableWalkKeepsItsAnswers() {
         for (boolean serializable : new boolean[]{ false, true }) {
             Map<String, byte[]> classes = chain(serializable);
@@ -72,10 +74,11 @@ public class HierarchyWalkCostTest {
             for (Map.Entry<String, byte[]> e : classes.entrySet()) {
                 assertEquals(e.getKey(), expected, AtomicSerialComplianceVisitor.analyze(e.getValue(), shapes));
             }
+            assertTrue(String.valueOf(shapes.followed), shapes.followed > 0 && shapes.followed <= CLASSES);
         }
     }
 
-    @Test(timeout = 7000)
+    @Test
     public void theProxyWalksKeepTheirAnswers() {
         Map<String, ConstrainableProxyComplianceVisitor.ProxyClassFacts> facts =
                 new HashMap<String, ConstrainableProxyComplianceVisitor.ProxyClassFacts>();
@@ -88,5 +91,7 @@ public class HierarchyWalkCostTest {
             assertEquals(name, ConstrainableProxyVerdict.NA,
                     ConstrainableProxyComplianceVisitor.verdict(facts.get(name), facts, walks));
         }
+        // Two questions are asked of this chain: is it atomic, is it Serializable.
+        assertTrue(String.valueOf(walks.followed), walks.followed > 0 && walks.followed <= 2 * CLASSES);
     }
 }

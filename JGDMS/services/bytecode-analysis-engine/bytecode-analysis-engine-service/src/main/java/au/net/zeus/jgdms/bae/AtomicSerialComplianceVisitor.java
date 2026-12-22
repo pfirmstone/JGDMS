@@ -349,6 +349,8 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
          * a minute inside every cap (review round 4; measured again in round 5).
          */
         private final Map<String, Boolean> reachesSerializable = new HashMap<String, Boolean>();
+        /** How often a walk has followed the super types of one of the jar's classes. */
+        int followed;
 
         /** Records that {@code name}, and each name the walk reached it through, leads to Serializable. */
         private void foundSerializable(String name, Map<String, String> reachedFrom) {
@@ -802,6 +804,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             }
             ClassShape shape = jarShapes.get(name);
             if (shape != null) {
+                jarShapes.followed++;
                 if (shape.superName != null) {
                     queue(shape.superName, name, pending, seen);
                 }
