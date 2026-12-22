@@ -170,7 +170,9 @@ class AnyFieldBoundsTest {
      * The encoder refuses exactly what the decoder refuses. {@code deepest} is the most records that
      * fit between the outermost record and the leaf: each costs two of {@code MAX_NESTING} (16), and
      * the leaf itself costs none (a scalar), one (a collection or an enum constant), two (a record)
-     * or three (a proxy and its handler).
+     * or three (a proxy and its handler). A leaf that costs an odd number is put inside a list as
+     * well, so that it is tried with the budget exactly spent: an enum constant or a proxy charged
+     * one level too many would still fit on its own.
      */
     @Test
     void theEncoderWritesToTheSameDepthTheDecoderReads() throws Exception {
@@ -179,8 +181,11 @@ class AnyFieldBoundsTest {
         assertDepthLimit("leaf", 8, v -> assertEquals("leaf", v));
         assertDepthLimit(List.of(), 7, v -> assertEquals(0, ((List<?>) v).size()));
         assertDepthLimit(Status.ACTIVE, 7, v -> assertEquals(Status.ACTIVE, v));
+        assertDepthLimit(List.of(Status.ACTIVE), 7, v -> assertEquals(Status.ACTIVE, ((List<?>) v).get(0)));
         assertDepthLimit(new NestedValue(5, "five"), 7, v -> assertEquals(new NestedValue(5, "five"), v));
         assertDepthLimit(greeter, 6, v -> assertEquals("hi: x", ((Greeter) v).greet("x")));
+        assertDepthLimit(List.of(greeter), 6,
+                v -> assertEquals("hi: x", ((Greeter) ((List<?>) v).get(0)).greet("x")));
     }
 
     private interface LeafCheck {
