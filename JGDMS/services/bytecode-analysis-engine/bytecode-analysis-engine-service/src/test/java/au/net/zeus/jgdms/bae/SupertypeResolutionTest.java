@@ -321,6 +321,30 @@ public class SupertypeResolutionTest {
         }
     }
 
+    /**
+     * The same when that loader cannot open a jar of its path at all: it dropped
+     * the jar and every type in it read as absent (review rounds 4 and 5).
+     * Runtime tier: fast.
+     */
+    @Test
+    public void aTypeInAJarTheServiceLoaderCannotOpenIsNotTakenForAbsent() throws Exception {
+        File jar = Files.createTempFile("bae-unopenable-", ".jar").toFile();
+        Files.write(jar.toPath(), new byte[]{ 'n', 'o', 't', ' ', 'z', 'i', 'p' });
+        org.apache.river.api.net.RFC3986URLClassLoader loader = new org.apache.river.api.net.RFC3986URLClassLoader(
+                new URL[]{ jar.toURI().toURL() }, null);
+        try {
+            Class<?> answer = AtomicSerialComplianceVisitor.loadOrNull("fault.Anything", loader);
+            fail(new StringBuilder("a type the service loader could not look for was taken for absent, answer: ")
+                    .append(answer).toString());
+        } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException expected) {
+            assertTrue(String.valueOf(expected.getCause().getCause()),
+                    expected.getCause().getCause() instanceof IOException);
+        } finally {
+            loader.close();
+            jar.delete();
+        }
+    }
+
     /** A jar of one entry whose compressed data no inflater accepts. */
     private static byte[] jarWithAnEntryThatDoesNotInflate(String entryName) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

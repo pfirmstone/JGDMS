@@ -168,6 +168,14 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         DIRTY_CHAI_DEFINE_BUFFER = defBuffer;
     }
     
+    /**
+     * Why an element of the search path could not be opened, or {@code null}
+     * while every element tried so far either opened or is not there.  The
+     * element is not tried again, so from then on a class it holds cannot be
+     * told from a class that does not exist, except by this cause.
+     */
+    private volatile IOException unopenedElement;
+
     private final List<URL> originalUrls; // Copy on Write
 
     private final List<URL> searchList; // Synchronized
@@ -359,6 +367,9 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     InputStream is = resURL.openStream();
                     return createClass(is, packageName, origName);
                 } catch (IOException e) {
+                    if (!meansNotThere(e)) {
+                        throw new UnreadableClassException(e);
+                    }
                 }
             }
             return null;
@@ -373,7 +384,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 clBuf = getBytes(is);
             } catch (IOException e) {
-                return null;
+                throw new UnreadableClassException(e);
             } finally {
                 try {
                     is.close();
@@ -702,6 +713,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 // TODO : to think what we should do with indexes & manifest.class file here
                 return jarH;
             } catch (IOException e) {
+                loader.couldNotOpen(url, e);
             }
             return null;
         }
@@ -771,6 +783,10 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     is = new FileInputStream(file);
                     return createClass(is, packageName, origName);
                 } catch (FileNotFoundException e) {
+                    // A file that is there and will not open is not an absent class.
+                    if (file.isFile()) {
+                        throw new UnreadableClassException(e);
+                    }
                 } finally {
 		    try {
 			if (is != null) is.close();
@@ -1296,6 +1312,12 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         if (cls != null) {
             return cls;
         }
+        // As java.net.URLClassLoader this is a ClassNotFoundException; the cause
+        // says that an element of the path was not searched (see unopenedElement).
+        IOException unopened = unopenedElement;
+        if (unopened != null) {
+            throw new ClassNotFoundException(clsName, unopened);
+        }
         throw new ClassNotFoundException(clsName);
     }
 
@@ -1522,8 +1544,26 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             }
             return jarH;
         } catch (IOException e) {
+            couldNotOpen(url, e);
         }
         return null;
+    }
+
+    /** Remembers why a jar of the search path could not be opened, unless it is simply not there. */
+    private void couldNotOpen(URL url, IOException e) {
+        if (!meansNotThere(e)) {
+            logger.log(Level.WARNING, "A jar of the search path cannot be opened and is not searched again: {0}: {1}",
+                    new Object[]{url, e});
+            unopenedElement = e;
+        }
+    }
+
+    /**
+     * A search path may name jars and files that do not exist; that is an
+     * ordinary absence.  Any other failure leaves it unknown what is there.
+     */
+    private static boolean meansNotThere(IOException e) {
+        return e instanceof FileNotFoundException || e instanceof java.nio.file.NoSuchFileException;
     }
 
     /**

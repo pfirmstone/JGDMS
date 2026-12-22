@@ -1,0 +1,206 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.river.api.net;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+import org.junit.Assume;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/**
+ * A class lookup that failed against one that found nothing.  An element of the
+ * search path that could not be opened was dropped for the life of the loader,
+ * so what it holds read as absent, and the bytecode analysis takes an absent
+ * super type for one that is not Serializable (review rounds 4 and 5).  Runtime
+ * tier: fast.
+ */
+public class RFC3986URLClassLoaderLookupTest {
+
+    /** The class put into the fixtures; defining it needs only {@code java.lang.Object}. */
+    public static final class Present {
+    }
+
+    private static final String PRESENT = Present.class.getName();
+    private static final String ENTRY = new StringBuilder(PRESENT.replace('.', '/')).append(".class").toString();
+
+    private static byte[] presentBytes() throws IOException {
+        try (InputStream in = RFC3986URLClassLoaderLookupTest.class.getClassLoader().getResourceAsStream(ENTRY)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int n = in.read(buf); n > 0; n = in.read(buf)) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static File directory() throws IOException {
+        File dir = Files.createTempDirectory("jgdms-lookup-test-").toFile();
+        dir.deleteOnExit();
+        return dir;
+    }
+
+    private static File jar(File dir, String name, String classPath) throws IOException {
+        File file = new File(dir, name);
+        file.deleteOnExit();
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (classPath != null) {
+            manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath);
+        }
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(file.toPath()), manifest)) {
+            out.putNextEntry(new JarEntry(ENTRY));
+            out.write(presentBytes());
+            out.closeEntry();
+        }
+        return file;
+    }
+
+    /** The exception of a lookup of a class that is in none of {@code urls}; its cause is what is asserted. */
+    private static Throwable causeOfNotFound(RFC3986URLClassLoader loader, String name) {
+        try {
+            Class<?> found = loader.loadClass(name);
+            fail(new StringBuilder("found ").append(found).toString());
+        } catch (ClassNotFoundException expected) {
+            return expected.getCause();
+        }
+        return null;
+    }
+
+    @Test
+    public void aJarThatCannotBeOpenedIsReportedAsTheCause() throws Exception {
+        File dir = directory();
+        File broken = new File(dir, "broken.jar");
+        broken.deleteOnExit();
+        Files.write(broken.toPath(), "not a zip file".getBytes(StandardCharsets.US_ASCII));
+        File good = jar(dir, "good.jar", null);
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ broken.toURI().toURL(), good.toURI().toURL() }, null)) {
+            assertNotNull("the rest of the path is still searched", loader.loadClass(PRESENT));
+            Throwable cause = causeOfNotFound(loader, "p.NoSuchClass");
+            assertTrue(String.valueOf(cause), cause instanceof IOException);
+            assertTrue("and every time after", causeOfNotFound(loader, "p.NoSuchClass2") instanceof IOException);
+        }
+    }
+
+    /** Ordinary class paths name jars that do not exist: those are absent, with no cause. */
+    @Test
+    public void jarsThatDoNotExistAreNotACause() throws Exception {
+        File dir = directory();
+        File good = jar(dir, "good.jar", "no-such.jar no-such-directory/other.jar");
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(new URL[]{
+                new File(dir, "missing.jar").toURI().toURL(),
+                new File(new File(dir, "missing-directory"), "x.jar").toURI().toURL(),
+                new File(dir, "missing-classes/").toURI().toURL(),
+                good.toURI().toURL() }, null)) {
+            assertNotNull(loader.loadClass(PRESENT));
+            assertNull(causeOfNotFound(loader, "p.NoSuchClass"));
+        }
+    }
+
+    /** A class file that is there and cannot be read is not an absent class. */
+    @Test
+    public void aClassFileThatCannotBeReadIsReportedAsTheCause() throws Exception {
+        File dir = directory();
+        File file = new File(dir, "Locked.class");
+        file.deleteOnExit();
+        Files.write(file.toPath(), presentBytes());
+        try (RandomAccessFile writer = new RandomAccessFile(file, "rw");
+                FileLock lock = writer.getChannel().lock();
+                RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                        new URL[]{ dir.toURI().toURL() }, null)) {
+            boolean readable;
+            try (InputStream in = new FileInputStream(file)) {
+                readable = in.read() >= 0;
+            } catch (IOException locked) {
+                readable = false;
+            }
+            Assume.assumeFalse("a locked file is readable here (locks are advisory)", readable);
+            Throwable cause = causeOfNotFound(loader, "Locked");
+            assertTrue(String.valueOf(cause), cause instanceof IOException);
+            assertNull("an absent class next to it", causeOfNotFound(loader, "NoSuchClass"));
+        }
+    }
+
+    /** For a remote directory of classes: 404 is absence, any other failure is a cause. */
+    @Test
+    public void aRemoteDirectoryThatFailsIsACauseAndA404IsNot() throws Exception {
+        try (final ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            Thread thread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    while (!server.isClosed()) {
+                        try (Socket socket = server.accept()) {
+                            InputStream in = socket.getInputStream();
+                            byte[] request = new byte[4096];
+                            int n = in.read(request);
+                            String head = new String(request, 0, Math.max(n, 0), StandardCharsets.US_ASCII);
+                            String status = head.contains("Broken") ? "500 Server Error" : "404 Not Found";
+                            OutputStream out = socket.getOutputStream();
+                            out.write(new StringBuilder("HTTP/1.1 ").append(status)
+                                    .append("\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                    .toString().getBytes(StandardCharsets.US_ASCII));
+                            out.flush();
+                        } catch (IOException closed) {
+                            return;
+                        }
+                    }
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+            URL url = new URL(new StringBuilder("http://127.0.0.1:").append(server.getLocalPort())
+                    .append("/classes/").toString());
+            try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(new URL[]{ url }, null)) {
+                assertNull(causeOfNotFound(loader, "p.Absent"));
+                assertTrue(causeOfNotFound(loader, "p.Broken") instanceof IOException);
+            }
+        }
+    }
+
+    @Test
+    public void aClassThatIsThereLoads() throws Exception {
+        File good = jar(directory(), "good.jar", null);
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ good.toURI().toURL() }, null)) {
+            assertEquals(PRESENT, loader.loadClass(PRESENT).getName());
+        }
+    }
+}
