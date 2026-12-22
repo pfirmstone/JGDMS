@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.Observable;
 import java.util.Observer;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
@@ -442,7 +443,7 @@ class BackEnd implements Observer {
      */
     void close() {
 	consumer.interrupt();
-	// Wait forever, can't close database until 
+	// Wait forever, can't close database until
 	// consumer stops (which during startup should
 	// not be long.
 	try {
@@ -450,6 +451,51 @@ class BackEnd implements Observer {
 	} catch (InterruptedException e) {
 	    Thread.currentThread().interrupt();
 	}
+	closeSnapshot();
+    }
+
+    /**
+     * Stops the consumer and closes the database, for a destroy that has given
+     * up on the log. The wait for the consumer is the one destroy() has
+     * always used. close() waits without limit, and whatever holds up a log
+     * record for longer than its limit, a disk that has stopped for one, holds
+     * up a snapshot too.
+     * <p>
+     * An interrupt does not shorten the wait; the thread stays interrupted.
+     * Returning at once from an interrupted thread reported a consumer that
+     * was only on its way out as still writing (seen 2026-12-23, 2 of 3 runs
+     * of destroyGivesUpOnARecordThatDoesNotFinish).
+     *
+     * @return false if the consumer was still running. The snapshot is then
+     *         left open: closing it under the consumer would fail the
+     *         snapshot it is writing, and it closes the file itself when it
+     *         has finished.
+     */
+    boolean closeWithinLimit() {
+	consumer.interrupt();
+	final long deadline =
+	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_FOR_THREAD);
+	boolean interrupted = false;
+	try {
+	    long left;
+	    while (consumer.isAlive()
+		   && (left = deadline - System.nanoTime()) > 0) {
+		try {
+		    TimeUnit.NANOSECONDS.timedJoin(consumer, left);
+		} catch (InterruptedException e) {
+		    interrupted = true;
+		}
+	    }
+	} finally {
+	    if (interrupted) Thread.currentThread().interrupt();
+	}
+	if (consumer.isAlive())
+	    return false;
+	closeSnapshot();
+	return true;
+    }
+
+    private void closeSnapshot() {
 	if (snapshotFile != null) {
 	    try {
 		snapshotFile.close();

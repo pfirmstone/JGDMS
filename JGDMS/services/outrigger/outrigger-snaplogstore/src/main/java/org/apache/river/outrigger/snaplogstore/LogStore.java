@@ -138,7 +138,9 @@ public class LogStore implements Store {
 	    logger.log(Level.WARNING,
 		"A record is still being written; the store is left intact in {0}",
 		path);
-	    be.close();
+	    if (!be.closeWithinLimit())
+		logger.log(Level.WARNING,
+		    "A snapshot is still being written in {0}", path);
 	    throw new IOException(new StringBuilder()
 		.append("store busy; left intact in ")
 		.append(path)

@@ -153,10 +153,11 @@ class LogInputFile extends LogFile {
      * the given object.
      */
     synchronized void consume(BackEnd opOn) {
+	FileInputStream fin = null;
 	try {
-	    DataInputStream din = 
-		new DataInputStream(new BufferedInputStream(
-					new FileInputStream(file)));
+	    fin = new FileInputStream(file);
+	    DataInputStream din =
+		new DataInputStream(new BufferedInputStream(fin));
 	    ObjectInputStream in = new ObjectInputStream(din);
 
 	    long length = file.length();
@@ -299,6 +300,21 @@ class LogInputFile extends LogFile {
 
 	} catch (ClassNotFoundException e) {
 	    failure("unexpected class?", e);
+	} finally {
+	    /* Closed here, not left to the garbage collector: Windows does not
+	     * delete a file that is open, so finished() left every log it had
+	     * read in the store directory, and so did destroy() (seen
+	     * 2026-12-22 at 284ab193d: "Could not delete ...\image\LogStore.0",
+	     * then "Log destroyed"). A space started on that directory later
+	     * reads such a log again.
+	     */
+	    if (fin != null) {
+		try {
+		    fin.close();
+		} catch (IOException ignore) {
+		    // read to its end or already reported; nothing to add
+		}
+	    }
 	}
     }
 

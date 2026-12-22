@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -112,6 +113,11 @@ public class LogDurabilityCrashRecoveryTest {
     private static final long SHIPPED_CLOSE_DELAY_MILLIS = 30000;
     private static final int CALLERS = 8;
     private static final int CONCURRENT_WRITES = 200;
+    /** A lease long enough to outlast setting up a stall, short enough to wait out. */
+    private static final long BRIEF_LEASE_MILLIS = 5000;
+    /** Quick reaping of expired leases, and a short wait for calls in progress. */
+    private static final String QUICK_TEAR_DOWN =
+            "    reapingInterval = 200L;\n    maxUnexportDelay = 1000L;\n";
 
     /** A record held back while it is serialised, so before any byte of it is written. */
     private static final class Stall {
@@ -264,6 +270,12 @@ public class LogDurabilityCrashRecoveryTest {
 
     /** A space on the directory; a null delay leaves the store's own. */
     private PersistentOutriggerImpl boot(File dir, Long maxLogCloseDelay) throws Exception {
+        return boot(dir, maxLogCloseDelay, "");
+    }
+
+    /** As above, with further configuration entries, a line each. */
+    private PersistentOutriggerImpl boot(File dir, Long maxLogCloseDelay, String entries)
+            throws Exception {
         final StringBuilder config = new StringBuilder()
             .append("import org.apache.river.outrigger.PoisonSuperclassesRestartTest;\n")
             .append("import org.apache.river.outrigger.LogDurabilityCrashRecoveryTest;\n")
@@ -279,6 +291,7 @@ public class LogDurabilityCrashRecoveryTest {
                     .append(maxLogCloseDelay.longValue())
                     .append("L;\n");
         }
+        config.append(entries);
         final File f = tmp.newFile();
         Files.write(f.toPath(), config.append("}\n").toString().getBytes(StandardCharsets.UTF_8));
         final PersistentOutriggerImpl server =
@@ -359,7 +372,16 @@ public class LogDurabilityCrashRecoveryTest {
         returnedEarly = finishesWithin(call, RETURN_WINDOW_MILLIS);
         if (!returnedEarly) {
             s.release.countDown();
-            call.get(30, TimeUnit.SECONDS);
+            try {
+                call.get(30, TimeUnit.SECONDS);
+            } catch (TimeoutException slow) {
+                /* Seen in 1 of 3 runs at 284ab193d (the write case, 2026-12-23),
+                 * cause not found. Where every thread is tells a wait for the
+                 * disk from a wait for a lock.
+                 */
+                observed("the released call did not return; threads:", stacks(null));
+                throw slow;
+            }
         }
         final File image = crashImage(dir);
         s.release.countDown();
@@ -400,6 +422,21 @@ public class LogDurabilityCrashRecoveryTest {
     private static String text(Object... parts) {
         final StringBuilder b = new StringBuilder();
         for (Object part : parts) b.append(part);
+        return b.toString();
+    }
+
+    /** Where the threads are: all of them, or those with the given name. */
+    private static String stacks(String threadName) {
+        final StringBuilder b = new StringBuilder();
+        for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+            final Thread t = e.getKey();
+            if (threadName != null && !threadName.equals(t.getName())) continue;
+            b.append("\n  ").append(t.getName()).append(" (").append(t.getState()).append(")");
+            final StackTraceElement[] frames = e.getValue();
+            for (int i = 0; i < frames.length && i < 24; i++) {
+                b.append("\n    at ").append(frames[i]);
+            }
+        }
         return b.toString();
     }
 
@@ -757,6 +794,101 @@ public class LogDurabilityCrashRecoveryTest {
         assertTrue("an entry in the log was lost", present(third, "new"));
         s.release.countDown();
         assertRefused(second);
+    }
+
+    // ---- destroying through the server, as an administrator does ----
+
+    /**
+     * Destroys the space through the server while a record is stalled, and
+     * says whether the store gave up within the time limit. The cases above
+     * call destroy() on the store; here the server's destroy thread has to
+     * get that far.
+     */
+    private boolean storeGivesUpWhenTheServerIsDestroyed(PersistentOutriggerImpl server)
+            throws Exception {
+        final CountDownLatch gaveUp = new CountDownLatch(1);
+        final Logger storeLogger = Logger.getLogger(OutriggerServerImpl.storeLoggerName);
+        final Handler handler = new Handler() {
+            public void publish(LogRecord r) {
+                if (r.getLevel() == Level.WARNING && r.getMessage().contains("left intact")) {
+                    gaveUp.countDown();
+                }
+            }
+            public void flush() {}
+            public void close() {}
+        };
+        storeLogger.addHandler(handler);
+        try {
+            server.destroy();
+            final boolean inTime = gaveUp.await(OTHER_CALLER_MILLIS, TimeUnit.MILLISECONDS);
+            if (!inTime) observed("the destroy thread is at:", stacks("DestroyThread"));
+            return inTime;
+        } finally {
+            storeLogger.removeHandler(handler);
+        }
+    }
+
+    /** The control for the next case: nothing else is waiting for the log. */
+    @Test
+    public void destroyThroughTheServerGivesUpOnARecordThatDoesNotFinish() throws Exception {
+        final PersistentOutriggerImpl first =
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_TEAR_DOWN);
+        final Stall s = stallAnEarlierRecord(true);
+        final boolean gaveUp = storeGivesUpWhenTheServerIsDestroyed(first);
+        s.release.countDown();
+        assertTrue("the server's destroy did not get to the store's time limit", gaveUp);
+    }
+
+    /**
+     * A lease that runs out is recorded by the server's expiration thread,
+     * which waits for the log like any caller. The destroy thread must not
+     * wait for it without limit: the store's own limit comes after it.
+     */
+    @Test
+    public void destroyThroughTheServerGivesUpWhileALeaseExpiryWaitsForTheLog() throws Exception {
+        final PersistentOutriggerImpl first =
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_TEAR_DOWN);
+        final long expires = System.currentTimeMillis() + BRIEF_LEASE_MILLIS;
+        first.write(new EntryRep(new Item("brief")), null, BRIEF_LEASE_MILLIS);
+        final Stall s = stallAnEarlierRecord(true);
+        final long left = expires - System.currentTimeMillis();
+        assertTrue("premise: the lease ran out before the record was stalled", left > 0);
+        Thread.sleep(left + 1500);
+        assertFalse("premise: the lease did not run out", present(first, "brief"));
+        final String expiry = stacks("Expiration Op Queue");
+        assertTrue(text("premise: no lease expiry is waiting for the log:", expiry),
+                expiry.contains("LogOutputFile.record"));
+
+        final boolean gaveUp = storeGivesUpWhenTheServerIsDestroyed(first);
+        s.release.countDown();
+        assertTrue("the server's destroy waited for a lease expiry that was waiting for the log",
+                gaveUp);
+    }
+
+    /**
+     * A log that a starting space has read into its snapshot is deleted, and
+     * destroy() leaves nothing behind: a space started on the directory later
+     * reads any log file it finds. Windows does not delete a file that is
+     * open, so this fails there if the log is read and not closed; elsewhere
+     * it passes either way.
+     */
+    @Test
+    public void aLogReadAtTheStartIsDeletedAndDestroyLeavesNoFile() throws Exception {
+        final File dir = tmp.newFolder("space");
+        boot(dir).write(new EntryRep(new Item("old")), null, Lease.FOREVER);
+        lastStore.close();
+        final PersistentOutriggerImpl second = boot(dir);
+        assertTrue("premise: the entry was not recovered", present(second, "old"));
+        final List<String> logs = new ArrayList<String>();
+        for (String name : dir.list()) {
+            if (name.startsWith("LogStore.")) logs.add(name);
+        }
+        lastStore.destroy();
+        final String[] left = dir.list();
+        final Object leftNow = left == null ? "no directory" : Arrays.asList(left);
+        observed("log files after the restart=", logs, "; after destroy()=", leftNow);
+        assertEquals(text("the log read at the start was not deleted: ", logs), 1, logs.size());
+        assertTrue(text("destroy() left ", leftNow), left == null);
     }
 
     // ---- a record that cannot be written ----

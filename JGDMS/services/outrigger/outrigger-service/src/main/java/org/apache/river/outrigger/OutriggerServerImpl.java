@@ -3998,7 +3998,15 @@ public class OutriggerServerImpl
 	    joinThread(contentsQueryReaperThread);
 
 	    if (expirationOpQueue != null) {
-		joinThread(expirationOpQueue);
+		/* Not without limit. That thread writes a lease expiry to the
+		 * log itself and waits for the log without limit, so behind a
+		 * record that does not finish it never ends, and this thread
+		 * would not get to the store, whose own wait for the log is
+		 * limited. The store refuses the expiry record once it has
+		 * stopped the log. The limit is the one already given to
+		 * calls in progress.
+		 */
+		joinThread(expirationOpQueue, maxUnexportDelay);
 	    }
 
 	    if (store != null) {
@@ -4052,6 +4060,25 @@ public class OutriggerServerImpl
 	try {
 	    logDestroyPhase(new StringBuilder().append("joining ").append(t.getName()).toString());
 	    t.join();
+	} catch (InterruptedException ie) {
+	    logDestroyProblem(new StringBuilder().append("joining ").append(t.getName()).toString(), ie);
+	    Thread.currentThread().interrupt();
+	}
+    }
+
+    /**
+     * Join a thread as part of a controlled tear-down, for at most
+     * <code>millis</code>; not at all if that is zero.
+     */
+    private void joinThread(Thread t, long millis) {
+	if (millis <= 0)
+	    return;
+	try {
+	    logDestroyPhase(new StringBuilder().append("joining ").append(t.getName()).toString());
+	    t.join(millis);
+	    if (t.isAlive())
+		lifecycleLogger.log(Level.INFO,
+		    "{0} is still running, continuing", t.getName());
 	} catch (InterruptedException ie) {
 	    logDestroyProblem(new StringBuilder().append("joining ").append(t.getName()).toString(), ie);
 	    Thread.currentThread().interrupt();

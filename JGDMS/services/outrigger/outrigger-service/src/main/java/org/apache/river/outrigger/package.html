@@ -579,7 +579,12 @@ new {@link net.jini.discovery.LookupDiscoveryManager}(
       org.apache.river.outrigger.snaplogstore.LogStore} is being used for the <a
       href="#store">store</a> configuration entry. After it, the log takes no
       further record; destroying the space then deletes nothing from the store
-      and logs the failure. Must not be negative.
+      and logs the failure. Must not be negative. Zero does not wait: closing
+      or destroying while a record is being written, or is waiting to be,
+      gives up at once. There is no upper limit, and a large value has a
+      cost: a record that fails with an I/O error exits the JVM while it
+      holds the log, and that exit then takes this long, because it waits for
+      the store to close.
       Obtained at service start and restart.
   </table>
 
