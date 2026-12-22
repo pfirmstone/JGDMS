@@ -369,16 +369,16 @@ final class StreamSchemaDedup {
         }
         if (v <= 0) {
             LOGGER.log(Level.WARNING,
-                    "Non-positive value {0} for {1} would disable the reconstitution ceiling;"
-                    + " using ratified default {2}",
+                    new StringBuilder("Non-positive value {0} for {1} would disable the reconstitution ceiling;")
+                            .append(" using ratified default {2}").toString(),
                     new Object[] { v, propName, def });
             return def;
         }
         if (v > MAX_EXPANSION_FACTOR) {
             LOGGER.log(Level.WARNING,
-                    "Value {0} for {1} exceeds the maximum permitted factor {2} (would push the"
-                    + " ceiling toward the unmetered bomb target and effectively disable the"
-                    + " fence); using ratified default {3}",
+                    new StringBuilder("Value {0} for {1} exceeds the maximum permitted factor {2} (would push the")
+                            .append(" ceiling toward the unmetered bomb target and effectively disable the")
+                            .append(" fence); using ratified default {3}").toString(),
                     new Object[] { v, propName, MAX_EXPANSION_FACTOR, def });
             return def;
         }
@@ -400,14 +400,14 @@ final class StreamSchemaDedup {
     static void checkCompositionInvariant(int itemFactor, int streamFactor) {
         if (streamFactor < itemFactor) {
             throw new IllegalStateException(
-                    "StreamSchemaDedup: reconstitution expansion factors violate the composition"
-                    + " invariant — streamReconstitutionFactor (" + streamFactor + ", "
-                    + PROP_STREAM_RECONSTITUTION_FACTOR + ") must be >= reconstitutionFactor ("
-                    + itemFactor + ", " + PROP_RECONSTITUTION_FACTOR + "). The per-window"
-                    + " cumulative ceiling (maxStreamReconstitutedBytes) must never be below the"
-                    + " per-item ceiling (maxReconstitutedBytes) or the DoS bounds gap reopens."
-                    + " Fix the two system properties so streamReconstitutionFactor >="
-                    + " reconstitutionFactor (defaults 64 >= 8).");
+                    new StringBuilder("StreamSchemaDedup: reconstitution expansion factors violate the composition")
+                            .append(" invariant — streamReconstitutionFactor (").append(streamFactor).append(", ")
+                            .append(PROP_STREAM_RECONSTITUTION_FACTOR).append(") must be >= reconstitutionFactor (")
+                            .append(itemFactor).append(", ").append(PROP_RECONSTITUTION_FACTOR).append("). The per-window")
+                            .append(" cumulative ceiling (maxStreamReconstitutedBytes) must never be below the")
+                            .append(" per-item ceiling (maxReconstitutedBytes) or the DoS bounds gap reopens.")
+                            .append(" Fix the two system properties so streamReconstitutionFactor >=")
+                            .append(" reconstitutionFactor (defaults 64 >= 8).").toString());
         }
     }
 
@@ -667,8 +667,8 @@ final class StreamSchemaDedup {
     private static void requireValidFactor(int factor, String propName) {
         if (factor <= 0 || factor > MAX_EXPANSION_FACTOR) {
             throw new IllegalArgumentException(
-                    "StreamSchemaDedup: expansion factor " + factor + " for " + propName
-                    + " is out of range [1, " + MAX_EXPANSION_FACTOR + "]");
+                    new StringBuilder("StreamSchemaDedup: expansion factor ").append(factor).append(" for ").append(propName)
+                            .append(" is out of range [1, ").append(MAX_EXPANSION_FACTOR).append("]").toString());
         }
     }
 
@@ -1004,8 +1004,8 @@ final class StreamSchemaDedup {
     private void verifyNestedProxy(byte[] in, int start, int end, int depth) throws DerException {
         if (depth > ObjectCodec.MAX_NESTING) {
             throw new DerException(
-                    "StreamSchemaDedup: nested proxy nesting depth " + depth
-                    + " exceeds MAX_NESTING (" + ObjectCodec.MAX_NESTING + ")");
+                    new StringBuilder("StreamSchemaDedup: nested proxy nesting depth ").append(depth)
+                            .append(" exceeds MAX_NESTING (").append(ObjectCodec.MAX_NESTING).append(")").toString());
         }
         DerReader r = new DerReader(in, start, end);
         DerReader.TlvHeader hdr = r.readTlvHeader();
@@ -1022,8 +1022,8 @@ final class StreamSchemaDedup {
             throw new DerException("StreamSchemaDedup: nested [8] proxy interface count overflow", e);
         }
         if (count <= 0 || count > ProxyWireSupport.MAX_PROXY_INTERFACES) {
-            throw new DerException("StreamSchemaDedup: nested [8] proxy interface count " + count
-                    + " out of range (1.." + ProxyWireSupport.MAX_PROXY_INTERFACES + ")");
+            throw new DerException(new StringBuilder("StreamSchemaDedup: nested [8] proxy interface count ").append(count)
+                    .append(" out of range (1..").append(ProxyWireSupport.MAX_PROXY_INTERFACES).append(")").toString());
         }
         if (meter != null) {
             meter.object();                              // the proxy
@@ -1067,8 +1067,8 @@ final class StreamSchemaDedup {
     private void requireDirection(boolean wantEncoding) {
         if (this.encoding != wantEncoding) {
             throw new IllegalStateException(
-                    "StreamSchemaDedup: wrong direction (instance is "
-                    + (encoding ? "encode" : "decode") + ")");
+                    new StringBuilder("StreamSchemaDedup: wrong direction (instance is ")
+                            .append(encoding ? "encode" : "decode").append(")").toString());
         }
     }
 
@@ -1136,16 +1136,17 @@ final class StreamSchemaDedup {
             byte[] digestField = seq.readOctetString();
             if (digestField.length != 32) {
                 throw new DerException(
-                        "StreamSchemaDedup: canonical P1 schemaDigest must be 32 bytes, got "
-                        + digestField.length);
+                        new StringBuilder("StreamSchemaDedup: canonical P1 schemaDigest must be 32 bytes, got ")
+                                .append(digestField.length).toString());
             }
             site = encodeSite(in, chainStart, chainLen, leafHint);
             if (verify && !Arrays.equals(digestField, site.records.get(0).schemaDigest())) {
                 // Received bytes: delivery rejects a record whose digest field is not its chain's leaf digest
                 // (MarshalledInstanceRecord.decodeSchemaChainAsResult), so admission must too.
                 throw new DerException(
-                        "StreamSchemaDedup: P1 schemaDigest field does not match the digest of the embedded leaf"
-                        + " schema record for class '" + site.records.get(0).className() + "' -- rejected");
+                        new StringBuilder("StreamSchemaDedup: P1 schemaDigest field does not match the digest of the embedded leaf")
+                                .append(" schema record for class '").append(site.records.get(0).className())
+                                .append("' -- rejected").toString());
             }
         } else {
             // Stream field 2: SchemaChainRef — processed BEFORE the payload interior.
@@ -1156,11 +1157,11 @@ final class StreamSchemaDedup {
         String payloadFormat = seq.readUtf8String();
         if (seq.hasMore()) {
             throw new DerException(encoding
-                    ? "StreamSchemaDedup: canonical P1 record has trailing content after"
-                      + " payloadFormat (sec.7.8: exactly four fields)"
-                    : "StreamSchemaDedup: stream P1 record has trailing content after"
-                      + " payloadFormat (sec.C.5.3: exactly three fields — a re-inserted"
-                      + " schemaDigest or any extra field is rejected)");
+                    ? new StringBuilder("StreamSchemaDedup: canonical P1 record has trailing content after")
+                            .append(" payloadFormat (sec.7.8: exactly four fields)").toString()
+                    : new StringBuilder("StreamSchemaDedup: stream P1 record has trailing content after")
+                            .append(" payloadFormat (sec.C.5.3: exactly three fields — a re-inserted")
+                            .append(" schemaDigest or any extra field is rejected)").toString());
         }
 
         // Emit. The payload interior is walked AFTER the record's own chain site (pre-order).
@@ -1199,8 +1200,8 @@ final class StreamSchemaDedup {
         wtEnd = r.position();
         if (!awt.startsWith("array:")) {
             throw new DerException(
-                    "StreamSchemaDedup: [9] array wireType must start with 'array:', got '"
-                    + awt + "'");
+                    new StringBuilder("StreamSchemaDedup: [9] array wireType must start with 'array:', got '").append(awt)
+                            .append("'").toString());
         }
         String comp = awt.substring("array:".length());
         if (meter != null) {
@@ -1290,13 +1291,13 @@ final class StreamSchemaDedup {
         }
         if (!Tag.SEQUENCE.equals(t)) {
             throw new DerException(
-                    "StreamSchemaDedup: unexpected tag " + t
-                    + " at nested @AtomicSerial site (expected NULL, [7], [8], or SEQUENCE)");
+                    new StringBuilder("StreamSchemaDedup: unexpected tag ").append(t)
+                            .append(" at nested @AtomicSerial site (expected NULL, [7], [8], or SEQUENCE)").toString());
         }
         if (depth + 1 > ObjectCodec.MAX_NESTING) {
             throw new DerException(
-                    "StreamSchemaDedup: nesting depth " + (depth + 1)
-                    + " exceeds MAX_NESTING (" + ObjectCodec.MAX_NESTING + ")");
+                    new StringBuilder("StreamSchemaDedup: nesting depth ").append(depth + 1)
+                            .append(" exceeds MAX_NESTING (").append(ObjectCodec.MAX_NESTING).append(")").toString());
         }
         DerReader seq = r.readSequence();
         if (r.hasMore()) {
@@ -1321,8 +1322,8 @@ final class StreamSchemaDedup {
         seq.skip(payloadLen);
         if (seq.hasMore()) {
             throw new DerException(
-                    "StreamSchemaDedup: nested record has trailing content after payloadBytes"
-                    + " (exactly two fields)");
+                    new StringBuilder("StreamSchemaDedup: nested record has trailing content after payloadBytes")
+                            .append(" (exactly two fields)").toString());
         }
 
         out.begin(Tag.SEQUENCE);
@@ -1370,15 +1371,15 @@ final class StreamSchemaDedup {
             AtomicSerialSchemaRecord rec = chainLeafFirst.get(i);
             if (!seq.hasMore()) {
                 throw new DerException(
-                        "StreamSchemaDedup: hierarchy payload has fewer per-class SEQUENCEs"
-                        + " than chain records (missing '" + rec.className() + "')");
+                        new StringBuilder("StreamSchemaDedup: hierarchy payload has fewer per-class SEQUENCEs")
+                                .append(" than chain records (missing '").append(rec.className()).append("')").toString());
             }
             transformClassSequence(in, seq, rec, depth, out);
         }
         if (seq.hasMore()) {
             throw new DerException(
-                    "StreamSchemaDedup: hierarchy payload has more per-class SEQUENCEs"
-                    + " than chain records");
+                    new StringBuilder("StreamSchemaDedup: hierarchy payload has more per-class SEQUENCEs")
+                            .append(" than chain records").toString());
         }
         out.end();
     }
@@ -1393,8 +1394,8 @@ final class StreamSchemaDedup {
         for (AtomicSerialFieldDef f : fields) {
             if (!classSeq.hasMore()) {
                 throw new DerException(
-                        "StreamSchemaDedup: class SEQUENCE for '" + rec.className()
-                        + "' is missing a TLV for field '" + f.wireName() + "'");
+                        new StringBuilder("StreamSchemaDedup: class SEQUENCE for '").append(rec.className())
+                                .append("' is missing a TLV for field '").append(f.wireName()).append("'").toString());
             }
             int start = classSeq.position();
             int end = classSeq.skipTlv();
@@ -1402,8 +1403,8 @@ final class StreamSchemaDedup {
         }
         if (classSeq.hasMore()) {
             throw new DerException(
-                    "StreamSchemaDedup: class SEQUENCE for '" + rec.className()
-                    + "' has trailing TLVs beyond its schema fields");
+                    new StringBuilder("StreamSchemaDedup: class SEQUENCE for '").append(rec.className())
+                            .append("' has trailing TLVs beyond its schema fields").toString());
         }
         out.end();
     }
@@ -1469,7 +1470,7 @@ final class StreamSchemaDedup {
     /** B3: a value that delivery can only accept as NULL (its declared wire type is not one it decodes). */
     private static void requireNullTlv(byte[] in, int start, int end, String wireType) throws DerException {
         if (!isNullTlv(in, start, end)) {
-            throw new DerException("StreamSchemaDedup: unsupported wire type: " + wireType);
+            throw new DerException(new StringBuilder("StreamSchemaDedup: unsupported wire type: ").append(wireType).toString());
         }
     }
 
@@ -1526,8 +1527,8 @@ final class StreamSchemaDedup {
         }
         if (depth > ObjectCodec.MAX_NESTING) {
             throw new DerException(
-                    "StreamSchemaDedup: collection nesting depth " + depth
-                    + " exceeds MAX_NESTING (" + ObjectCodec.MAX_NESTING + ")");
+                    new StringBuilder("StreamSchemaDedup: collection nesting depth ").append(depth)
+                            .append(" exceeds MAX_NESTING (").append(ObjectCodec.MAX_NESTING).append(")").toString());
         }
         if (meter != null) {
             meter.object();                              // one collection is built for this value
@@ -1608,9 +1609,10 @@ final class StreamSchemaDedup {
         void next(byte[] b, int o, int l) throws DerException {
             if (buf != null
                     && CollectionWireTypes.orderViolated(CollectionWireTypes.compareOctets(buf, off, len, b, o, l), multiset)) {
-                throw new DerException("StreamSchemaDedup: canonicalise collection (wireType " + token + ") is not in "
-                        + (multiset ? "non-decreasing" : "strictly ascending")
-                        + " X.690 §11.6 octet order -- unsorted" + (multiset ? "" : " or duplicate") + " element encoding");
+                throw new DerException(new StringBuilder("StreamSchemaDedup: canonicalise collection (wireType ")
+                        .append(token).append(") is not in ").append(multiset ? "non-decreasing" : "strictly ascending")
+                        .append(" X.690 §11.6 octet order -- unsorted").append(multiset ? "" : " or duplicate")
+                        .append(" element encoding").toString());
             }
             buf = b;
             off = o;
@@ -1687,8 +1689,8 @@ final class StreamSchemaDedup {
 
     private static void requireWithinMaxCollection(int count, String token) throws DerException {
         if (count > ObjectCodec.MAX_COLLECTION) {
-            throw new DerException("StreamSchemaDedup: element count exceeds maxCollection ("
-                    + ObjectCodec.MAX_COLLECTION + ") for collection '" + token + "'");
+            throw new DerException(new StringBuilder("StreamSchemaDedup: element count exceeds maxCollection (")
+                    .append(ObjectCodec.MAX_COLLECTION).append(") for collection '").append(token).append("'").toString());
         }
     }
 
@@ -1726,13 +1728,13 @@ final class StreamSchemaDedup {
         Tag outerTag = r.peekTag();
         if (requiredOuter != null) {
             if (!requiredOuter.equals(outerTag)) {
-                throw new DerException("StreamSchemaDedup: collection outer tag must be " + requiredOuter
-                        + " for its wire type, got " + outerTag);
+                throw new DerException(new StringBuilder("StreamSchemaDedup: collection outer tag must be ")
+                        .append(requiredOuter).append(" for its wire type, got ").append(outerTag).toString());
             }
         } else if (!Tag.SEQUENCE.equals(outerTag) && !Tag.SET.equals(outerTag)) {
             throw new DerException(
-                    "StreamSchemaDedup: collection outer tag must be SEQUENCE (0x30) or"
-                    + " SET (0x31), got " + outerTag);
+                    new StringBuilder("StreamSchemaDedup: collection outer tag must be SEQUENCE (0x30) or")
+                            .append(" SET (0x31), got ").append(outerTag).toString());
         }
         DerReader.TlvHeader hdr = r.readTlvHeader();
         int contentStart = r.position();
@@ -1785,7 +1787,7 @@ final class StreamSchemaDedup {
         Tag t = r.peekTag();
         if (t.tagClass() != Tag.CLASS_CONTEXT) {
             throw new DerException(
-                    "StreamSchemaDedup: AnyElement must be context-tagged or NULL, got " + t);
+                    new StringBuilder("StreamSchemaDedup: AnyElement must be context-tagged or NULL, got ").append(t).toString());
         }
         int n = t.tagNumber();
         if (n <= ANY_TAG_SCALAR_MAX && !t.isConstructed()) {
@@ -1815,13 +1817,13 @@ final class StreamSchemaDedup {
             Tag innerTag = ir.peekTag();
             if (!Tag.SEQUENCE.equals(innerTag) && !Tag.SET.equals(innerTag)) {
                 throw new DerException(
-                        "StreamSchemaDedup: Any collection inner tag must be SEQUENCE or SET,"
-                        + " got " + innerTag);
+                        new StringBuilder("StreamSchemaDedup: Any collection inner tag must be SEQUENCE or SET,")
+                                .append(" got ").append(innerTag).toString());
             }
             if (depth + 1 > ObjectCodec.MAX_NESTING) {
                 throw new DerException(
-                        "StreamSchemaDedup: Any collection nesting depth " + (depth + 1)
-                        + " exceeds MAX_NESTING (" + ObjectCodec.MAX_NESTING + ")");
+                        new StringBuilder("StreamSchemaDedup: Any collection nesting depth ").append(depth + 1)
+                                .append(" exceeds MAX_NESTING (").append(ObjectCodec.MAX_NESTING).append(")").toString());
             }
             if (meter != null) {
                 meter.object();                          // the collection this Any element becomes
@@ -1870,8 +1872,8 @@ final class StreamSchemaDedup {
             return;
         }
         throw new DerException(
-                "StreamSchemaDedup: unregistered/mismatched Any context tag [" + n
-                + "] (constructed=" + t.isConstructed() + ") — fail-secure reject");
+                new StringBuilder("StreamSchemaDedup: unregistered/mismatched Any context tag [").append(n)
+                        .append("] (constructed=").append(t.isConstructed()).append(") — fail-secure reject").toString());
     }
 
     /** A range {@code [start, end)} of the input buffer. */
@@ -1891,8 +1893,8 @@ final class StreamSchemaDedup {
         ir.skipTlv();
         if (ir.hasMore()) {
             throw new DerException(
-                    "StreamSchemaDedup: EXPLICIT Any wrapper has trailing bytes after its"
-                    + " single inner TLV");
+                    new StringBuilder("StreamSchemaDedup: EXPLICIT Any wrapper has trailing bytes after its")
+                            .append(" single inner TLV").toString());
         }
         return new Range(innerStart, innerEnd);
     }
@@ -2071,8 +2073,8 @@ final class StreamSchemaDedup {
             byte[] content = seq.readRawContent(hdr.contentLength());
             if (content.length == 0) {
                 throw new DerException(
-                        "StreamSchemaDedup: empty fullChain content (SIZE(1..maxChainBytes))"
-                        + " — rejected");
+                        new StringBuilder("StreamSchemaDedup: empty fullChain content (SIZE(1..maxChainBytes))")
+                                .append(" — rejected").toString());
             }
             // 1. Parse + ceilings-during-parse + Merkle cross-check + completeness:
             //    the single chain-decode path (SchemaChain.decodeChain, T6).
@@ -2085,10 +2087,10 @@ final class StreamSchemaDedup {
             //    surface — this is the mandatory-dedup enforcement check, sec.C.9.2).
             if (table.containsKey(ByteArrayKey.ofDigest(digest))) {
                 throw new DerException(
-                        "StreamSchemaDedup: duplicate fullChain for an identity already in"
-                        + " this stream's table — the pinned rule (sec.C.6.1) requires a"
-                        + " chainRef; non-deduped output is a malformed stream (sec.C.9.2)"
-                        + " — rejected");
+                        new StringBuilder("StreamSchemaDedup: duplicate fullChain for an identity already in")
+                                .append(" this stream's table — the pinned rule (sec.C.6.1) requires a")
+                                .append(" chainRef; non-deduped output is a malformed stream (sec.C.9.2)")
+                                .append(" — rejected").toString());
             }
             // 4. Insert (stream-level ceilings metered at insertion, sec.C.8.2).
             insert(digest, content, records);
@@ -2105,18 +2107,18 @@ final class StreamSchemaDedup {
             byte[] digest = seq.readRawContent(hdr.contentLength());
             if (digest.length != 32) {
                 throw new DerException(
-                        "StreamSchemaDedup: chainRef content must be exactly 32 bytes, got "
-                        + digest.length + " — rejected");
+                        new StringBuilder("StreamSchemaDedup: chainRef content must be exactly 32 bytes, got ")
+                                .append(digest.length).append(" — rejected").toString());
             }
             TableEntry e = table.get(ByteArrayKey.ofDigest(digest));
             if (e == null) {
                 // Unknown-digest hard reject: never a fetch, never a local/registry
                 // fallback, never a skip (sec.C.7.4).
                 throw new DerException(
-                        "StreamSchemaDedup: chainRef names a digest with no prior verified"
-                        + " fullChain in this stream — unknown-digest hard reject"
-                        + " (sec.C.6.4/C.7.4; references never resolve across streams or"
-                        + " against local schemas)");
+                        new StringBuilder("StreamSchemaDedup: chainRef names a digest with no prior verified")
+                                .append(" fullChain in this stream — unknown-digest hard reject")
+                                .append(" (sec.C.6.4/C.7.4; references never resolve across streams or")
+                                .append(" against local schemas)").toString());
             }
             // Reference-site amplification is metered here — the same interior fence as
             // the fullChain arm — BEFORE the caller re-materialises the interned chain
@@ -2127,10 +2129,10 @@ final class StreamSchemaDedup {
             return new Site(e.chainBytes(), e.records(), digest, null);
         }
         throw new DerException(
-                "StreamSchemaDedup: unexpected tag " + t + " at SchemaChainRef position"
-                + " (expected fullChain [0] 0x80 or chainRef [1] 0x81, primitive; constructed"
-                + " arm encodings and the canonical record-level forms are rejected at stream"
-                + " chain sites)");
+                new StringBuilder("StreamSchemaDedup: unexpected tag ").append(t).append(" at SchemaChainRef position")
+                        .append(" (expected fullChain [0] 0x80 or chainRef [1] 0x81, primitive; constructed")
+                        .append(" arm encodings and the canonical record-level forms are rejected at stream")
+                        .append(" chain sites)").toString());
     }
 
     /** Table insertion with the stream-level ceilings, inclusive fenceposts (sec.C.8). */
@@ -2141,15 +2143,15 @@ final class StreamSchemaDedup {
         boolean streamLevel = !(verify && encoding);
         if (streamLevel && table.size() + 1 > MAX_DISTINCT_CHAINS_PER_STREAM) {
             throw new DerException(
-                    "StreamSchemaDedup: distinct chain count would exceed"
-                    + " maxDistinctChainsPerStream (" + MAX_DISTINCT_CHAINS_PER_STREAM
-                    + ", inclusive; sec.C.8.1) — rejected at insertion");
+                    new StringBuilder("StreamSchemaDedup: distinct chain count would exceed")
+                            .append(" maxDistinctChainsPerStream (").append(MAX_DISTINCT_CHAINS_PER_STREAM)
+                            .append(", inclusive; sec.C.8.1) — rejected at insertion").toString());
         }
         if (streamLevel && tableBytes + chainBytes.length > MAX_DEDUP_TABLE_BYTES) {
             throw new DerException(
-                    "StreamSchemaDedup: dedup table bytes " + (tableBytes + chainBytes.length)
-                    + " would exceed maxDedupTableBytes (" + MAX_DEDUP_TABLE_BYTES
-                    + ", inclusive; sec.C.8.1) — rejected at insertion");
+                    new StringBuilder("StreamSchemaDedup: dedup table bytes ").append(tableBytes + chainBytes.length)
+                            .append(" would exceed maxDedupTableBytes (").append(MAX_DEDUP_TABLE_BYTES)
+                            .append(", inclusive; sec.C.8.1) — rejected at insertion").toString());
         }
         TableEntry entry = new TableEntry(chainBytes, List.copyOf(records), digest,
                 encoding ? DerWriter.writeTlv(TAG_CHAIN_REF, digest) : null);
@@ -2180,12 +2182,12 @@ final class StreamSchemaDedup {
         long nextItem = reconstitutedChainBytes + chainByteLen;
         if (nextItem > maxReconstitutedChainBytes) {
             throw new DerException(
-                    "StreamSchemaDedup: reconstituted schema-chain bytes " + nextItem
-                    + " would exceed maxReconstitutedBytes (" + maxReconstitutedChainBytes
-                    + " = maxInputBytes × " + RECONSTITUTION_EXPANSION_FACTOR
-                    + ", inclusive; sec.C.8.1) — a chainRef fan-out decompression bomb"
-                    + " (each ~40-byte reference re-materialises up to maxChainBytes);"
-                    + " rejected at the reference site before allocation (sec.C.8.3)");
+                    new StringBuilder("StreamSchemaDedup: reconstituted schema-chain bytes ").append(nextItem)
+                            .append(" would exceed maxReconstitutedBytes (").append(maxReconstitutedChainBytes)
+                            .append(" = maxInputBytes × ").append(RECONSTITUTION_EXPANSION_FACTOR)
+                            .append(", inclusive; sec.C.8.1) — a chainRef fan-out decompression bomb")
+                            .append(" (each ~40-byte reference re-materialises up to maxChainBytes);")
+                            .append(" rejected at the reference site before allocation (sec.C.8.3)").toString());
         }
         // Cumulative per-input-window ceiling (total reconstitution WORK). Catches the
         // residual the per-item ceiling leaves open: many top-level items each under the
@@ -2195,13 +2197,13 @@ final class StreamSchemaDedup {
         long nextStream = Math.addExact(streamReconstitutedChainBytes, (long) chainByteLen);
         if (nextStream > maxStreamReconstitutedChainBytes) {
             throw new DerException(
-                    "StreamSchemaDedup: cumulative reconstituted schema-chain bytes " + nextStream
-                    + " would exceed maxStreamReconstitutedBytes ("
-                    + maxStreamReconstitutedChainBytes + " = maxInputBytes × "
-                    + STREAM_RECONSTITUTION_EXPANSION_FACTOR + ", inclusive; sec.C.8.1) — a"
-                    + " chainRef fan-out work-amplification bomb spread across many top-level"
-                    + " items (each under maxReconstitutedBytes, cumulatively unbounded);"
-                    + " rejected at the reference site before allocation (sec.C.8.3)");
+                    new StringBuilder("StreamSchemaDedup: cumulative reconstituted schema-chain bytes ").append(nextStream)
+                            .append(" would exceed maxStreamReconstitutedBytes (").append(maxStreamReconstitutedChainBytes)
+                            .append(" = maxInputBytes × ").append(STREAM_RECONSTITUTION_EXPANSION_FACTOR)
+                            .append(", inclusive; sec.C.8.1) — a")
+                            .append(" chainRef fan-out work-amplification bomb spread across many top-level")
+                            .append(" items (each under maxReconstitutedBytes, cumulatively unbounded);")
+                            .append(" rejected at the reference site before allocation (sec.C.8.3)").toString());
         }
         // Both checks passed — commit both counters. No partial/poisoned state on breach
         // (G6): neither counter advances when either ceiling would be exceeded, and the
@@ -2224,8 +2226,8 @@ final class StreamSchemaDedup {
         DerReader.TlvHeader hdr = r.readTlvHeader();
         if (!Tag.SEQUENCE.equals(hdr.tag())) {
             throw new DerException(
-                    "StreamSchemaDedup: chain content must begin with an"
-                    + " AtomicSerialSchemaRecord SEQUENCE, got " + hdr.tag());
+                    new StringBuilder("StreamSchemaDedup: chain content must begin with an")
+                            .append(" AtomicSerialSchemaRecord SEQUENCE, got ").append(hdr.tag()).toString());
         }
         r.readRawContent(hdr.contentLength());
         MessageDigest md = newSha256();
