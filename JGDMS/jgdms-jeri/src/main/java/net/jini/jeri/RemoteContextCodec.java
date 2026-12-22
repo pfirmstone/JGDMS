@@ -425,33 +425,45 @@ final class RemoteContextCodec {
      * {@code SecurityPermission("createAccessControlContext")}; that check walks
      * the whole stack, so a less-privileged frame in the proxy-invocation chain
      * could fail it even when this library is granted it.  The doPrivileged blocks
-     * truncate the walk to this trusted frame, and force the combine() callback
-     * with an innocuous (expected-denied, swallowed) permission check.
+     * truncate the walk to this trusted frame, and force the combine() callback by
+     * taking a context snapshot with {@link AccessController#getContext()}, which
+     * runs the assigned context's combiner without a permission check.  A
+     * permission check here would throw on the expected denial, which is costly.
+     * (Until 2026-12 this was a swallowed {@code checkPermission}.  Since DirtyChai
+     * commit 6319217f6a0 (#242), {@code AccessController.checkPermission} calls the
+     * installed SecurityManager, so polpAudit would also have recorded a grant that
+     * nothing needs.)
      *
      * <p>No {@link Subject} is read here.  The captured domains are the
-     * <em>assigned</em> domains of {@code acc} as they stand; the combiner of
-     * {@code acc} (a {@code SubjectDomainCombiner} under the retired
-     * {@code Subject.doAs}) was formerly chained in only to shape the result of
-     * the swallowed check, which nothing reads, so it is no longer consulted.
+     * <em>assigned</em> domains of {@code acc} plus, when a SecurityManager is
+     * installed, the domain of this codec, which DirtyChai's {@code doPrivileged}
+     * appends to limit the privileged context.  Both only reduce authority.
+     *
+     * @throws IOException if the combiner never ran.  An empty result would read as
+     *         "no reducing domains" and the remote call would run unreduced, so a
+     *         capture that did not happen fails closed instead.
      */
-    private static ProtectionDomain[] extractDomains(final AccessControlContext acc) {
+    private static ProtectionDomain[] extractDomains(final AccessControlContext acc)
+            throws IOException {
         final ExtractingDomainCombiner extractor = new ExtractingDomainCombiner();
         final AccessControlContext wrapped = AccessController.doPrivileged(
                 (PrivilegedAction<AccessControlContext>) () -> Security.create(acc, extractor));
         AccessController.doPrivileged((PrivilegedAction<Void>) () -> {
-            try {
-                AccessController.checkPermission(
-                        new RuntimePermission("accessClassInPackage.java.lang"));
-            } catch (SecurityException ignore) {
-                // Driving the combine() callback is the only purpose.
-            }
+            // The snapshot's only purpose: optimize() calls wrapped's combiner.
+            // Without this line nothing is captured (negative control 2026-12-05).
+            AccessController.getContext();
             return null;
         }, wrapped);
-        return extractor.getCaptured();
+        ProtectionDomain[] captured = extractor.getCaptured();
+        if (captured == null) {
+            throw new IOException("reducing-domain capture failed: combiner not invoked");
+        }
+        return captured;
     }
 
     private static final class ExtractingDomainCombiner implements DomainCombiner {
-        private volatile ProtectionDomain[] captured = new ProtectionDomain[0];
+        /** Null until combine() runs, so a capture that never happened is detectable. */
+        private volatile ProtectionDomain[] captured;
 
         private ExtractingDomainCombiner() {
         }
