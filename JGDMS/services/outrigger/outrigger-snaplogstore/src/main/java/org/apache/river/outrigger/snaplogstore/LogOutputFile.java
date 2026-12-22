@@ -49,6 +49,9 @@ import org.apache.river.outrigger.proxy.StorableResource;
  * a transaction are serialised before the lock is taken, so the lock is not
  * held while code chosen by a client runs (see {@code record}).
  * <p>
+ * Shutdown: {@code close} and {@code destroy} wait a limited time for the lock,
+ * and leave the log alone if they do not get it.
+ * <p>
  * Failure: an unchecked failure while writing a record, such as an object that
  * cannot be stored, is logged at SEVERE and not thrown, because the server does
  * not expect one. The operation is then acknowledged although it is not in the
@@ -70,8 +73,16 @@ public class LogOutputFile implements LogOps {
      * transaction monitor's.
      */
     private final AccessControlContext context;
-    /** Guarded by <code>lock</code>. */
-    private boolean closed;
+    /* Written under lock, except by a destroy() that could not get it. */
+    private volatile boolean closed;
+    /* How long close() and destroy() wait for the lock. The fair lock serves
+     * the records already waiting first, each an append and a sync, and 30 s
+     * lets a long queue of them through on a slow disk. The wait is limited
+     * because LogOutputFileImpl calls System.exit from inside a record, so
+     * with the lock held, and the shutdown hook calls close(): without a limit
+     * the JVM does not exit. Not final: a test shortens it.
+     */
+    private long lockWaitMillis = 30000;
 
     LogOutputFile(String basePath, int maxOps) throws IOException {
 	this.logFile = new LogOutputFileImpl(basePath, maxOps);
@@ -229,28 +240,67 @@ public class LogOutputFile implements LogOps {
 	});
     }
     
-    /** Closes and deletes the log, waiting up to 30 s for a record in progress. */
-    void destroy() {
-	boolean locked;
+    /**
+     * Takes the lock in turn, waiting at most <code>lockWaitMillis</code>. An
+     * interrupt does not shorten the wait; the thread stays interrupted.
+     */
+    private boolean lockWithinLimit() {
+	final long deadline =
+	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(lockWaitMillis);
+	boolean interrupted = false;
 	try {
-	    locked = lock.tryLock(30, TimeUnit.SECONDS);
-	} catch (InterruptedException ex) {
-	    logger.log(Level.INFO, "Interrupted during termination", ex);
-	    locked = lock.tryLock();
-	    Thread.currentThread().interrupt();
+	    while (true) {
+		try {
+		    return lock.tryLock(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+		} catch (InterruptedException e) {
+		    interrupted = true;
+		}
+	    }
+	} finally {
+	    if (interrupted) Thread.currentThread().interrupt();
+	}
+    }
+
+    /**
+     * Closes and deletes the log. No record is accepted afterwards.
+     * <p>
+     * If the record in progress does not finish in time, the log files are not
+     * deleted and stay in their directory. LogOutputFileImpl is not safe to
+     * destroy under a writer: the writer would get an I/O error, and that
+     * exits the JVM.
+     */
+    void destroy() {
+	if (!lockWithinLimit()) {
+	    closed = true;
+	    logger.log(Level.WARNING,
+		"A record is still being written; the log files are left in {0}",
+		logFile.baseDir);
+	    return;
 	}
 	try {
 	    closed = true;
 	    logFile.destroy();
 	} finally {
-	    if (locked) lock.unlock();
+	    lock.unlock();
 	}
 	logger.log(Level.INFO, "Log destroyed");
     }
     
-    /** Closes the log after the records that callers are already waiting to write. */
+    /**
+     * Closes the log after the records that callers are already waiting to
+     * write.
+     * <p>
+     * If they do not finish in time, this returns with the log still open:
+     * LogOutputFileImpl is not safe to close under a writer. Records go on
+     * being written in turn, synced as before, and the operating system closes
+     * the file when the process ends.
+     */
     void close() throws IOException {
-	lock.lock();
+	if (!lockWithinLimit()) {
+	    logger.log(Level.WARNING,
+		"A record is still being written; the log is left open");
+	    return;
+	}
 	try {
 	    closed = true;
 	    logFile.close();

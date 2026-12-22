@@ -148,8 +148,12 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
 	}
 
 	suffix++;			// go to next suffix
-	logFile = new RandomAccessFile(baseDir.getPath() + File.separator +
-				       baseFile + suffix, "rw");
+	logFile = new RandomAccessFile(new StringBuilder()
+	    .append(baseDir.getPath())
+	    .append(File.separator)
+	    .append(baseFile)
+	    .append(suffix)
+	    .toString(), "rw");
 	logFD = logFile.getFD();
 	out = new ObjectOutputStream(new LogOutputStream(logFile));
 
