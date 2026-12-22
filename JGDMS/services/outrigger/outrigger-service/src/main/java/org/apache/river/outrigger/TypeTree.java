@@ -17,9 +17,9 @@
  */
 package org.apache.river.outrigger;
 
-import java.util.Collection;
+import java.util.ArrayDeque;
 import java.util.Iterator;
-import java.util.LinkedList;
+import java.util.LinkedHashSet;
 import java.util.NoSuchElementException;
 import java.util.Random;
 import java.util.Set;
@@ -136,15 +136,30 @@ class TypeTree {
 
 
 	/*
-	 * Traverse the given type tree and add to the list all the
-	 * subtypes encountered within.
+	 * Add to <code>types</code> every subtype reachable from
+	 * <code>start</code>, each once.
+	 *
+	 * The subtype relation is built from the class names clients send
+	 * (the chain of every stored entry and of every registered
+	 * template), and nothing makes those names a tree: one rep that
+	 * names a class twice, or two reps that name each other, make a
+	 * cycle, and one long chain makes a deep path. So the walk keeps
+	 * its own work list instead of recursing, and visits a name once.
+	 * MEASURED 2026-12-21 at 1f8bfa4ac (review4-fable probes P2, P2b,
+	 * P2c through PersistentOutriggerImpl): the recursive walk this
+	 * replaces threw StackOverflowError for every query whose start
+	 * reached such a name, match-any queries included.
 	 */
-	private static void walkTree(Collection<String> children, Collection<String> list, TypeTree tree) {
-	    if (children != null) {
-		list.addAll(children);
-	        String[] kids = children.toArray(new String[children.size()]);
-		for (int i = 0; i< kids.length; i++) {
-		    walkTree(tree.classSet(kids[i]), list, tree);
+	private static void walkTree(String start, Set<String> types, TypeTree tree) {
+	    final ArrayDeque<String> toVisit = new ArrayDeque<String>();
+	    toVisit.push(start);
+	    while (!toVisit.isEmpty()) {
+		final Set<String> children = tree.classSet(toVisit.pop());
+		if (children == null)
+		    continue;
+		for (String child : children) {
+		    if (types.add(child))
+			toVisit.push(child);
 		}
 	    }
 	}
@@ -154,12 +169,12 @@ class TypeTree {
 	 * including the class itself.  It then randomizes the list.
 	 */
 	private static String [] init(String className, TypeTree tree) {
-            // Use a Linked to avoid resizing.
-            Collection<String> types = new LinkedList<String>();
+            // Insertion ordered, and a name is held once however it is reached.
+            Set<String> types = new LinkedHashSet<String>();
             String [] typearray;
 	    if (className.equals(EntryRep.matchAnyClassName())) {
 		// handle "match any" specially" -- search from ROOT
-		// Simplification suggested by 
+		// Simplification suggested by
 		// Lutz Birkhahn <lutz.birkhahn@GMX.DE>
 		className = ROOT;
 	    } else {
@@ -168,7 +183,7 @@ class TypeTree {
 	    }
 
 	    // add all subclasses
-	    walkTree(tree.classSet(className), types, tree);
+	    walkTree(className, types, tree);
 
 	    // Convert it to an array and then randomize
 	    typearray = types.toArray(new String[types.size()]);
@@ -220,18 +235,29 @@ class TypeTree {
 	//The given EntryRep will add its className to the
 	//subtype list of all its supertypes.
 
+	/*
+	 * Every pair of the chain is added, also above a pair the tree already
+	 * knows. The walk used to stop at the first known pair, taking the rest
+	 * of the chain to be there already; but the pair may have come from a
+	 * rep whose chain ended there (the names are the client's own), and then
+	 * every later entry of the class stayed out of the buckets of the
+	 * superclasses above, where no template of those classes found it.
+	 * MEASURED 2026-12-22 at 797cf098a (review5-fable,
+	 * r5_firstEntryWithAShortChainDoesNotHideLaterEntriesFromSuperclassTemplates
+	 * of PoisonSuperclassesRestartTest): read(Wide) found nothing after an
+	 * honest WideLeaf write. A chain is at most
+	 * EntryRep.MAX_SUPERCLASSES names except when restored from an old log,
+	 * and the loop is linear in it.
+	 */
 	String prevClass = classFor;
 	for (int i = 0; i < superclasses.length; i++) {
-	    if (!addKnown(superclasses[i], prevClass)) {
-		return;
-	    }
+	    addKnown(superclasses[i], prevClass);
 	    prevClass = superclasses[i];
 	}
 
-	// If we are here prevClass must have java.Object as its
-	// direct superclass (we don't store "java.Object" in
-	// EntryRep.superclasses since that would be redundant) and
-	// prevClass is not already in the the tree.  Place it in the
+	// prevClass is now the last name of the chain: it has java.Object as
+	// its direct superclass (we don't store "java.Object" in
+	// EntryRep.superclasses since that would be redundant). Place it in the
 	// "net.jini.core.entry.Entry" bucket so it does not get lost
 	// if it does not have any sub-classes.
 	//

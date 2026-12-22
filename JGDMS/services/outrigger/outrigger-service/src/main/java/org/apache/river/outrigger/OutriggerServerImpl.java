@@ -93,6 +93,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1488,56 +1489,118 @@ public class OutriggerServerImpl
     }
 
     /**
-     * Check if an entry (or template) class definition
-     * has changed. If so, throw an exception. If it is a new
-     * class, then we remember it.
+     * Check entries or templates against the class hashes this space has
+     * recorded. Throws if a class definition has changed. Records
+     * nothing: use this for every call that stores nothing (templates for
+     * read, take, notify, contents and the availability events) and for the
+     * early refusal of a write. A template naming a class the space has
+     * not seen is accepted and leaves no trace, so a client that only
+     * reads cannot fix a class hash in the space (CL-TURNSTILE-0003).
+     *
+     * @see #recordTypes
      */
-    private void typeCheck(EntryRep rep) throws UnmarshalException {
-	if (rep == null)
-	    return;
+    private void typeCheck(EntryRep... reps) throws UnmarshalException {
+	walkTypes(reps, false);
+    }
+
+    /**
+     * Check entries about to be stored, then remember their new classes.
+     * Call this where the write can no longer fail for another reason
+     * (after the transaction is known to be active, before the log
+     * record), and for each entry replayed from the log, so that only
+     * stored entries put a class hash in the registry.
+     *
+     * <p>All the entries are checked before any class is recorded, and
+     * the classes of earlier entries count against later ones, so a call
+     * that throws leaves <code>typeHashes</code> as it found it and a
+     * batch is recorded whole or not at all. (A refused batch used to
+     * leave the classes of its earlier entries behind, and a space then
+     * failed to restart with "Class mismatch"; CL-TURNSTILE-0003. The
+     * claim of 9447068b3 that a refused write changes nothing was false
+     * for <code>write(EntryRep[], ...)</code> until this.)
+     */
+    private void recordTypes(EntryRep... reps) throws UnmarshalException {
+	walkTypes(reps, true);
+    }
+
+    /**
+     * Check every class of every given rep, and if <code>record</code> is
+     * set and all of them pass, record the new ones.
+     *
+     * <p>The whole chain of every rep is checked before anything is
+     * recorded, so a call that throws leaves <code>typeHashes</code> as it
+     * found it. (Recording the leaf first let a refused write be accepted
+     * on retry, and a space then failed to restart with "Class mismatch";
+     * CL-TURNSTILE-0002.)
+     *
+     * <p>Every class in the chain is checked, including the classes above
+     * one whose hash matches. An honest client's class hash covers its
+     * superclasses, but the superclass names and hashes are the client's
+     * own and nothing ties them to the leaf hash. While a match ended the
+     * walk, a rep with a known leaf (or a known first superclass) was
+     * stored with whatever it carried above the match; the replay of the
+     * log at restart met those classes in another order and failed with
+     * "Class mismatch" (MEASURED 2026-12-13 at 9447068b3, the f2b tests
+     * of PoisonSuperclassesRestartTest). With every pair checked, each
+     * rep this server stores agrees with the one registry, so the stored
+     * reps agree with each other and replay in any order.
+     */
+    private void walkTypes(EntryRep[] reps, boolean record)
+	    throws UnmarshalException
+    {
+	// Both accessors copy their array: do it before taking the lock.
+	final String[][] superclasses = new String[reps.length][];
+	final long[][] hashes = new long[reps.length][];
+	for (int i = 0; i < reps.length; i++) {
+	    if (reps[i] == null)
+		continue;
+	    superclasses[i] = reps[i].superclasses();
+	    hashes[i] = reps[i].getHashes();
+	}
 
 	synchronized (typeHashes) {
- 	    // Check the leaf class. If this (or any superclass)
-	    // check returns a match (checkClass() == true) we can
-	    // exit since each class hash covers its superclasses.
-	    //
-	    if (checkClass(rep.classFor(), rep.getHash()))
-		return;
-
-	    // Check superclasses
-	    String[] superclasses = rep.superclasses();
-	    long[] hashes = rep.getHashes();
-	    for (int i = 0; i < superclasses.length; i++) {
-		if (checkClass(superclasses[i], hashes[i]))
-		    return;
+	    // New classes are collected, not yet recorded. One map for all
+	    // the reps, so two reps that disagree about a new class are
+	    // refused.
+	    final Map<String,Long> unseen = new LinkedHashMap<String,Long>();
+	    for (int i = 0; i < reps.length; i++) {
+		if (reps[i] == null)
+		    continue;
+		checkClass(reps[i].classFor(), reps[i].getHash(), unseen);
+		for (int j = 0; j < superclasses[i].length; j++)
+		    checkClass(superclasses[i][j], hashes[i][j], unseen);
 	    }
+
+	    // Every check passed: remember the new classes, if asked to.
+	    if (record)
+		typeHashes.putAll(unseen);
 	}
     }
 
     /**
      * Compare the given hash with the hash stored for the given
-     * class name, if any. If there is a hash for the class name and
-     * it does not match, throw an exception. If it does match return
-     * true. Otherwise, record the new hash and class name and return
-     * false.
+     * class name, if any, or collected in <code>unseen</code> by this
+     * walk. If there is a hash for the class name and it does not match,
+     * throw an exception. If there is none, add the new class name and
+     * hash to <code>unseen</code> (not to <code>typeHashes</code>).
      */
-    private boolean checkClass(String className, long value)
-	throws UnmarshalException
+    private void checkClass(String className, long value,
+	    Map<String,Long> unseen) throws UnmarshalException
     {
-	Long hash = (Long)typeHashes.get(className);
+	Long hash = typeHashes.get(className);
+	if (hash == null)
+	    hash = unseen.get(className);
 
 	if (hash == null) {
-	    typeHashes.put(className, Long.valueOf(value));
-	    return false;	// new class
-	} else {
-	    if (hash.longValue() != value) {
-		final String msg = "Class mismatch: " + className;
-		final UnmarshalException ue = new UnmarshalException(msg);
-		opsLogger.log(Levels.FAILED, msg, ue);
-		throw ue;
-	    }
+	    unseen.put(className, Long.valueOf(value));
+	} else if (hash.longValue() != value) {
+	    final StringBuilder msg = new StringBuilder("Class mismatch: ");
+	    msg.append(className);
+	    final UnmarshalException ue =
+		new UnmarshalException(msg.toString());
+	    opsLogger.log(Levels.FAILED, msg.toString(), ue);
+	    throw ue;
 	}
-	return true;		// match
     }
 
     /**
@@ -1610,8 +1673,8 @@ public class OutriggerServerImpl
 
 	if (opsLogger.isLoggable(Level.FINER) && (tr != null)) {
 	    ServerTransaction str = serverTransaction(tr);
-	    opsLogger.log(Level.FINER, "OutriggerServerImpl: write under " +
-                "transaction [mgr:{0} id:{1}]",
+	    opsLogger.log(Level.FINER,
+		"OutriggerServerImpl: write under transaction [mgr:{0} id:{1}]",
 		new Object[]{str.mgr, Long.valueOf(str.id)});
 	}
 
@@ -1630,6 +1693,9 @@ public class OutriggerServerImpl
 	try {
 	    if (txn != null) 
 		txn.ensureActive();
+
+	    // The write will be stored: now its classes may be recorded.
+	    recordTypes(rep);
 
 	    // At this point nothing can go wrong, log this addition.
 	    if (log != null)
@@ -1671,20 +1737,23 @@ public class OutriggerServerImpl
 	    checkForNull(entries[i], "Can't write null entry");
 
 	    if (leaseTimes[i] < 0 && leaseTimes[i] != Lease.ANY) {
-		throw logAndThrowIllegalArg("Bad requested lease length:" +
-					    leaseTimes[i]);
+		final StringBuilder msg =
+		    new StringBuilder("Bad requested lease length:");
+		msg.append(leaseTimes[i]);
+		throw logAndThrowIllegalArg(msg.toString());
 	    }
 	}
 
+	// Early refusal of the whole batch, before any entry is touched.
+	typeCheck(entries);
 	for (int i=0; i<entries.length; i++) {
-	    typeCheck(entries[i]);
 	    entries[i].pickID();
 	}
 
 	if (opsLogger.isLoggable(Level.FINER) && (tr != null)) {
 	    ServerTransaction str = serverTransaction(tr);
-	    opsLogger.log(Level.FINER, "OutriggerServerImpl: write<multiple> " +
-			  "under transaction [mgr:{0} id:{1}]",
+	    opsLogger.log(Level.FINER,
+		"OutriggerServerImpl: write<multiple> under transaction [mgr:{0} id:{1}]",
 		new Object[]{str.mgr, Long.valueOf(str.id)});
 	}
 
@@ -1711,6 +1780,10 @@ public class OutriggerServerImpl
 	    if (txn != null) 
 		txn.ensureActive();
 
+	    // The batch will be stored: now its classes may be recorded,
+	    // all of them or none.
+	    recordTypes(entries);
+
 	    // At this point nothing can go wrong, log this addition.
 	    if (log != null)
 		log.writeOp(entries, (txn == null) ? null : txn.getId());
@@ -1734,9 +1807,11 @@ public class OutriggerServerImpl
 
 	final long[] rslt = new long[entries.length * 3];
 	for (int i=0; i<entries.length; i++) {
-	    rslt[i] = leaseData[i].duration;
-	    rslt[i+1] = entries[i].id().getMostSignificantBits();
-	    rslt[i+2] = entries[i].id().getLeastSignificantBits();
+	    // One (duration, id high, id low) triple per entry, as
+	    // SpaceProxy2.write(List, ...) reads it (CL-TURNSTILE-0007).
+	    rslt[3 * i] = leaseData[i].duration;
+	    rslt[3 * i + 1] = entries[i].id().getMostSignificantBits();
+	    rslt[3 * i + 2] = entries[i].id().getLeastSignificantBits();
 	}
 	return rslt;
     }
@@ -2167,10 +2242,18 @@ public class OutriggerServerImpl
 	    tmpl = EntryRep.matchAnyEntryRep();
 
 	/*
-	 * This entry may be a new type if the notification request
-	 * arrives before any entry of the type is written.
+	 * The template's class names are NOT added to the type tree. The tree
+	 * is read only to find the holders of stored entries (find, contents,
+	 * take of several, the setup of the admin iterator); a registration
+	 * is found by class name in
+	 * <code>templates</code>, and an entry adds its own names when it is
+	 * written (addWrittenRep). Adding them here let a client that may only
+	 * register for events grow the tree without bound, since nothing is
+	 * ever removed from it: MEASURED 2026-12-22 at 797cf098a (review5-fable
+	 * probe P2), 1000 registrations of 256 fresh names each, all cancelled,
+	 * left 256000 keys and took the median read(null) from 25 us to 83 ms.
+	 * The cap of RL-JGDMS-0377 bounds one chain, not the sum of them.
 	 */
-	types.addTypes(tmpl);
 
 	return tmpl;
     }
@@ -2877,30 +2960,22 @@ public class OutriggerServerImpl
 	String clazz, Txn txn, boolean takeIt, long now, FilterSet filters)
     {
 	final EntryHolder holder = contents.holderFor(clazz);
-	final String[] supertypes = holder.supertypes();
 
-	if (supertypes == null)
+	// An empty holder has no first entry, and nothing to query.
+	if (holder.supertypes() == null)
 	    return null;
 
-	final List<EntryRep> tmplsToCheck = new java.util.LinkedList<EntryRep>();	
-	for (int i=0; i<tmpls.length; i++) {
-	    final EntryRep tmpl = tmpls[i];
-	    final String tmplClass = tmpl.classFor();
-	    if (tmplClass.equals(clazz) || tmpl == EntryRep.matchAnyEntryRep()) {
-		tmplsToCheck.add(tmpl);
-	    } else {
-		for (int j=0; j<supertypes.length; j++) {
-		    if (tmplClass.equals(supertypes[j])) {
-			tmplsToCheck.add(tmpl);
-			break;
-		    }
-		}						
-	    }
-	}
-
-	return holder.continuingQuery(
-            tmplsToCheck.toArray(new EntryRep[tmplsToCheck.size()]),
-	    txn, takeIt, now, filters);
+	/* Every template is offered to the holder. EntryRep.matches refuses
+	 * a template whose class is not in the candidate's own chain
+	 * (RL-JGDMS-0376), so no template needs to be left out here for the
+	 * result to be right. The templates used to be chosen by the chain
+	 * of the holder's first entry; that chain is one writer's, and an
+	 * entry of the same class name whose chain differs from it was never
+	 * offered the templates of its own superclasses (MEASURED 2026-12-21
+	 * at 1f8bfa4ac, review4-fable probe P3: contents and take of several
+	 * templates found nothing).
+	 */
+	return holder.continuingQuery(tmpls.clone(), txn, takeIt, now, filters);
     }
 
 		
@@ -4360,7 +4435,7 @@ public class OutriggerServerImpl
 	/* Restore the type hash map, should never happen, but
 	 * will throw exception if we get a hash mismatch
 	 */
-	typeCheck(rep);
+	recordTypes(rep);
 
 	final EntryHolder holder = contents.holderFor(rep);
 	final EntryHandle handle = holder.newEntryHandle(rep, txn);
@@ -4420,6 +4495,17 @@ public class OutriggerServerImpl
 	for (int i=0; i<storedTemplates.length; i++) {
 	    final EntryRep templ = new EntryRep();
 	    storedTemplates[i].restore(templ);
+	    /* No typeCheck and no recordTypes here, on purpose. A registered
+	     * template is not a stored entry, and since templates stopped
+	     * recording (CL-TURNSTILE-0003) the log may hold a template that
+	     * disagrees with an entry written after it. MEASURED 2026-12-14
+	     * (snaplogstore: BackEnd.setupStore replays entries before registrations; one
+	     * build each; PoisonSuperclassesRestartTest
+	     * f3_registeredTemplateWithForgedHashesDoesNotStopTheRestart):
+	     * with either call added here the restart failed with "Error
+	     * recovering registrations" (Class mismatch), so a client that
+	     * may only register for events could stop the restart.
+	     */
 	    tmpls[i] = setupTmpl(templ);
 	}
 

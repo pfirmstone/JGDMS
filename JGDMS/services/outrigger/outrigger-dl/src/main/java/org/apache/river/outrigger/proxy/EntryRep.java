@@ -77,6 +77,24 @@ import net.jini.core.entry.SerialEntry;
 public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 
     /**
+     * The most classes the superclass chain of an entry or template may name; the unmarshal constructor
+     * refuses a longer one (RL-JGDMS-0377, operator 2026-12-21: "cap at 256"). The chain is client-supplied
+     * and the server walks every name of it for each rep it checks, stores or matches; the cap bounds that
+     * work for one rep. 256 is far above any real class hierarchy.
+     *
+     * <p>It does NOT bound the names one message or one client leaves in the server: one batch write of 2000
+     * reps of 256 names each was accepted and left 512000 names in the type tree and the hash registry
+     * (MEASURED 2026-12-22 at 797cf098a over the real JERI dispatch, review5-fable probe P5). The stream
+     * decodes the whole array before this check runs; that is bounded by the stream's input limit, not here.
+     *
+     * <p>A rep restored from the log is not checked: a log written before the cap may hold a longer chain, and
+     * refusing it would stop the space restarting. Such an entry stays in the space but no client can receive
+     * it, because this same constructor runs on the client: a read of it fails to unmarshal and a take removes
+     * it at the server and then fails (MEASURED 2026-12-22, review5-fable probe P3, 300 names).
+     */
+    public static final int MAX_SUPERCLASSES = 256;
+
+    /**
      * The canonical {@code EntryRepV2Body} DER bytes (wire + persistence form). Replaces the
      * v1 {@code MarshalledInstance[] values}.
      */
@@ -345,13 +363,30 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * then the failure of one codebase could make all entries inaccessible.
      * Each entry is usable insofar as the codebase under which it was
      * written is usable.
+     * <p>
+     * Nothing is shared unless <code>other</code> carries the same class
+     * name, class hash, superclass names and superclass hashes as this
+     * entry, so sharing saves memory and never changes what an entry says
+     * about its class. The chain is the writer's own and the server checks
+     * only its hashes, so two entries of one class name can carry different
+     * chains. MEASURED 2026-12-21 at 1f8bfa4ac (review4-fable probes P3,
+     * P3b, P4): while the first entry of a holder replaced the chain of
+     * every later one, one writer's first entry decided which superclass
+     * templates found the other writers' entries, and which other class's
+     * takers were handed them.
      * @param other object to share this entry's generic data with.
      */
     public synchronized void shareWith(EntryRep other) {
+	if (hash != other.hash
+	    || className == null || !className.equals(other.className)
+	    || !Arrays.equals(superclasses, other.superclasses)
+	    || !Arrays.equals(hashes, other.hashes))
+	{
+	    return;
+	}
 	className = other.className;
 	superclasses = other.superclasses;
 	hashes = other.hashes;
-	hash = other.hash;
     }
 
     /**
@@ -677,6 +712,10 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 	if (entrySchemaDigest == null) throw new InvalidObjectException("null entrySchemaDigest");
 	String[] superclasses = (String[]) arg.get("superclasses", null);
 	if (superclasses == null) throw new InvalidObjectException("null superclasses");
+	if (superclasses.length > MAX_SUPERCLASSES)
+	    throw new InvalidObjectException(message("superclasses.length (",
+	        superclasses.length, ") exceeds the cap of ", MAX_SUPERCLASSES,
+	        " (RL-JGDMS-0377)"));
 	/*
 	 * A null element is used as a class name by the server (a null key in its
 	 * holder lookup and type tree) and an honest client never sends one.
@@ -814,9 +853,22 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
     /**
      * Return <code>true</code> if the given rep is that ``match any''
      * <code>EntryRep</code>.
+     *
+     * <p>The class name is compared as well as {@code equals}, because
+     * {@code equals} alone (same class hash, same field slices) is also
+     * true of a template of any class that has no fields and extends
+     * {@code Object}: the legacy hash of such a class is the digest of
+     * nothing, which is the stand-in's hash. MEASURED 2026-12-21 at
+     * 1f8bfa4ac (EntryRepMatchesTest, fieldless Marker class: both hashes
+     * 957977401221134810, 0 fields): such a template was taken for
+     * match-any, so it skipped the class-version check of
+     * {@code matches} (RL-JGDMS-0376) and matched another version of its
+     * class. A stand-in recovered from the log is a copy, not the same
+     * object, so identity cannot be the test.
      */
     private static boolean isMatchAny(EntryRep rep) {
-	return matchAnyRep.equals(rep);
+	return matchAnyRep.className.equals(rep.className)
+	    && matchAnyRep.equals(rep);
     }
 
     /**
@@ -1240,12 +1292,15 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * stored slice. The {@code entrySchemaDigest} and schema table are OUTSIDE the compared
      * region (&sect;A.4.6) -- exactly as v1 compared {@code MarshalledInstance} payload bytes
      * while excluding schema/annotation.
+     * <p>The candidate must also carry the version of the template's class that the template names
+     * (see {@code isSameClassVersionAs}); a match-any template is exempt.
      * @param other object to check if it matches this objects template.
      * @return true if matches the template object this EntryRep represents.
      */
     public final boolean matches(EntryRep other) {
         synchronized (this){
             if (EntryRep.isMatchAny(this)) return true;
+            if (!isSameClassVersionAs(other)) return false;
 
             final byte[][] mine = sliceBytes;
             final boolean[] wild = absent;
@@ -1268,6 +1323,42 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
             }
         }
 	return true;	     // no mismatches, so must be OK
+    }
+
+    /**
+     * Whether {@code other} carries the version of this template's class that this template names
+     * (CL-TURNSTILE-0008, RL-JGDMS-0376). The server records no class hash for a template, so without
+     * this check a waiting take or read, or a registered notification, is handed an entry written with
+     * another version of the template's class whenever the field bytes agree, and the take removes an
+     * entry its client cannot use. If {@code other} is of this template's class the two class hashes
+     * must be equal. Otherwise this template's class must be one of {@code other}'s superclasses and
+     * its hash must equal the hash {@code other} carries at that position. A template whose class is
+     * not in {@code other}'s chain is refused. Callers do select such pairs: the type tree and a
+     * holder's entries are built from names the clients send, so a scan can offer a template to a
+     * candidate whose chain does not hold the template's class (review4-fable F6, probe P3 at
+     * 1f8bfa4ac). A pair that is not a type match is not a template match.
+     *
+     * <p>A match-any template is exempt and is answered before this is called.
+     *
+     * @param other the candidate entry
+     * @return true if {@code other} was written with this template's version of the template's class
+     */
+    private boolean isSameClassVersionAs(EntryRep other) {
+        final String templateClass = className;
+        if (templateClass.equals(other.className)) {
+            return hash == other.hash;
+        }
+        final String[] theirNames = other.superclasses;
+        final long[] theirHashes = other.hashes;
+        if (theirNames == null || theirHashes == null) {
+            return false;
+        }
+        for (int k = 0; k < theirNames.length; k++) {
+            if (templateClass.equals(theirNames[k])) {
+                return k < theirHashes.length && hash == theirHashes[k];
+            }
+        }
+        return false;
     }
 
     @Override
@@ -1383,7 +1474,24 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 	hashes       = (long[])in.readObject();
 	// Flag-day recovery guard: a non-v2 body is refused LOUDLY here (the codec rejects
 	// version != 2) -- recovery never silently skips a bad snapshot record.
-	if (body != null) {
+	if (body != null && body.length == 0
+	    && matchAnyRep.className.equals(className))
+	{
+	    /* The match-any stand-in, logged as the template of a registration
+	     * made with a null template. Its body is empty by construction
+	     * (makeMatchAny) and is not DER, so it is restored as it was made
+	     * and not decoded. MEASURED 2026-12-21 at 1f8bfa4ac (CL-TURNSTILE-0009;
+	     * review4-fable probe P5): decoding it failed with "Unexpected end of
+	     * DER input", and one notify(null, ...) registration stopped a
+	     * persistent space restarting ("Error recovering registrations").
+	     * Only this class name is excused: an empty body under any other
+	     * class name is still decoded, and still refused.
+	     */
+	    this.sliceBytes = new byte[0][];
+	    this.absent = new boolean[0];
+	    this.entryChainCache = null;
+	    this.decoded = null;
+	} else if (body != null) {
 	    EntryV2Codec.Decoded dec = codec().decode(body);
 	    this.sliceBytes = dec.sliceBytes;
 	    this.absent = dec.absent;

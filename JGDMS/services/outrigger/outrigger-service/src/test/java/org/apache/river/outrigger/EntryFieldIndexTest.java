@@ -103,11 +103,36 @@ public class EntryFieldIndexTest {
         assertNull(cs.candidates);
     }
 
+    /** No fields: such an entry is held by its holder but has nothing to be indexed under. */
+    public static class Fieldless implements Entry {
+        public Fieldless() {}
+    }
+
     @Test
-    public void emptyIndexAborts() throws Exception {
+    public void emptyIndexAbortsAConstrainedTemplate() throws Exception {
         EntryFieldIndex ix = new EntryFieldIndex();
-        // Nothing inserted: no entry can match anything, even a wildcard.
-        assertTrue(ix.candidates(tmpl(new Sub(null, null, null))).earlyAbort);
+        assertTrue(ix.candidates(tmpl(new Sub("x", null, null))).earlyAbort);
+    }
+
+    /**
+     * An empty index is not an empty holder: the holder of a fieldless class holds entries that are never
+     * indexed. An early abort here made a single read or take miss every stored fieldless entry
+     * (CL-TURNSTILE-0016); the wildcard must fall through to the holder's own scan.
+     */
+    @Test
+    public void emptyIndexScansForAWildcardTemplate() throws Exception {
+        EntryFieldIndex ix = new EntryFieldIndex();
+        ix.insert(handle(new Fieldless()));
+        EntryFieldIndex.CandidateSet fieldless = ix.candidates(tmpl(new Fieldless()));
+        assertFalse(fieldless.earlyAbort);
+        assertNull(fieldless.candidates);
+        EntryFieldIndex.CandidateSet matchAny = ix.candidates(EntryRep.matchAnyEntryRep());
+        assertFalse(matchAny.earlyAbort);
+        assertNull(matchAny.candidates);
+        // A wildcard template with fields must fall through too, not only the templates with none.
+        EntryFieldIndex.CandidateSet fielded = ix.candidates(tmpl(new Sub(null, null, null)));
+        assertFalse(fielded.earlyAbort);
+        assertNull(fielded.candidates);
     }
 
     @Test
