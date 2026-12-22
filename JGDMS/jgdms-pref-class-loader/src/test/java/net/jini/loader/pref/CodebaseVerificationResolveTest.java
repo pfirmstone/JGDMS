@@ -395,8 +395,8 @@ public class CodebaseVerificationResolveTest {
             // The class bytes are the verified A, and the platform's own read
             // for the digest is answered with B, so the class is refused.
             assertRefusedForItsDigest(loader, "p.Marker");
-            assertEquals("resolve()'s download, then one read by the platform for each of the two "
-                    + "attempts to define the class, and none by the loader", 3, server.gets("/app.jar"));
+            // resolve()'s download, then one platform read for each of the two attempts
+            assertEquals("and none by the loader", 3, server.gets("/app.jar"));
         } else {
             assertEquals("the loader serves the verified bytes, not a second download",
                     "A", origin(loader));

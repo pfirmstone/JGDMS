@@ -947,7 +947,8 @@ public class JarAnalyzerTest {
                         HASH, null)).deriveVerdictType());
 
         JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jar, HASH, null));
-        assertEquals("a class the loader defines was never analysed: " + report.getResults().keySet(),
+        assertEquals(new StringBuilder("a class the loader defines was never analysed: ")
+                        .append(report.getResults().keySet()).toString(),
                 VerdictType.NON_COMPLIANT, report.deriveVerdictType());
     }
 
@@ -991,7 +992,8 @@ public class JarAnalyzerTest {
 
         for (int order = 0; order < 2; order++) {
             JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jarOfClasses(entries), HASH, null));
-            assertEquals("another entry replaced the analysis of the blocking initialiser, order " + order,
+            assertEquals(new StringBuilder("another entry replaced the analysis of the blocking initialiser, order ")
+                            .append(order).toString(),
                     VerdictType.NON_COMPLIANT, report.deriveVerdictType());
             byte[] first = entries.remove("v/Victim.class");
             entries.put("v/Victim.class", first);
@@ -1243,11 +1245,11 @@ public class JarAnalyzerTest {
     /** Comments of both kinds the loader skips, and permissions with no network access.  Runtime tier: fast. */
     @Test
     public void testCommentsAndPermissionsWithoutNetworkAccess_areCompliant() throws Exception {
-        assertEquals(VerdictType.COMPLIANT, verdictWithList(
-                "// (java.net.SocketPermission \"*\" \"connect\")\n"
-                + "  # permission java.security.AllPermission;\n\n"
-                + "(java.lang.RuntimePermission \"accessClassInPackage.com.sun.proxy\" \"\")\n"
-                + "(org.apache.river.api.io.DeSerializationPermission \"ATOMIC\")\n"));
+        assertEquals(VerdictType.COMPLIANT, verdictWithList(new StringBuilder()
+                .append("// (java.net.SocketPermission \"*\" \"connect\")\n")
+                .append("  # permission java.security.AllPermission;\n\n")
+                .append("(java.lang.RuntimePermission \"accessClassInPackage.com.sun.proxy\" \"\")\n")
+                .append("(org.apache.river.api.io.DeSerializationPermission \"ATOMIC\")\n").toString()));
     }
 
     /**
@@ -1258,7 +1260,7 @@ public class JarAnalyzerTest {
     @Test
     public void testThePermissionListsOfThisSourceTree_areCompliant() throws Exception {
         File root = new File("../../../..").getCanonicalFile();
-        assertTrue("the root of the source tree: " + root, new File(root, "qa").isDirectory());
+        assertTrue(String.valueOf(root), new File(root, "qa").isDirectory());
         final List<Path> lists = new ArrayList<Path>();
         Files.walkFileTree(root.toPath(), new SimpleFileVisitor<Path>() {
             @Override
@@ -1276,7 +1278,7 @@ public class JarAnalyzerTest {
                 return FileVisitResult.CONTINUE;
             }
         });
-        assertTrue("lists found: " + lists, lists.size() >= 18);
+        assertTrue(String.valueOf(lists), lists.size() >= 18);
         for (Path list : lists) {
             String content = new String(Files.readAllBytes(list), StandardCharsets.UTF_8);
             assertEquals(list.toString(), VerdictType.COMPLIANT, verdictWithList(content));
