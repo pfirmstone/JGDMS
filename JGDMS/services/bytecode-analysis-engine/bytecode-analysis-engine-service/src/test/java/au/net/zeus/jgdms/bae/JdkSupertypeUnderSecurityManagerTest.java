@@ -29,6 +29,7 @@ import java.security.ProtectionDomain;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.river.api.net.PrivateJarCopy;
+import org.junit.Assume;
 import org.junit.Test;
 import au.net.zeus.jgdms.api.codebase.AnalysisRequest;
 import org.objectweb.asm.ClassWriter;
@@ -109,6 +110,14 @@ public class JdkSupertypeUnderSecurityManagerTest {
      */
     @Test
     public void eachListHoldsWhatItsBlockNeeds() throws Exception {
+        // Elsewhere an unlisted permission passes on to the callers; the cases above cover that.
+        boolean domainIdentity = true;
+        try {
+            Class.forName("java.security.DomainIdentity");
+        } catch (ClassNotFoundException stockJdk) {
+            domainIdentity = false;
+        }
+        Assume.assumeTrue("needs DirtyChai's loader-less domain for a limited block", domainIdentity);
         String output = ForkedJvm.run(Child.class.getName(), "lists");
         assertTrue(output, output.contains("CONTROL refused"));
         assertTrue(output, output.contains("JAR NON_COMPLIANT"));

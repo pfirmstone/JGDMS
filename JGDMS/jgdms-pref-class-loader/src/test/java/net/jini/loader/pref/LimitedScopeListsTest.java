@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.river.api.net.PrivateJarCopy;
+import org.junit.Assume;
 import org.junit.Test;
 
 import static org.junit.Assert.assertFalse;
@@ -44,6 +45,8 @@ import static org.junit.Assert.assertTrue;
  * nothing, so inside those blocks only the listed permissions count, as on a
  * stock JDK.  A wrong name in a list makes the copy or the loader fail, or (the
  * shutdown hook and the deletion, which only log) leaves a directory behind.
+ * Skipped on a JDK without that domain: there an unlisted permission passes on
+ * to the callers, and the other tests of this package cover the lists.
  *
  * <p>Runtime tier: moderate (one JVM start, a javac of four tiny sources).
  */
@@ -51,6 +54,7 @@ public class LimitedScopeListsTest {
 
     @Test
     public void eachListHoldsWhatItsBlockNeeds() throws Exception {
+        Assume.assumeTrue("needs DirtyChai's loader-less domain for a limited block", hasDomainIdentity());
         String output = VerifiedCopyUnderSecurityManagerTest.run(Child.class.getName(), "lists");
         assertTrue(output, output.contains("CONTROL refused"));
         assertTrue(output, output.contains(new StringBuilder(VerifiedCopyUnderSecurityManagerTest.LOADED)
@@ -70,6 +74,15 @@ public class LimitedScopeListsTest {
             }
         }
         assertTrue(output, closed == 1 && left == 1);
+    }
+
+    private static boolean hasDomainIdentity() {
+        try {
+            Class.forName("java.security.DomainIdentity");
+            return true;
+        } catch (ClassNotFoundException stockJdk) {
+            return false;
+        }
     }
 
     /** See {@link #eachListHoldsWhatItsBlockNeeds}. */

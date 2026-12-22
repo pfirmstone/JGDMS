@@ -698,7 +698,7 @@ public final class JarAnalysisReport {
         try {
             entry = AdvisoryPermissionParser.parseEntry(line);
         } catch (IllegalArgumentException unreadable) {
-            return "not a permission the class loader can read";
+            return "is not a permission the class loader can read";
         }
         return NETWORK_PERMISSIONS.contains(entry.getType())
                 ? "requests network access of its own" : null;

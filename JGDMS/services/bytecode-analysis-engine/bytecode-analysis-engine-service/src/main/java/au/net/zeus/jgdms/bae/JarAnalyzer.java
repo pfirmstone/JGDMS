@@ -344,7 +344,7 @@ final class JarAnalyzer {
             String reason = JarAnalysisReport.whyNotCompliant(line);
             if (reason != null) {
                 logger.log(Level.WARNING,
-                        "JAR {0} is not COMPLIANT: a PERMISSIONS.LIST line is {1}: {2}",
+                        "JAR {0} is not COMPLIANT: a PERMISSIONS.LIST line {1}: {2}",
                         new Object[]{contentHash, reason, printable(line)});
             }
         }
