@@ -19,6 +19,9 @@ package au.net.zeus.jgdms.der.stream;
 
 import au.net.zeus.jgdms.der.DerInputLimits;
 import au.net.zeus.jgdms.der.getarg.ResolutionContext;
+import net.jini.core.entry.Entry;
+import net.jini.core.lookup.ServiceID;
+import net.jini.core.lookup.ServiceItem;
 import org.apache.river.api.io.AtomicSerial;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -198,6 +201,17 @@ class AnyFieldStreamAdmissionTest {
             for (Carrier c : sent) {
                 assertEquals(c, in.readObject());
             }
+        }
+    }
+
+    /** The platform's own {@code Object}-typed serial fields, other than the two event sources. */
+    @Test
+    void serviceItemKeepsItsServiceThroughAnAdmittedStream() throws Exception {
+        ServiceItem sent = new ServiceItem(new ServiceID(1L, 2L), new Carrier(1, "the service"), new Entry[0]);
+        try (DerMarshalInputStream in = open(streamOf(sent))) {
+            ServiceItem got = (ServiceItem) in.readObject();
+            assertEquals(sent.serviceID, got.serviceID);
+            assertEquals(sent.service, got.service);
         }
     }
 

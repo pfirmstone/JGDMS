@@ -79,6 +79,16 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <!--
+          Test-only: ObjectFieldDerStreamRoundTripTest sends this module's Object-typed serial
+          fields through a DER object stream. No main source sees jgdms-der (release 25).
+        -->
+        <dependency>
+            <groupId>au.net.zeus.jgdms</groupId>
+            <artifactId>jgdms-der</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
