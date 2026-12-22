@@ -269,6 +269,20 @@ class RemoteEventAnySourceFieldTest {
                 new StringBuilder("got: ").append(ex).toString());
     }
 
+    /*
+     * The class-free decode (relay locator, filter projection) predates this field form and has no
+     * reading of it: it refuses rather than hand out undecoded Any bytes as a field value.
+     */
+    @Test
+    void classFreeDecode_stillRefusesAnAnyField() throws Exception {
+        SchemaChain.Result chain = SchemaGenerator.generateChain(RemoteEvent.class);
+        byte[] bytes = validEncoding();
+        au.net.zeus.jgdms.der.DerException ex = assertThrows(au.net.zeus.jgdms.der.DerException.class,
+                () -> ObjectCodec.decodeToFieldMap(chain, bytes));
+        assertTrue(messageChainContains(ex, "unsupported wire type: any"),
+                new StringBuilder("got: ").append(ex).toString());
+    }
+
     // -------------------------------------------------------------------------
     // Helpers: build a valid encoding, then splice a crafted TLV in place of the source field's
     // TLV (field index 0 in serialForm() order) inside RemoteEvent's private SEQUENCE, which is
