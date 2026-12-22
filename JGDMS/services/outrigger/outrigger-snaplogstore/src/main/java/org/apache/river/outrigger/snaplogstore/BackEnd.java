@@ -41,7 +41,6 @@ import java.util.Map;
 import java.util.Observable;
 import java.util.Observer;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
@@ -139,8 +138,8 @@ class BackEnd implements Observer {
      */
     private final ConsumerThread	consumer;
 
-    /** Max time to wait for the consumer thread to die on destroy */
-    private final static long WAIT_FOR_THREAD = 1 * TimeConstants.MINUTES;
+    /** How long destroy() waits for the consumer if maxLogCloseDelay is zero */
+    static final long WAIT_FOR_THREAD = 1 * TimeConstants.MINUTES;
 
     /** Logger for logging persistent store related information */
     private static final Logger logger = 
@@ -353,7 +352,10 @@ class BackEnd implements Observer {
 
 	volatile private boolean interrupted = false;
 
-	ConsumerThread() {}
+	/* Named: a warning that it did not finish gives the name. */
+	ConsumerThread() {
+	    super("LogStore snapshot writer");
+	}
 
 	public void run() {
 	    try {
@@ -415,35 +417,22 @@ class BackEnd implements Observer {
     }
 
     /**
-     * Stops the consumer and waits for it, at most WAIT_FOR_THREAD, for
-     * destroy(): the consumer reads the log files and writes the snapshot.
+     * Stops the consumer, which reads the log files and writes the snapshot,
+     * and waits for it.
      * <p>
-     * An interrupt does not shorten the wait; the thread stays interrupted.
-     * Returning at once from an interrupted thread reported a consumer that
-     * was only on its way out as still writing (seen 2026-12-23, 2 of 3 runs
-     * of destroyGivesUpOnARecordThatDoesNotFinish).
+     * An interrupt does not shorten the wait. Returning at once from an
+     * interrupted thread reported a consumer that was only on its way out as
+     * still writing (seen 2026-12-23, 2 of 3 runs of
+     * destroyGivesUpOnARecordThatDoesNotFinish).
      *
+     * @param maxWaitMillis how long to wait, see
+     *        {@link OutriggerServerImpl#joinWithinLimit}
      * @return false if the consumer was still running
      */
-    boolean stopConsumer() {
+    boolean stopConsumer(long maxWaitMillis) {
 	consumer.interrupt();
-	final long deadline =
-	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_FOR_THREAD);
-	boolean interrupted = false;
-	try {
-	    long left;
-	    while (consumer.isAlive()
-		   && (left = deadline - System.nanoTime()) > 0) {
-		try {
-		    TimeUnit.NANOSECONDS.timedJoin(consumer, left);
-		} catch (InterruptedException e) {
-		    interrupted = true;
-		}
-	    }
-	} finally {
-	    if (interrupted) Thread.currentThread().interrupt();
-	}
-	return !consumer.isAlive();
+	return OutriggerServerImpl.joinWithinLimit(logger, maxWaitMillis,
+						   consumer);
     }
 
     /**
@@ -458,40 +447,25 @@ class BackEnd implements Observer {
     }
 
     /**
-     * Stop the consumer and close the database.
-     */
-    void close() {
-	consumer.interrupt();
-	// Wait forever, can't close database until
-	// consumer stops (which during startup should
-	// not be long.
-	try {
-	    consumer.join();
-	} catch (InterruptedException e) {
-	    Thread.currentThread().interrupt();
-	}
-	closeSnapshot();
-    }
-
-    /**
-     * Stops the consumer and closes the database, for a destroy that keeps the
-     * snapshot. The wait for the consumer is stopConsumer()'s. close() waits
-     * without limit, and whatever holds up a log record for longer than its
-     * limit, a disk that has stopped for one, holds up a snapshot too.
+     * Stops the consumer and closes the database. The wait for the consumer is
+     * limited because the shutdown hook comes here, and whatever holds up a
+     * log record, a disk that has stopped for one, holds up a snapshot too.
      *
+     * @param maxWaitMillis how long to wait for the consumer
      * @return false if the consumer was still running. The snapshot is then
      *         left open: closing it under the consumer would fail the
      *         snapshot it is writing, and it closes the file itself when it
      *         has finished.
      */
-    boolean closeWithinLimit() {
-	if (!stopConsumer())
+    boolean closeWithinLimit(long maxWaitMillis) {
+	if (!stopConsumer(maxWaitMillis))
 	    return false;
 	closeSnapshot();
 	return true;
     }
 
-    private void closeSnapshot() {
+    /** Closes the snapshot file. Call only once the consumer has stopped. */
+    void closeSnapshot() {
 	if (snapshotFile != null) {
 	    try {
 		snapshotFile.close();

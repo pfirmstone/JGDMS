@@ -101,6 +101,7 @@ import java.util.Set;
 import java.util.Stack;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -251,10 +252,10 @@ public class OutriggerServerImpl
 
     /**
      * Reads the <code>maxLogCloseDelay</code> configuration entry: the longest
-     * time the snaplogstore waits for its log on close and destroy, and the
-     * longest the destroy thread waits for the thread that records lease
-     * expiries in that log. Here rather than in the store so that the two
-     * have one default and one range.
+     * time closing and destroying wait for the log, and for each thread, or
+     * set of threads stopped together, that may be waiting for it. The server
+     * and the snaplogstore both use it, so it is read here, with one default
+     * and one range.
      *
      * @param config the server's configuration
      * @return the delay in milliseconds, zero or more
@@ -268,6 +269,76 @@ public class OutriggerServerImpl
 	 */
 	return Config.getLongEntry(config, COMPONENT_NAME, "maxLogCloseDelay",
 				   30 * SECONDS, 0, Long.MAX_VALUE);
+    }
+
+    /**
+     * Waits for threads to finish, for at most <code>millis</code> for all of
+     * them together, not at all if that is zero. This is for a thread that has
+     * been told to stop but may be waiting for the log, or for a monitor held
+     * by a thread that is, which lasts as long as a record does not finish.
+     * Each thread still running when the time is up is logged at WARNING with
+     * its stack. An interrupt does not shorten the wait; the calling thread
+     * stays interrupted.
+     *
+     * @param logger where to report a thread that did not finish
+     * @param millis the limit, zero or more
+     * @param threads the threads; a null element is ignored
+     * @return false if one of the threads is still running
+     */
+    public static boolean joinWithinLimit(Logger logger, long millis,
+					  Thread... threads)
+    {
+	/* Only ever compared by subtraction, so a huge limit is safe. */
+	final long deadline =
+	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+	boolean interrupted = false;
+	boolean finished = true;
+	for (Thread t : threads) {
+	    if (t == null)
+		continue;
+	    long left;
+	    while (t.isAlive() && (left = deadline - System.nanoTime()) > 0) {
+		try {
+		    TimeUnit.NANOSECONDS.timedJoin(t, left);
+		} catch (InterruptedException e) {
+		    interrupted = true;
+		}
+	    }
+	    if (t.isAlive()) {
+		finished = false;
+		logStillRunning(logger, millis, t);
+	    }
+	}
+	if (interrupted)
+	    Thread.currentThread().interrupt();
+	return finished;
+    }
+
+    /**
+     * Logs at WARNING, with its stack, a thread that was waited for for
+     * <code>millis</code> and is still running. Logs nothing if that is zero,
+     * when nothing was waited for, or if <code>t</code> is null.
+     *
+     * @param logger where to report it
+     * @param millis how long it was waited for
+     * @param t the thread
+     */
+    public static void logStillRunning(Logger logger, long millis, Thread t) {
+	if (t == null || millis <= 0)
+	    return;
+	final Throwable stack = new Throwable(new StringBuilder()
+	    .append("stack of ").append(t.getName()).toString());
+	try {
+	    stack.setStackTrace(t.getStackTrace());
+	} catch (SecurityException e) {
+	    stack.setStackTrace(new StackTraceElement[0]);
+	}
+	logger.log(Level.WARNING, new StringBuilder()
+	    .append(t.getName())
+	    .append(" is still running after ")
+	    .append(millis)
+	    .append(" ms; not waiting for it any longer")
+	    .toString(), stack);
     }
 
     /**
@@ -552,8 +623,9 @@ public class OutriggerServerImpl
     private final long maxUnexportDelay;
 
     /**
-     * When destroying the space, how long to wait for the thread that writes
-     * lease expiries to the log, see {@link #maxLogCloseDelay(Configuration)}
+     * How long closing and destroying the space wait for the threads they
+     * stop, see {@link #maxLogCloseDelay(Configuration)}. Without limit for a
+     * space that is not persistent: it has no log to wait behind.
      */
     private final long maxLogCloseDelay;
 
@@ -779,7 +851,7 @@ public class OutriggerServerImpl
 
 			    if (txnMonitor != null) {
 				try {
-				    txnMonitor.destroy();
+				    txnMonitor.destroy(maxLogCloseDelay);
 				} catch (Throwable t) {
 				    // Ignore and go on
 				}
@@ -802,9 +874,7 @@ public class OutriggerServerImpl
 				}	       
 			    }
 
-			    unwindReaper(templateReaperThread);
-			    unwindReaper(entryReaperThread);
-			    unwindReaper(contentsQueryReaperThread);
+			    unwindReapers();
 
 			    // Close (but do not destroy) the store
 			    if (store != null) {
@@ -1013,7 +1083,7 @@ public class OutriggerServerImpl
 
         if (txnMonitor != null) {
             try {
-                txnMonitor.destroy();
+                txnMonitor.destroy(maxLogCloseDelay);
             } catch (Throwable t) {
                 // Ignore and go on
             }
@@ -1036,9 +1106,7 @@ public class OutriggerServerImpl
             }
         }
 
-        unwindReaper(templateReaperThread);
-        unwindReaper(entryReaperThread);
-        unwindReaper(contentsQueryReaperThread);
+        unwindReapers();
 
         // Close (but do not destroy) the store
         if (store != null) {
@@ -1421,7 +1489,9 @@ public class OutriggerServerImpl
             h.maxUnexportDelay = Config.getLongEntry(config, COMPONENT_NAME, 
                 "maxUnexportDelay", 2 * MINUTES, 0, Long.MAX_VALUE);
 
-            h.maxLogCloseDelay = maxLogCloseDelay(config);
+            /* A space that is not persistent has no log to wait behind. */
+            h.maxLogCloseDelay =
+                persistent ? maxLogCloseDelay(config) : Long.MAX_VALUE;
 
             h.unexportRetryDelay = Config.getLongEntry(config, COMPONENT_NAME,
                 "unexportRetryDelay", SECONDS, 1, Long.MAX_VALUE);
@@ -1477,14 +1547,23 @@ public class OutriggerServerImpl
             }
     }
 
-    /** Kill the given reaper as quickly and quietly */
-    private void unwindReaper(Reaper r) {
-	if (r == null)
-	    return;
-
+    /**
+     * Stops the reapers as quickly and quietly as may be, for a shutdown or a
+     * failed start. They are waited for no longer than
+     * <code>maxLogCloseDelay</code>: a reaper locks entries and watchers, and
+     * a lease renewal holds that lock while it writes to the log. The
+     * shutdown hook, which runs this, must end for the JVM to exit, and the
+     * thread that exits the JVM after a log I/O error holds the log.
+     */
+    private void unwindReapers() {
+	final Reaper[] reapers = { templateReaperThread, entryReaperThread,
+				   contentsQueryReaperThread };
 	try {
-	    r.kill();
-	    r.join();
+	    for (Reaper r : reapers) {
+		if (r != null)
+		    r.kill();
+	    }
+	    joinWithinLimit(lifecycleLogger, maxLogCloseDelay, reapers);
 	} catch (Throwable t) {
 	    // Ignore and go on
 	}
@@ -3992,7 +4071,7 @@ public class OutriggerServerImpl
 	    //
 	    try {
 		logDestroyPhase("destroying txnMonitor");
-	        txnMonitor.destroy();
+	        txnMonitor.destroy(maxLogCloseDelay);
 	    } catch (Exception t) {
 		logDestroyProblem("destroying txnMonitor", t);
     	    }
@@ -4016,30 +4095,20 @@ public class OutriggerServerImpl
 		expirationOpQueue.terminate();
 	    }
 
-	    try {
-		logDestroyPhase("joining operation journal");
-		operationJournal.join();
-	    } catch (InterruptedException ie) {
-		logDestroyProblem("joining operation journal", ie);
-		Thread.currentThread().interrupt();
-	    }
-	
-	    joinThread(operationJournal);
-	    joinThread(templateReaperThread);
-	    joinThread(entryReaperThread);
-	    joinThread(contentsQueryReaperThread);
-
-	    if (expirationOpQueue != null) {
-		/* Not without limit. That thread writes a lease expiry to the
-		 * log itself and waits for the log without limit, so behind a
-		 * record that does not finish it never ends, and this thread
-		 * would not get to the store, whose own wait for the log is
-		 * limited. The store refuses the expiry record once it has
-		 * stopped the log. What is waited for is a log writer, so the
-		 * limit is the one the store gives its log.
-		 */
-		joinThread(expirationOpQueue, maxLogCloseDelay);
-	    }
+	    /* Not without limit. Any of these may be waiting for the log: the
+	     * journal and the expiration queue write to it, and a reaper locks
+	     * entries and watchers that a lease renewal keeps locked while it
+	     * writes. Behind a record that does not finish they never end, and
+	     * this thread would not get to the store, whose own wait for the
+	     * log is limited. All have been told to stop, so one limit covers
+	     * them together. LogStore refuses the record of one still running
+	     * once it has stopped its log; the Store contract does not ask
+	     * that of other stores.
+	     */
+	    logDestroyPhase("joining operation journal, reapers and expiration op queue");
+	    joinWithinLimit(lifecycleLogger, maxLogCloseDelay, operationJournal,
+		templateReaperThread, entryReaperThread,
+		contentsQueryReaperThread, expirationOpQueue);
 
 	    if (store != null) {
 		try {
@@ -4085,36 +4154,6 @@ public class OutriggerServerImpl
     private void destroyReaper(Reaper r) {
 	logDestroyPhase(new StringBuilder().append("stopping ").append(r.getName()).toString());
 	r.kill();
-    }
-
-    /** Join a thread as part of a controlled tear-down */
-    private void joinThread(Thread t) {
-	try {
-	    logDestroyPhase(new StringBuilder().append("joining ").append(t.getName()).toString());
-	    t.join();
-	} catch (InterruptedException ie) {
-	    logDestroyProblem(new StringBuilder().append("joining ").append(t.getName()).toString(), ie);
-	    Thread.currentThread().interrupt();
-	}
-    }
-
-    /**
-     * Join a thread as part of a controlled tear-down, for at most
-     * <code>millis</code>; not at all if that is zero.
-     */
-    private void joinThread(Thread t, long millis) {
-	if (millis <= 0)
-	    return;
-	try {
-	    logDestroyPhase(new StringBuilder().append("joining ").append(t.getName()).toString());
-	    t.join(millis);
-	    if (t.isAlive())
-		lifecycleLogger.log(Level.INFO,
-		    "{0} is still running, continuing", t.getName());
-	} catch (InterruptedException ie) {
-	    logDestroyProblem(new StringBuilder().append("joining ").append(t.getName()).toString(), ie);
-	    Thread.currentThread().interrupt();
-	}
     }
 
     /** log exception encountered in destroy thread */

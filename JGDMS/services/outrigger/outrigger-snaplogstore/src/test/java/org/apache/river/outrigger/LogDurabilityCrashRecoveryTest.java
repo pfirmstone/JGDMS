@@ -32,7 +32,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -269,9 +271,14 @@ public class LogDurabilityCrashRecoveryTest {
     private final ExecutorService calls = Executors.newFixedThreadPool(CALLERS);
     /** Whether the last held operation returned ahead of the stalled record. */
     private boolean returnedEarly;
+    /** Set in the child JVM: the stalled record, released, exits it. */
+    private boolean exitFromTheStalledRecord;
+    /** Undoes what a test put in place, run after it. */
+    private final List<Runnable> undo = new ArrayList<Runnable>();
 
     @After
     public void stopServers() throws InterruptedException {
+        for (Runnable r : undo) r.run();
         if (stall != null) stall.release.countDown();
         stall = null;
         calls.shutdown();
@@ -337,6 +344,7 @@ public class LogDurabilityCrashRecoveryTest {
                 new Class<?>[] { StorableObject.class }, (proxy, method, args) -> {
             if (method.getName().equals("store")) {
                 s.await();
+                if (exitFromTheStalledRecord) System.exit(CHILD_EXIT);
                 if (!written) {
                     throw new UnsupportedOperationException("the stalled record is abandoned");
                 }
@@ -349,6 +357,42 @@ public class LogDurabilityCrashRecoveryTest {
         assertFalse("premise: a record behind the stalled one did not wait",
                 finishesWithin(s.behind, RETURN_WINDOW_MILLIS));
         return s;
+    }
+
+    /** Adds a handler to a logger, to be removed after the test. */
+    private void addHandler(Logger logger, Handler handler) {
+        final Level level = logger.getLevel();
+        logger.addHandler(handler);
+        undo.add(() -> {
+            logger.removeHandler(handler);
+            logger.setLevel(level);
+        });
+    }
+
+    /** What one logger says at WARNING, from here to the end of the test. */
+    private static final class Warnings extends Handler {
+        private final List<String> messages = Collections.synchronizedList(new ArrayList<String>());
+
+        public void publish(LogRecord r) {
+            if (r.getLevel() == Level.WARNING) messages.add(r.getMessage());
+        }
+        public void flush() {}
+        public void close() {}
+
+        void assertContains(String part) {
+            synchronized (messages) {
+                for (String message : messages) {
+                    if (message.contains(part)) return;
+                }
+                fail(text("no warning says \"", part, "\" among ", messages));
+            }
+        }
+    }
+
+    private Warnings warnings(String loggerName) {
+        final Warnings w = new Warnings();
+        addHandler(Logger.getLogger(loggerName), w);
+        return w;
     }
 
     /** Another transaction is being prepared and its manager is slow to serialise. */
@@ -801,8 +845,21 @@ public class LogDurabilityCrashRecoveryTest {
 
     /** What the call threw, or null. It has to finish within the time limit. */
     private static Throwable failureOf(Future<?> call) throws Exception {
+        return failureWithin(call, OTHER_CALLER_MILLIS);
+    }
+
+    /** Whether a call ends in time, by returning or by throwing. */
+    private static boolean finishesOrFails(Future<?> call, long millis) throws Exception {
         try {
-            await(call, OTHER_CALLER_MILLIS);
+            return finishesWithin(call, millis);
+        } catch (ExecutionException e) {
+            return true;
+        }
+    }
+
+    private static Throwable failureWithin(Future<?> call, long millis) throws Exception {
+        try {
+            await(call, millis);
             return null;
         } catch (ExecutionException e) {
             return e.getCause();
@@ -1003,15 +1060,30 @@ public class LogDurabilityCrashRecoveryTest {
     /**
      * Log files without their snapshot would recover as part of the space, so
      * while one cannot be deleted the snapshot stays, and the caller is told.
+     * Logs are deleted newest first, so the older ones stay with it: a gap
+     * among them would lose what a later take or commit depends on.
      */
     @Test
     public void destroyThatCannotDeleteALogSaysSoAndKeepsTheSnapshot() throws Exception {
         final File dir = spaceWithASnapshot();
         addUndeletable(dir, "LogStore.99");
+        final Set<String> logs = new HashSet<String>(named(dir, "LogStore."));
+        assertTrue(text("premise: no log older than the one added: ", logs), logs.size() > 1);
         final String message = refusalOfDestroy();
         assertTrue(message, message.contains("LogStore.99"));
-        assertEquals(Collections.singletonList("LogStore.99"), named(dir, "LogStore."));
+        assertEquals("a log older than the one that stays was deleted",
+                logs, new HashSet<String>(named(dir, "LogStore.")));
         assertFalse("the snapshot was deleted", named(dir, "Snapshot.").isEmpty());
+    }
+
+    /** What is not the store's keeps the directory, and destroy() says so. */
+    @Test
+    public void destroyThatLeavesTheDirectorySaysSo() throws Exception {
+        final File dir = spaceWithASnapshot();
+        assertTrue(new File(dir, "foreign").createNewFile());
+        final String message = refusalOfDestroy();
+        assertTrue(message, message.contains("foreign"));
+        assertEquals(Collections.singletonList("foreign"), Arrays.asList(dir.list()));
     }
 
     @Test
@@ -1022,6 +1094,231 @@ public class LogDurabilityCrashRecoveryTest {
         assertTrue(message, message.contains("Snapshot.99"));
         assertEquals(Collections.<String>emptyList(), named(dir, "LogStore."));
         assertEquals(Collections.singletonList("Snapshot.99"), named(dir, "Snapshot."));
+    }
+
+    // ---- threads that are behind a stalled record ----
+
+    /**
+     * A renewal keeps the entry locked while it waits for the log, and the
+     * entry reaper locks every entry. Returns with both waiting.
+     */
+    private Stall renewalAndReaperBehindAStalledRecord(PersistentOutriggerImpl server)
+            throws Exception {
+        final long[] w = server.write(new EntryRep(new Item("held")), null, Lease.FOREVER);
+        final Stall s = stallAnEarlierRecord(true);
+        final Future<?> renewal = calls.submit(
+                () -> server.renew(UuidFactory.create(w[1], w[2]), 60000L));
+        assertFalse("premise: the renewal did not wait",
+                finishesWithin(renewal, RETURN_WINDOW_MILLIS));
+        final String reaper = stacks("Entry Reaping Thread");
+        assertTrue(text("premise: the reaper is not waiting for the entry:", reaper),
+                reaper.contains("(BLOCKED)"));
+        return s;
+    }
+
+    /**
+     * The reaper is waited for no longer than the log: the destroy thread must
+     * still get to the store, and says which thread it left behind.
+     */
+    @Test
+    public void destroyThroughTheServerGivesUpWhileARenewalWaitsForTheLog() throws Exception {
+        final PersistentOutriggerImpl first =
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING);
+        final Stall s = renewalAndReaperBehindAStalledRecord(first);
+        final Warnings warnings = warnings(OutriggerServerImpl.lifecycleLoggerName);
+
+        final boolean gaveUp = storeGivesUpWhenTheServerIsDestroyed(first);
+        s.release.countDown();
+        assertTrue("the server's destroy waited for a reaper behind a renewal", gaveUp);
+        warnings.assertContains("Entry Reaping Thread is still running");
+    }
+
+    /**
+     * An I/O failure exits the JVM with the log held, and the shutdown hook
+     * waits for the reapers. The child JVM here does the same.
+     */
+    @Test
+    public void exitFromInsideARecordEndsTheJvmWhileARenewalWaits() throws Exception {
+        final File childTmp = tmp.newFolder("child");
+        final List<String> command = new ArrayList<String>();
+        command.add(new File(new File(System.getProperty("java.home"), "bin"), "java").getPath());
+        command.addAll(ManagementFactory.getRuntimeMXBean().getInputArguments());
+        command.add("-Djava.rmi.server.RMIClassLoaderSpi=default");
+        command.add(text("-Djava.io.tmpdir=", childTmp.getAbsolutePath()));
+        command.add("-cp");
+        command.add(System.getProperty("java.class.path"));
+        command.add(LogDurabilityCrashRecoveryTest.class.getName());
+        final File output = tmp.newFile();
+        final Process child = new ProcessBuilder(command)
+                .redirectErrorStream(true).redirectOutput(output).start();
+        final boolean exited = child.waitFor(90, TimeUnit.SECONDS);
+        if (!exited) child.destroyForcibly();
+        final String said = new String(Files.readAllBytes(output.toPath()),
+                StandardCharsets.ISO_8859_1);
+        assertTrue(text("the child JVM did not end:\n", said), exited);
+        assertEquals(text("the child JVM did not exit from inside its record:\n", said),
+                CHILD_EXIT, child.exitValue());
+    }
+
+    /** What the child JVM exits with from inside a record. */
+    private static final int CHILD_EXIT = 3;
+    /** How long the child JVM has to end before it says where it is and halts. */
+    private static final long CHILD_HUNG_MILLIS = 30000;
+
+    /**
+     * The child of exitFromInsideARecordEndsTheJvmWhileARenewalWaits: a record
+     * that calls System.exit, as LogOutputFileImpl does on an I/O error, with a
+     * renewal and the entry reaper waiting behind it.
+     */
+    public static void main(String[] args) throws Exception {
+        final LogDurabilityCrashRecoveryTest t = new LogDurabilityCrashRecoveryTest();
+        t.tmp.create();
+        t.exitFromTheStalledRecord = true;
+        final Stall s = t.renewalAndReaperBehindAStalledRecord(
+                t.boot(t.tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING));
+        final Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(CHILD_HUNG_MILLIS);
+            } catch (InterruptedException e) {
+                return;
+            }
+            observed("the JVM has not ended; threads:", stacks(null));
+            Runtime.getRuntime().halt(99);
+        });
+        watchdog.setDaemon(true);
+        watchdog.start();
+        s.release.countDown();
+        // The exit ends this; without it, fail rather than return normally.
+        Thread.sleep(2 * CHILD_HUNG_MILLIS);
+        Runtime.getRuntime().halt(98);
+    }
+
+    // ---- a snapshot writer that does not finish ----
+
+    /** Log records to a file, so that a few writes give the writer a log to take up. */
+    private static final String ONE_RECORD_A_LOG = "    maxOps = 1;\n";
+
+    /**
+     * Holds the thread that writes snapshots as it takes up its next log, as a
+     * disk that has stopped would: an interrupt does not release it.
+     */
+    private Stall stallTheSnapshotWriter(PersistentOutriggerImpl server) throws Exception {
+        final Stall s = new Stall();
+        undo.add(s.release::countDown);
+        final Logger storeLogger = Logger.getLogger(OutriggerServerImpl.storeLoggerName);
+        addHandler(storeLogger, new Handler() {
+            public void publish(LogRecord r) {
+                // The snapshot writer says this as it takes up a log. So does the
+                // thread that starts a space, which is let through.
+                if (r.getMessage() == null || !r.getMessage().startsWith("processing")
+                        || !Thread.currentThread().getClass().getSimpleName()
+                                .equals("ConsumerThread")) return;
+                s.entered.countDown();
+                while (true) {
+                    try {
+                        s.release.await();
+                        return;
+                    } catch (InterruptedException ignored) {
+                        // a stopped disk does not answer an interrupt either
+                    }
+                }
+            }
+            public void flush() {}
+            public void close() {}
+        });
+        // Set after addHandler, which keeps the level to put back.
+        storeLogger.setLevel(Level.FINE);
+        // A write can come while the writer is busy, and it misses that log.
+        for (int i = 0; i < 100 && !s.entered.await(100, TimeUnit.MILLISECONDS); i++) {
+            server.write(new EntryRep(new Item("old")), null, Lease.FOREVER);
+        }
+        assertStalls("the snapshot writer did not stall", s);
+        return s;
+    }
+
+    /** The shutdown hook closes the store, so close() must not wait without limit. */
+    @Test
+    public void closeGivesUpOnASnapshotWriterThatDoesNotFinish() throws Exception {
+        final PersistentOutriggerImpl first =
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, ONE_RECORD_A_LOG);
+        stallTheSnapshotWriter(first);
+        final Warnings warnings = warnings(OutriggerServerImpl.storeLoggerName);
+
+        assertFinishes("close() waited for the snapshot writer", calls.submit(() -> {
+            lastStore.close();
+            return null;
+        }), OTHER_CALLER_MILLIS);
+        warnings.assertContains("LogStore snapshot writer is still running");
+    }
+
+    /** It would write the snapshot again, of a space that was destroyed. */
+    @Test
+    public void destroyDeletesNothingWhileTheSnapshotWriterRuns() throws Exception {
+        final File dir = tmp.newFolder("space");
+        final PersistentOutriggerImpl first =
+                boot(dir, SHORT_CLOSE_DELAY_MILLIS, ONE_RECORD_A_LOG);
+        stallTheSnapshotWriter(first);
+        final List<String> files = Arrays.asList(dir.list());
+
+        // Waited for past its limit, so that the files are what is judged.
+        final Throwable failure = failureWithin(calls.submit(() -> {
+            lastStore.destroy();
+            return null;
+        }), 90000);
+
+        final String[] now = dir.list();
+        final List<String> left = now == null
+                ? Collections.<String>emptyList() : Arrays.asList(now);
+        assertTrue(text("destroy() deleted part of the store, left ", left, " of ", files),
+                left.containsAll(files));
+        assertTrue(text("destroy() did not say the store is busy: ", failure),
+                failure instanceof IOException && failure.getMessage().contains("left intact"));
+        assertTrue("an entry was lost", present(boot(crashImage(dir)), "old"));
+    }
+
+    /** With a record stalled as well, the wait for the writer is still limited. */
+    @Test
+    public void destroyGivesUpWithARecordAndTheSnapshotWriterStalled() throws Exception {
+        final PersistentOutriggerImpl first =
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, ONE_RECORD_A_LOG);
+        final Stall writer = stallTheSnapshotWriter(first);
+        final Stall record = stallAnEarlierRecord(true);
+        final Warnings warnings = warnings(OutriggerServerImpl.storeLoggerName);
+        try {
+            final Future<?> destroy = calls.submit(() -> {
+                lastStore.destroy();
+                return null;
+            });
+            assertTrue("destroy() waited for the snapshot writer past its limit",
+                    finishesOrFails(destroy, OTHER_CALLER_MILLIS));
+            final Throwable failure = failureOf(destroy);
+            assertTrue(text("destroy() did not say the store is busy: ", failure),
+                    failure instanceof IOException);
+            warnings.assertContains("A snapshot is still being written");
+        } finally {
+            writer.release.countDown();
+            record.release.countDown();
+        }
+    }
+
+    /** A space that is not persistent has no log, so it does not read the delay. */
+    @Test
+    public void aTransientSpaceIgnoresTheLogCloseDelay() throws Exception {
+        final File f = tmp.newFile();
+        Files.write(f.toPath(), text(
+                "import org.apache.river.outrigger.PoisonSuperclassesRestartTest;\n",
+                "org.apache.river.outrigger {\n",
+                "    serverExporter = new PoisonSuperclassesRestartTest.ProxyExporter();\n",
+                "    initialLookupGroups = new String[]{};\n",
+                "    maxLogCloseDelay = -1L;\n",
+                "}\n").getBytes(StandardCharsets.UTF_8));
+        final TransientOutriggerImpl server =
+                new TransientOutriggerImpl(new String[] { f.getAbsolutePath() }, null);
+        try {
+            server.start();
+        } finally {
+            server.destroy();
+        }
     }
 
     // ---- a record that cannot be written ----

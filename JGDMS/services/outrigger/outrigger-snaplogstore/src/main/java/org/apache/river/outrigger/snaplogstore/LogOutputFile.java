@@ -73,7 +73,20 @@ public class LogOutputFile implements LogOps {
     /* Fair: callers are served in arrival order, so a busy space cannot
      * starve one of them.
      */
-    private final ReentrantLock lock = new ReentrantLock(true);
+    private final OwnedLock lock = new OwnedLock();
+
+    /** A fair lock that can say which thread has it, to report one that keeps it. */
+    private static final class OwnedLock extends ReentrantLock {
+	private static final long serialVersionUID = 1L;
+
+	OwnedLock() {
+	    super(true);
+	}
+
+	Thread holder() {
+	    return getOwner();
+	}
+    }
     /* Records are written with the permissions of the code that opened the
      * log, not with those of whichever thread calls: a remote call's, or the
      * transaction monitor's.
@@ -303,6 +316,8 @@ public class LogOutputFile implements LogOps {
      */
     boolean stopRecords() {
 	if (!lockWithinLimit()) {
+	    OutriggerServerImpl.logStillRunning(logger, lockWaitMillis,
+						lock.holder());
 	    closed = true;
 	    closeFileIfFree();
 	    return false;

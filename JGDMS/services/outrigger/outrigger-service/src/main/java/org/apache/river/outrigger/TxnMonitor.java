@@ -143,19 +143,22 @@ class TxnMonitor implements Runnable {
     }
     }
 
-    public void destroy() {
+    /**
+     * Stops the monitor and its thread.
+     *
+     * @param maxWaitMillis how long to wait for the thread, see
+     *        {@link OutriggerServerImpl#joinWithinLimit}
+     */
+    public void destroy(long maxWaitMillis) {
         taskManager.shutdown();
-	wakeupMgr.stop();	
+	wakeupMgr.stop();
         ourThread.interrupt();
 	synchronized (this) {
 	    notifyAll();
 	}
 
-        try {
-	    if (started) ourThread.join();
-	} catch(InterruptedException ie) {
-	    Thread.currentThread().interrupt(); // restore
-	}
+	if (started)
+	    OutriggerServerImpl.joinWithinLimit(logger, maxWaitMillis, ourThread);
     }
 
     /**

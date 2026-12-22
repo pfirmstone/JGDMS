@@ -206,7 +206,7 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
 	} catch (Throwable t) {
 	    // Don't let failure keep us from deleting the files we can
 	}
-	return super.destroy();
+	return super.destroyNewestFirst();
     }
 
     /**

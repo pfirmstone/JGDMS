@@ -205,6 +205,29 @@ class LogFile {
 
 	final List<File> files = new ArrayList<File>();
 	existingLogs(files);
+	return deleteRetrying(files);
+    }
+
+    /**
+     * As {@link #destroy}, but newest first, stopping at the first file that
+     * cannot be deleted, so that what is left is the oldest files with no gap
+     * among them. A snapshot and such a run of logs recover to a state the
+     * space was in. With a gap, a take or a commit can be recovered without the
+     * write or the prepare that it follows.
+     *
+     * @return the files that are still there, oldest to newest
+     */
+    List<File> destroyNewestFirst() {
+	final List<File> files = new ArrayList<File>();
+	existingLogs(files);
+	for (int i = files.size() - 1; i >= 0; i--) {
+	    if (!deleteRetrying(files.subList(i, i + 1)).isEmpty())
+		return new ArrayList<File>(files.subList(0, i + 1));
+	}
+	return new ArrayList<File>();
+    }
+
+    private static List<File> deleteRetrying(List<File> files) {
 	List<File> left = delete(files);
 	if (!left.isEmpty()) {
 	    pause(RETRY_DELETE_MILLIS);
