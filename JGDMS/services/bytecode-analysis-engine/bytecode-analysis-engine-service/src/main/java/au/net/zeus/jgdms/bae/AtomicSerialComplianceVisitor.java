@@ -836,7 +836,14 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      *     platform that installs a SecurityManager.  The lookup now runs in
      *     {@code doPrivileged}, so only this engine's own domain needs the
      *     permission, and a {@code SecurityException} is NOT caught: the
-     *     analysis fails and no verdict is issued.</li>
+     *     analysis fails and no verdict is issued.  The {@code doPrivileged}
+     *     lists {@code getClassLoader} alone (Opus review round 3): the jar
+     *     chooses the name, so a restricted package it names is for the
+     *     caller's right to decide, not for this engine to lend.  This holds
+     *     where a limited {@code doPrivileged} narrows.  It does not on
+     *     DirtyChai (measured 2026-12-23), where such a name is still looked up
+     *     with everything the policy grants this engine; nothing is
+     *     initialised either way.</li>
      * <li>The bootstrap loader does not define every JDK module:
      *     {@code java.sql}, {@code java.security.jgss}, {@code java.net.http}
      *     and others belong to the platform loader, so a subclass of
@@ -860,7 +867,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
                 Class<?> found = javaxName ? loadOrNull(binaryName, jdkLoader()) : null;
                 return found != null ? found : loadOrNull(binaryName, ENGINE_LOADER);
             }
-        });
+        }, null, new RuntimePermission("getClassLoader"));
         return type != null
                 && !Enum.class.isAssignableFrom(type)
                 && java.io.Serializable.class.isAssignableFrom(type);

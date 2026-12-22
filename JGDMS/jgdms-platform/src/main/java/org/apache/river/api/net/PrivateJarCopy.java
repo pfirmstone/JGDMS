@@ -100,7 +100,10 @@ import java.util.logging.Logger;
  * permission on the temporary directory, and code the caller loads from the
  * jar is never given any.  Under a SecurityManager this class's own domain
  * needs {@code FilePermission} on {@code java.io.tmpdir} (write, read,
- * delete) and {@code PropertyPermission java.io.tmpdir read}.
+ * delete) and {@code PropertyPermission java.io.tmpdir read}.  The list of a
+ * limited {@code doPrivileged} narrows nothing on DirtyChai (measured
+ * 2026-12-23): there this class's domain keeps every permission the policy
+ * grants it, and the lists record what each operation needs.
  *
  * <p><b>Limits.</b>  The directory keeps other users out; a process of the
  * same user can still write the file in place, as it can write this JVM's

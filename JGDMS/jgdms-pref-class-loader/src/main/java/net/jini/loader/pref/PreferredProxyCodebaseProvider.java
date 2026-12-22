@@ -1213,7 +1213,9 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
     /**
      * Makes the private copy a verified jar is held in.  {@code doPrivileged}:
      * {@code RuntimePermission("createPrivateJarCopy")} is the provider's own,
-     * not that of the code whose unmarshalling led here.
+     * not that of the code whose unmarshalling led here.  Limited to that one
+     * permission: it is all the provider has to lend, since the copy does its
+     * file operations in its own domain.
      */
     private static PrivateJarCopy createVerifiedCopy(final byte[] jarBytes) throws IOException {
         try {
@@ -1222,7 +1224,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 public PrivateJarCopy run() throws IOException {
                     return PrivateJarCopy.create(jarBytes, "jgdms-verified-", true);
                 }
-            });
+            }, null, new RuntimePermission("createPrivateJarCopy"));
         } catch (PrivilegedActionException e) {
             throw (IOException) e.getException();
         }

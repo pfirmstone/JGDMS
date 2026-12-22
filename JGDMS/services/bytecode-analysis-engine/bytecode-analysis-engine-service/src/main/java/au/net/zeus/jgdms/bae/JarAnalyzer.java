@@ -456,7 +456,9 @@ final class JarAnalyzer {
     /**
      * Makes the private copy of the jar that is analysed.  {@code doPrivileged}:
      * {@code RuntimePermission("createPrivateJarCopy")} is the engine's own, not
-     * that of the code that asked for the analysis.
+     * that of the code that asked for the analysis.  Limited to that one
+     * permission, which is all the engine has to lend: the copy does its file
+     * operations in its own domain.
      */
     private static PrivateJarCopy createCopy(final byte[] jarBytes) throws IOException {
         try {
@@ -465,7 +467,7 @@ final class JarAnalyzer {
                 public PrivateJarCopy run() throws IOException {
                     return PrivateJarCopy.create(jarBytes, "jgdms-bae-", false);
                 }
-            });
+            }, null, new RuntimePermission("createPrivateJarCopy"));
         } catch (PrivilegedActionException e) {
             throw (IOException) e.getException();
         }

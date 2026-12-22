@@ -17,9 +17,14 @@
  */
 package net.jini.loader.pref;
 
+import au.net.zeus.jgdms.api.codebase.VerdictRegistry;
 import au.net.zeus.jgdms.api.codebase.VerdictType;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.security.AccessControlContext;
+import java.security.Permissions;
+import java.security.PrivilegedAction;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -104,6 +110,47 @@ public class VerifiedCopyUnderSecurityManagerTest {
     }
 
     /**
+     * A caller that holds no permission at all gets its verified copy, and the
+     * provider's {@code doPrivileged} around it lends nothing but
+     * {@code RuntimePermission("createPrivateJarCopy")} on a JDK whose limited
+     * {@code doPrivileged} narrows.
+     *
+     * <p>DirtyChai's does not (measured 2026-12-23, JDK 27 build of 2026-09-15):
+     * it grants the listed permissions in addition to what the policy grants the
+     * caller, and hands no other check on to the frames below, listed or not.
+     * The child measures which kind it runs on, and the probe at the copy's own
+     * check must be refused exactly when the JDK narrows.  On a stock JDK with a
+     * SecurityManager an unlimited scope fails here; on DirtyChai this shows
+     * only that the list is enough for the copy to be made.
+     */
+    @Test
+    public void thePrivilegedScopeAroundTheCopyLendsNoMoreThanItLists() throws Exception {
+        String output = runChild("scope");
+        assertTrue(output, output.contains("CONTROL refused"));
+        assertTrue(output, output.contains("COPIED 1"));
+        assertTrue(output, output.contains(output.contains("NARROWS true") ? "PROBE refused" : "PROBE granted"));
+    }
+
+    /**
+     * Makes, at each check for {@code createPrivateJarCopy}, a second check for
+     * the probe permission with the same stack.
+     */
+    static final class ScopeProbe extends SecurityManager {
+        @Override
+        public void checkPermission(Permission permission) {
+            super.checkPermission(permission);
+            if (permission instanceof RuntimePermission && "createPrivateJarCopy".equals(permission.getName())) {
+                try {
+                    AccessController.checkPermission(new RuntimePermission("jgdms.test.probe"));
+                    System.out.println("PROBE granted");
+                } catch (SecurityException refused) {
+                    System.out.println("PROBE refused");
+                }
+            }
+        }
+    }
+
+    /**
      * Runs in its own JVM.  Everything that needs no permission check (the
      * fixtures, the loopback server) is built first; then a SecurityManager is
      * installed whose Policy grants every permission to every domain except
@@ -126,6 +173,9 @@ public class VerifiedCopyUnderSecurityManagerTest {
             final URL[] codebase = { new URL(server.url("/app.jar")) };
             String path = server.url("/app.jar");
 
+            if ("scope".equals(args[0])) {
+                scope(fixtures.registry(), codebase, path);
+            }
             final String testClasses = Child.class.getProtectionDomain().getCodeSource().getLocation().toString();
             Policy.setPolicy(new Policy() {
                 @Override
@@ -166,6 +216,58 @@ public class VerifiedCopyUnderSecurityManagerTest {
             });
             System.out.println(new StringBuilder(LOADED).append(origin).toString());
             System.exit(0);
+        }
+
+        /** Verifies the codebase for a caller that holds no permission; does not return. */
+        private static void scope(final VerdictRegistry registry, final URL[] codebase, final String path)
+                throws Exception {
+            // DirtyChai asks the Policy about every domain, one built with fixed
+            // permissions included, so the Policy is what has to refuse this one.
+            final ProtectionDomain holdsNothing = new ProtectionDomain(null, new Permissions());
+            Policy.setPolicy(new Policy() {
+                @Override
+                public boolean implies(ProtectionDomain domain, Permission permission) {
+                    return domain != holdsNothing;
+                }
+            });
+            System.setSecurityManager(new SecurityManager());
+            AccessControlContext nobody = new AccessControlContext(new ProtectionDomain[]{ holdsNothing });
+            AccessController.doPrivileged(new PrivilegedExceptionAction<Void>() {
+                @Override
+                public Void run() {
+                    System.out.println(refused("jgdms.test.probe") ? "CONTROL refused" : "CONTROL granted");
+                    // Does a list naming another permission hand this check on to the caller?
+                    AccessController.doPrivileged(new PrivilegedAction<Void>() {
+                        @Override
+                        public Void run() {
+                            System.out.println(new StringBuilder("NARROWS ")
+                                    .append(refused("jgdms.test.probe")).toString());
+                            return null;
+                        }
+                    }, null, new RuntimePermission("jgdms.test.other"));
+                    return null;
+                }
+            }, nobody);
+            System.setSecurityManager(new ScopeProbe());
+            PreferredProxyCodebaseProvider.VerifiedCodebase verified = AccessController.doPrivileged(
+                    new PrivilegedExceptionAction<PreferredProxyCodebaseProvider.VerifiedCodebase>() {
+                        @Override
+                        public PreferredProxyCodebaseProvider.VerifiedCodebase run() throws IOException {
+                            return PreferredProxyCodebaseProvider.verifyCodebase(registry, codebase, path);
+                        }
+                    }, nobody);
+            System.out.println(new StringBuilder("COPIED ").append(verified.jarFiles.size()).toString());
+            verified.discard();
+            System.exit(0);
+        }
+
+        private static boolean refused(String runtimePermission) {
+            try {
+                AccessController.checkPermission(new RuntimePermission(runtimePermission));
+                return false;
+            } catch (SecurityException expected) {
+                return true;
+            }
         }
     }
 }
