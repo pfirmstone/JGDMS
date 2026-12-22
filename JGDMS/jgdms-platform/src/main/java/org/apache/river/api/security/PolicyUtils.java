@@ -398,7 +398,7 @@ import org.apache.river.api.net.Uri;
                 } catch (Exception e) {
                     if ( e instanceof SecurityException ) throw (SecurityException) e;
                     // TODO: log error
-                    System.err.println("Error detecting system policy location: "+e);
+                    System.err.println(new StringBuilder("Error detecting system policy location: ").append(e));
                 }
             }
         }
@@ -421,7 +421,7 @@ import org.apache.river.api.net.Uri;
                 catch (Exception e) {
                     if ( e instanceof SecurityException ) throw (SecurityException) e;
                     // TODO: log error
-                    System.err.println("Error detecting security policy location: "+e);
+                    System.err.println(new StringBuilder("Error detecting security policy location: ").append(e));
                 }
             }
         }
