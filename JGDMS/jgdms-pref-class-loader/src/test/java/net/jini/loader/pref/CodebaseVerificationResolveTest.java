@@ -37,6 +37,7 @@ import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.CodeSource;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
@@ -389,8 +390,73 @@ public class CodebaseVerificationResolveTest {
 
         ClassLoader loader = loaderFor(url);
         assertNotNull("resolve() built a loader", loader);
-        assertEquals("the loader serves the verified bytes, not a second download",
-                "A", origin(loader));
+        if (platformDigestsCodeSources()) {
+            // The class bytes are the verified A, and the platform's own read
+            // for the digest is answered with B, so the class is refused.
+            assertRefusedForItsDigest(loader, "p.Marker");
+            assertEquals("resolve()'s download, then one read by the platform for each of the two "
+                    + "attempts to define the class, and none by the loader", 3, server.gets("/app.jar"));
+        } else {
+            assertEquals("the loader serves the verified bytes, not a second download",
+                    "A", origin(loader));
+            assertEquals(1, server.gets("/app.jar"));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Round 5 V3: the code source digest is of the verified bytes
+    // ------------------------------------------------------------------
+
+    private static boolean platformDigestsCodeSources() {
+        try {
+            Class.forName("java.security.DigestCodeSource");
+            return true;
+        } catch (ClassNotFoundException stockJdk) {
+            return false;
+        }
+    }
+
+    private static void assertRefusedForItsDigest(ClassLoader loader, String name) throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                Class<?> defined = loader.loadClass(name);
+                fail(new StringBuilder("defined under a digest of another jar: ").append(defined).toString());
+            } catch (IllegalStateException refused) {
+                assertTrue(refused.getMessage(), refused.getMessage().contains("digest"));
+            }
+        }
+    }
+
+    /**
+     * On DirtyChai the protection domain's digest is computed from a second read
+     * of the URL, and policy grants key on it.  A server that answers that read
+     * with a jar the client trusts gave the verified jar's class that jar's
+     * grants (measured 2026-12-23).  The class is refused, whichever way the
+     * second answer differs; an honest server's class carries the digest of the
+     * verified bytes.
+     */
+    @Test
+    public void aClassIsNotDefinedUnderTheDigestOfAnotherJar() throws Exception {
+        Assume.assumeTrue("needs DigestCodeSource", platformDigestsCodeSources());
+        byte[] jarA = jar("a", null, null);
+        byte[] jarB = jar("b", null, null);
+        verdicts.put(sha256(jarA), VerdictType.COMPLIANT);
+
+        server.serve("/swapped.jar", jarA, jarB);
+        String url = server.url("/swapped.jar");
+        resolve(url);
+        assertRefusedForItsDigest(loaderFor(url), "p.Marker");
+
+        server.serve("/honest.jar", jarA);
+        url = server.url("/honest.jar");
+        resolve(url);
+        CodeSource source = loaderFor(url).loadClass("p.Marker").getProtectionDomain().getCodeSource();
+        byte[] digest = (byte[]) source.getClass().getMethod("getDigest").invoke(source);
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) {
+            hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        assertEquals(sha256(jarA), hex.toString());
     }
 
     // ------------------------------------------------------------------
@@ -444,11 +510,14 @@ public class CodebaseVerificationResolveTest {
     public void resourcesAreServedFromTheVerifiedCopy() throws Exception {
         byte[] app = jarWithResources("a", "verified", "second");
         byte[] swapped = jarWithResources("b", "SWAPPED", "SWAPPED");
-        server.serve("/app.jar", app, swapped);
+        server.serve("/app.jar", app);
         verdicts.put(sha256(app), VerdictType.COMPLIANT);
         String url = server.url("/app.jar");
         resolve(url);
         ClassLoader loader = loaderFor(url);
+        assertEquals("A", origin(loader));
+        // From here every request is answered with the other jar, and counted again from none.
+        server.serve("/app.jar", swapped);
 
         URL resource = loader.getResource("r.txt");
         assertEquals(new StringBuilder("jar:").append(url).append("!/r.txt").toString(), resource.toString());
@@ -469,9 +538,9 @@ public class CodebaseVerificationResolveTest {
         assertEquals("r.txt", connection.getEntryName());
         assertEquals("verified".length(), connection.getContentLength());
         connection.getJarFile().close();
-        assertEquals("one download for all of it", 1, server.gets("/app.jar"));
+        assertEquals("not one download for any of it", 0, server.gets("/app.jar"));
         assertEquals("a caller closing the jar it was given does not close it for the loader",
-                "A", origin(loader));
+                "second", text(loader.getResourceAsStream("d/r 2.txt")));
         assertEquals("verified", text(resource.openStream()));
 
         ((PreferredClassLoader) loader).close();

@@ -42,6 +42,7 @@ import java.security.AccessControlContext;
 import java.security.AccessControlException;
 import java.security.AccessController;
 import java.security.CodeSource;
+import java.security.MessageDigest;
 import java.security.Permission;
 import java.security.PermissionCollection;
 import java.security.Permissions;
@@ -1628,6 +1629,9 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      **/
     @Override
     protected PermissionCollection getPermissions(CodeSource codeSource) {
+	if (verifiedJars != null) {
+	    checkDigestIsOfTheVerifiedBytes(codeSource);
+	}
 	if (requireDlPerm) {
 	    SecurityManager sm = System.getSecurityManager();
 	    if (sm != null) {
@@ -1643,6 +1647,70 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	}
 	
   	return super.getPermissions(codeSource);
+    }
+
+    /**
+     * Refuses the class being defined if the platform's code source carries a
+     * digest of other bytes than were verified.  DirtyChai's
+     * {@code SecureClassLoader} computes the digest of a
+     * {@code DigestCodeSource} from its own read of the URL, after this loader
+     * has read the class from the verified copy; a codebase server that answers
+     * that read with another jar had the class run with the digest grants of
+     * that jar (measured 2026-12-23).  It asks for the permissions of the
+     * {@code DigestCodeSource} before it defines the class, which is where the
+     * class can still be refused.  On a JDK without
+     * {@code DigestCodeSource} there is no digest and nothing to check.
+     *
+     * <p>The exception is not a {@code SecurityException}: without a security
+     * manager that {@code SecureClassLoader} catches one and defines the class.
+     *
+     * @throws IllegalStateException if the digest is not that of the verified
+     *         jar at the code source's location
+     */
+    private void checkDigestIsOfTheVerifiedBytes(CodeSource codeSource) {
+	if (!"java.security.DigestCodeSource".equals(codeSource.getClass().getName())) {
+	    return;
+	}
+	Object algorithm;
+	byte[] digest;
+	try {
+	    Class<?> type = codeSource.getClass();
+	    algorithm = type.getMethod("getDigestAlgorithm").invoke(codeSource);
+	    digest = (byte[]) type.getMethod("getDigest").invoke(codeSource);
+	} catch (ReflectiveOperationException e) {
+	    throw new IllegalStateException(new StringBuilder("cannot read the digest of ")
+		    .append(codeSource.getLocation()).toString(), e);
+	}
+	PrivateJarCopy copy = verifiedCopyAt(codeSource.getLocation());
+	if (copy != null && "SHA-256".equalsIgnoreCase(String.valueOf(algorithm))
+		&& MessageDigest.isEqual(copy.sha256(), digest)) {
+	    return;
+	}
+	String refused = new StringBuilder("Class refused: the ").append(algorithm)
+		.append(" digest the platform computed for ").append(codeSource.getLocation())
+		.append(" is not that of the verified jar; the codebase server answered two reads differently")
+		.toString();
+	Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.SEVERE, refused);
+	throw new IllegalStateException(refused);
+    }
+
+    /** The verified copy of the jar at {@code location}, compared as RFC 3986 URIs, or {@code null}. */
+    private PrivateJarCopy verifiedCopyAt(URL location) {
+	if (location == null) {
+	    return null;
+	}
+	try {
+	    Uri wanted = Uri.urlToUri(location);
+	    for (Map.Entry<String, PrivateJarCopy> jar : verifiedJars.entrySet()) {
+		if (wanted.equals(Uri.urlToUri(new URL(jar.getKey())))) {
+		    return jar.getValue();
+		}
+	    }
+	} catch (URISyntaxException | MalformedURLException e) {
+	    Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.WARNING,
+		    "Cannot compare a code source location with the verified jars", e);
+	}
+	return null;
     }
 
     /**

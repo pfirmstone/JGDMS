@@ -209,6 +209,16 @@ public final class PrivateJarCopy implements Closeable {
         return jar;
     }
 
+    /**
+     * The SHA-256 of the bytes given to {@link #create}: what a caller verified,
+     * and what the copy was checked to hold.
+     *
+     * @return a new array of 32 bytes
+     */
+    public byte[] sha256() {
+        return state.verifiedHash.clone();
+    }
+
     /** The file of the copy, for diagnostics; do not reopen it. */
     public File file() {
         return state.file;
@@ -417,6 +427,8 @@ public final class PrivateJarCopy implements Closeable {
         final File file;
         final AtomicBoolean done = new AtomicBoolean();
         volatile HeldJarFile jar;
+        /** SHA-256 of the bytes this copy was made to hold. */
+        volatile byte[] verifiedHash;
         /** Set once this copy made the directory: nothing is deleted from a directory somebody else made. */
         volatile boolean dirCreated;
 
@@ -431,6 +443,7 @@ public final class PrivateJarCopy implements Closeable {
          */
         void write(byte[] expectedBytes, byte[] writtenBytes, boolean verifySignatures) throws IOException {
             byte[] expected = sha256(expectedBytes);
+            verifiedHash = expected;
             Path directory = dir.toPath();
             if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
                 FileAttribute<Set<PosixFilePermission>> ownerOnly =
