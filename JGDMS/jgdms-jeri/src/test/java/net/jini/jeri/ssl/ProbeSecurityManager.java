@@ -17,7 +17,6 @@
  */
 package net.jini.jeri.ssl;
 
-import java.security.AccessController;
 import java.security.Permission;
 
 /**
@@ -53,7 +52,7 @@ public final class ProbeSecurityManager extends SecurityManager {
         }
     }
 
-    private static void check(Permission p) {
+    private void check(Permission p) {
         if (p.getClass().getSimpleName().equals("DefineClassPermission")) {
             /*
              * DirtyChai's check for the hidden class of a lambda is of the
@@ -67,7 +66,12 @@ public final class ProbeSecurityManager extends SecurityManager {
             return;
         }
         TimeoutSchedulerProbe.demanded(p);
-        AccessController.checkPermission(p);
+        /*
+         * Not AccessController.checkPermission: since DirtyChai 6319217f6a0
+         * (#242) that calls the installed security manager, which is this one,
+         * and the re-entry guard would return without checking anything.
+         */
+        super.checkPermission(p);
     }
 
     @Override

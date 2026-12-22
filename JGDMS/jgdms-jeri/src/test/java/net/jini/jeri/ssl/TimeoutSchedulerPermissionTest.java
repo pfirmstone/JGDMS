@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import org.apache.river.jeri.internal.TimeoutScheduler;
 import org.junit.Assert;
 import org.junit.Assume;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 /**
@@ -68,6 +69,27 @@ public class TimeoutSchedulerPermissionTest {
         }
     }
 
+    /*
+     * Not on Windows: Microsoft Defender quarantines the compiled
+     * TimeoutSchedulerProbe as Exploit:Java/CVE-2012-0507 (2026-12-07 and
+     * 2026-12-12), because the probe defines classes in a domain that holds
+     * every permission, and the child then fails with NoClassDefFoundError,
+     * which says nothing about the scheduler.  The test runs on Linux.
+     */
+    @BeforeClass
+    public static void notOnWindows() {
+        Assume.assumeFalse("Defender quarantines the probe class on Windows",
+                           System.getProperty("os.name").startsWith("Windows"));
+    }
+
+    private static String text(Object... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (Object part : parts) {
+            sb.append(part);
+        }
+        return sb.toString();
+    }
+
     private static Path locationOf(Class<?> c) throws Exception {
         return Paths.get(c.getProtectionDomain().getCodeSource().getLocation().toURI());
     }
@@ -75,9 +97,9 @@ public class TimeoutSchedulerPermissionTest {
     /** Runs the scenario in a JVM of its own, with the permissions granted to jgdms-jeri's domain. */
     private static Outcome run(String... granted) throws Exception {
         Outcome outcome = run(60_000L, granted);
-        Assert.assertFalse("the scenario did not end: " + outcome.output, outcome.timedOut);
-        Assert.assertNotNull("no result: " + outcome.output, outcome.result);
-        Assume.assumeFalse("no security manager can be installed here: " + outcome.result,
+        Assert.assertFalse(text("the scenario did not end: ", outcome.output), outcome.timedOut);
+        Assert.assertNotNull(text("no result: ", outcome.output), outcome.result);
+        Assume.assumeFalse(text("no security manager can be installed here: ", outcome.result),
                            outcome.result.startsWith("UNSUPPORTED"));
         return outcome;
     }
@@ -89,8 +111,8 @@ public class TimeoutSchedulerPermissionTest {
             System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java")
             .toString());
         command.add("-cp");
-        command.add(locationOf(TimeoutScheduler.class) + File.pathSeparator
-                    + locationOf(TimeoutSchedulerProbe.class));
+        command.add(text(locationOf(TimeoutScheduler.class), File.pathSeparator,
+                         locationOf(TimeoutSchedulerProbe.class)));
         command.add(TimeoutSchedulerProbe.class.getName());
         command.addAll(Arrays.asList(granted));
         Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
@@ -152,8 +174,8 @@ public class TimeoutSchedulerPermissionTest {
         long t0 = System.nanoTime();
         Outcome outcome = run(3000L, "HANG");
         long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
-        Assert.assertTrue("gave up after " + ms + " ms", outcome.timedOut && ms < 15_000);
-        Assert.assertTrue("the child's line was read: " + outcome.output,
+        Assert.assertTrue(text("gave up after ", ms, " ms"), outcome.timedOut && ms < 15_000);
+        Assert.assertTrue(text("the child's line was read: ", outcome.output),
                           outcome.output.contains("alive"));
         Assert.assertTrue("and the child is gone", outcome.process.waitFor(10, TimeUnit.SECONDS));
         Assert.assertFalse(outcome.process.isAlive());
@@ -179,7 +201,7 @@ public class TimeoutSchedulerPermissionTest {
             String missing = fewer.remove(i);
             Outcome outcome = run(fewer.toArray(new String[0]));
             String name = missing.split("\\|")[1];
-            Assert.assertTrue("without " + missing + ": " + outcome.output,
+            Assert.assertTrue(text("without ", missing, ": ", outcome.output),
                 outcome.result.startsWith("FAILED")
                 && outcome.result.contains("access denied")
                 && outcome.result.contains(name));
