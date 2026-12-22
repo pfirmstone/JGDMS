@@ -1283,6 +1283,22 @@ public class JarAnalyzerTest {
         }
     }
 
+    /**
+     * Two entries declaring one class refuse the jar in either order.  The
+     * earlier test puts the benign one second; with "the first entry wins" that
+     * one passed, and a benign class file FIRST hid the one at the class's own
+     * path (Opus r4 S1).  Runtime tier: fast.
+     */
+    @Test
+    public void testDuplicateClass_theBenignEntryFirst_jarIsNotCompliant() throws Exception {
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("x/Decoy.class", bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "p/Evil",
+                "java/lang/Object", false));
+        entries.put("p/Evil.class", plainSerializableClassBytes("p/Evil"));
+        assertEquals(VerdictType.NON_COMPLIANT, analyzer.analyze(
+                new AnalysisRequest(jarOfClasses(entries), HASH, null)).deriveVerdictType());
+    }
+
     private static byte[] jarOfClasses(Map<String, byte[]> entries) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (JarOutputStream jos = new JarOutputStream(baos)) {

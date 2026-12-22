@@ -345,6 +345,34 @@ public class SupertypeResolutionTest {
         }
     }
 
+    /**
+     * A loader whose {@code ClassNotFoundException} is its own cause: the walk
+     * of the causes ends, and the type is not taken for absent (Fable r4 M2:
+     * without the cycle guard nothing failed).  Runtime tier: fast.
+     */
+    @Test(timeout = 10000)
+    public void aCyclicCauseChainEndsTheWalk() {
+        ClassLoader loader = new ClassLoader(null) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                throw new ClassNotFoundException(name) {
+                    private static final long serialVersionUID = 1L;
+
+                    @Override
+                    public synchronized Throwable getCause() {
+                        return this;
+                    }
+                };
+            }
+        };
+        try {
+            Class<?> answer = AtomicSerialComplianceVisitor.loadOrNull("fault.Cyclic", loader);
+            fail(new StringBuilder("taken for absent, answer: ").append(answer).toString());
+        } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException expected) {
+            // no answer
+        }
+    }
+
     /** A jar of one entry whose compressed data no inflater accepts. */
     private static byte[] jarWithAnEntryThatDoesNotInflate(String entryName) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

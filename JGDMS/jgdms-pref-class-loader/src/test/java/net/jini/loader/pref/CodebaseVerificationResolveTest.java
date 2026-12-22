@@ -63,6 +63,7 @@ import javax.tools.ToolProvider;
 import net.jini.export.CodebaseAccessor;
 import net.jini.io.MarshalledInstance;
 import net.jini.core.constraint.RemoteMethodControl;
+import org.apache.river.api.net.PrivateJarCopy;
 import org.apache.river.api.net.Uri;
 import org.apache.river.api.security.PermissionGrant;
 import org.apache.river.api.security.RevocablePolicy;
@@ -563,6 +564,108 @@ public class CodebaseVerificationResolveTest {
                 assertTrue(expected.getMessage(), expected.getMessage().contains(status.substring(0, 3)));
             }
             assertNull("no loader", loaderFor(server.url(path)));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Round 5 V7: behaviour that nothing failed for (surviving mutants of review round 4)
+    // ------------------------------------------------------------------
+
+    /**
+     * A jar of the search path for which there is no verified copy is refused,
+     * not downloaded: with the refusal replaced by the superclass's download,
+     * every test stayed green (Opus r4 S7, Fable r4 M12).
+     */
+    @Test
+    public void aJarWithNoVerifiedCopyIsNotDownloaded() throws Exception {
+        byte[] app = jar("a", null, null);
+        byte[] extra = jar("e", null, null);
+        server.serve("/app.jar", app);
+        server.serve("/extra.jar", extra);
+        final URL[] urls = { new URL(server.url("/app.jar")), new URL(server.url("/extra.jar")) };
+        final PrivateJarCopy copy = PrivateJarCopy.create(app, "jgdms-verified-", true);
+        PreferredClassLoader loader = new PreferredClassLoader(urls, getClass().getClassLoader(), null, false,
+                null, PreferredClassLoader.getLoaderAccessControlContext(urls), null,
+                Collections.singletonMap(urls[0].toExternalForm(), copy));
+        HELD.add(loader);
+        assertEquals("control: the jar with a copy is served", "A", origin(loader));
+        try {
+            Class<?> loaded = loader.loadClass("p2.Extra2");
+            fail(new StringBuilder("loaded from a jar with no verified copy: ").append(loaded).toString());
+        } catch (ClassNotFoundException expected) {
+            // refused
+        }
+        assertNull("nor its resources", loader.getResource("p2/Extra2.class"));
+        assertEquals("never downloaded", 0, server.gets("/extra.jar"));
+    }
+
+    /**
+     * The loser of the race for the loader cache saw INCONCLUSIVE: the cached
+     * loader, which another call verified COMPLIANT, is marked inconclusive
+     * (Fable r4 M11: not passing the mark on left every test green).
+     */
+    @Test
+    public void theLosersInconclusiveVerdictIsPassedOnToTheCachedLoader() throws Exception {
+        byte[] app = jar("a", null, null);
+        server.serve("/app.jar", app);
+        final String url = server.url("/app.jar");
+        final String hash = sha256(app);
+        final AtomicBoolean raced = new AtomicBoolean();
+        final CodebaseAccessor bootstrap = accessor(url);
+        final VerdictRegistry answering = registry();
+        VerdictRegistry racing = (VerdictRegistry) Proxy.newProxyInstance(
+                VerdictRegistry.class.getClassLoader(),
+                new Class<?>[]{ VerdictRegistry.class },
+                new InvocationHandler() {
+                    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                        if (!"getVerdictByHash".equals(method.getName())) {
+                            throw new UnsupportedOperationException(method.getName());
+                        }
+                        if (raced.compareAndSet(false, true)) {
+                            verdicts.put(hash, VerdictType.COMPLIANT);
+                            assertEquals("service", resolveWith(bootstrap));
+                            verdicts.put(hash, VerdictType.INCONCLUSIVE);
+                        }
+                        return answering.getVerdictByHash((String) args[0]);
+                    }
+                });
+        PreferredProxyCodebaseProvider.setInconclusiveStrictMode(false);
+        try {
+            VerdictRegistryHolder.set(racing);
+            assertEquals("service", resolveWith(bootstrap));
+            assertTrue("control: the other resolve() ran inside this one", raced.get());
+            Class<?> marker = loaderFor(url).loadClass("p.Marker");
+            assertEquals("not verified", verifiedCheck(marker, url));
+        } finally {
+            PreferredProxyCodebaseProvider.resetInconclusiveStrictMode();
+        }
+    }
+
+    /**
+     * A list entry over the size limit is not read, and a codebase whose
+     * preferred list cannot be read loads nothing (Fable r4 M27: with the limit
+     * removed every test stayed green).
+     */
+    @Test
+    public void anOversizedPreferredListInAVerifiedJarIsRefused() throws Exception {
+        byte[] line = "# padding padding padding padding padding padding padding padding\n"
+                .getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream list = new ByteArrayOutputStream();
+        list.write("PreferredResources-Version: 1.0\nPreferred: false\n".getBytes(StandardCharsets.UTF_8));
+        while (list.size() <= 4 * 1024 * 1024) {
+            list.write(line);
+        }
+        byte[] app = jarWithEntry("a", "META-INF/PREFERRED.LIST", list.toByteArray());
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+        resolve(url);
+        try {
+            Class<?> loaded = loaderFor(url).loadClass("p.Marker");
+            fail(new StringBuilder("loaded with a preferred list that was not read: ").append(loaded).toString());
+        } catch (ClassNotFoundException expected) {
+            assertTrue(String.valueOf(expected.getCause()),
+                    String.valueOf(expected.getCause()).contains("exceeds"));
         }
     }
 

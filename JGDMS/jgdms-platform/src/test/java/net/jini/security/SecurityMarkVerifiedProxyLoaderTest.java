@@ -51,6 +51,28 @@ public class SecurityMarkVerifiedProxyLoaderTest {
         assertTrue(output, output.contains("OK allowed"));
     }
 
+    /**
+     * A class with no class loader was marked by nobody, so it is not verified
+     * code (Fable r4 M22: letting it through left every test green).  No
+     * SecurityManager: the refusal is not a permission check.
+     */
+    @Test
+    public void aClassWithNoClassLoaderIsNotVerifiedCode() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new net.jini.security.policy.DynamicPolicyProvider(new Policy() { }));
+            Security.grant(String.class,
+                    new java.security.CodeSource[]{ new java.security.CodeSource(
+                            new java.net.URL("http://localhost/a.jar"), (java.security.cert.Certificate[]) null) },
+                    null, new Permission[]{ new RuntimePermission("codebase-test") });
+            org.junit.Assert.fail("a class with no loader was granted as verified code");
+        } catch (IllegalStateException refused) {
+            assertTrue(refused.getMessage(), refused.getMessage().contains("not verified"));
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
     /** Installs a SecurityManager whose Policy grants all but, in "deny" mode, the one permission. */
     public static final class Child {
         public static void main(String[] args) {
