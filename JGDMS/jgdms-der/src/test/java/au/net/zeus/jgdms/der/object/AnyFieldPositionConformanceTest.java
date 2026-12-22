@@ -23,6 +23,7 @@ import au.net.zeus.jgdms.der.DerWriter;
 import au.net.zeus.jgdms.der.Tag;
 import au.net.zeus.jgdms.der.object.fixtures.AnyFieldRecord;
 import au.net.zeus.jgdms.der.object.fixtures.Foo;
+import au.net.zeus.jgdms.der.object.fixtures.Status;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
 import au.net.zeus.jgdms.der.schema.SchemaGenerator;
@@ -30,7 +31,27 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.math.BigInteger;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.SequencedMap;
+import java.util.SequencedSet;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -144,6 +165,102 @@ class AnyFieldPositionConformanceTest {
         assertArrayEquals(sa, sb, "two independent encodes of an equal String must be byte-identical");
     }
 
+
+    // =========================================================================
+    // Fixed bytes: the field form written out by hand from X.690 and the Any tag registry, so that an
+    // encoder and decoder that agree with each other but not with the wire form cannot pass.
+    // =========================================================================
+
+    private static byte[] hex(String octets) {
+        return java.util.HexFormat.ofDelimiter(" ").parseHex(octets);
+    }
+
+    private static void assertFieldForm(String octets, Object value) throws Exception {
+        assertArrayEquals(hex(octets), encodeReal(value));
+        assertEquals(value, decodeReal(hex(octets)));
+    }
+
+    @Test
+    void theFieldFormIsTheseBytes() throws Exception {
+        // class SEQUENCE { [3] IMPLICIT INTEGER 42 }
+        assertFieldForm("30 03 83 01 2A", 42);
+        // class SEQUENCE { [8] IMPLICIT UTF8String "hi" }
+        assertFieldForm("30 04 88 02 68 69", "hi");
+        // class SEQUENCE { NULL }
+        assertFieldForm("30 02 05 00", null);
+        // class SEQUENCE { [31] EXPLICIT SEQUENCE OF { [3] 1 } }; tag 31 takes the high-tag-number form
+        assertFieldForm("30 08 BF 1F 05 30 03 83 01 01", List.of(1));
+    }
+
+    // =========================================================================
+    // What an Object field returns for a collection. Only the discipline and the map shape travel, and
+    // no declared collection type puts the rest back. See the table in AnyCodec's javadoc and in
+    // docs/der-type-model-and-element-rule.md section 8.4.
+    // =========================================================================
+
+    /** The narrowest interface a decoded container offers. */
+    private static Class<?> shapeOf(Object decoded) {
+        for (Class<?> shape : new Class<?>[] { SortedMap.class, SequencedMap.class, Map.class,
+                SortedSet.class, SequencedSet.class, Set.class, List.class }) {
+            if (shape.isInstance(decoded)) {
+                return shape;
+            }
+        }
+        return decoded.getClass();
+    }
+
+    private static void assertReadBack(Object written, Class<?> shape, boolean equal) throws Exception {
+        String what = new StringBuilder(written.getClass().getSimpleName()).append(' ').append(written).toString();
+        Object read = roundTripReal(written);
+        assertEquals(shape, shapeOf(read), what);
+        assertEquals(equal, written.equals(read), what);
+    }
+
+    @Test
+    void collectionsReadBackFromAnObjectField() throws Exception {
+        List<String> ab = List.of("a", "b");
+        assertReadBack(new ArrayList<>(ab), List.class, true);
+        assertReadBack(new LinkedList<>(ab), List.class, true);
+        assertReadBack(new ArrayDeque<>(ab), List.class, false); // ArrayDeque has identity equality
+
+        assertReadBack(new HashSet<>(ab), Set.class, true);
+        assertReadBack(new LinkedHashSet<>(ab), List.class, false);
+        assertReadBack(new TreeSet<>(ab), List.class, false);
+        assertReadBack(EnumSet.of(Status.ACTIVE, Status.CLOSED), List.class, false);
+
+        assertReadBack(new HashMap<>(Map.of("k", 1)), Map.class, true);
+        assertReadBack(new ConcurrentHashMap<>(Map.of("k", 1)), Map.class, true);
+        assertReadBack(new LinkedHashMap<>(Map.of("k", 1)), SequencedMap.class, true);
+        assertReadBack(new TreeMap<>(Map.of("k", 1)), SequencedMap.class, true); // not a SortedMap
+
+        assertReadBack(new ArrayList<>(), List.class, true);
+        assertReadBack(new HashSet<>(), Set.class, true);
+        assertReadBack(new LinkedHashSet<>(), List.class, false);
+        assertReadBack(new HashMap<>(), Set.class, false);
+        assertReadBack(new LinkedHashMap<>(), List.class, false);
+        assertReadBack(new TreeMap<>(), List.class, false);
+
+        assertReadBack(new PriorityQueue<>(ab), Set.class, false);
+        assertReadBack(new ConcurrentLinkedQueue<>(ab), Set.class, false);
+        assertReadBack(new LinkedBlockingQueue<>(ab), Set.class, false);
+    }
+
+    /**
+     * A multiset (a priority or concurrent queue) holding the same element twice is written and then
+     * refused: it travels under the tag a set does, and is read with the set's strictly ascending rule.
+     * A known defect, pinned so that a change to it is seen.
+     */
+    @Test
+    void aQueueWithADuplicateIsWrittenButRefusedOnDecode() throws Exception {
+        List<String> twice = List.of("a", "a");
+        for (Object queue : new Object[] { new PriorityQueue<>(twice), new ConcurrentLinkedQueue<>(twice),
+                new LinkedBlockingQueue<>(twice) }) {
+            byte[] written = encodeReal(queue);
+            IOException e = assertThrows(IOException.class, () -> decodeReal(written),
+                    queue.getClass().getSimpleName());
+            assertTrue(messageChainContains(e, "strictly ascending"), e::toString);
+        }
+    }
     // =========================================================================
     // Hand-built-schema helpers for the adversarial fence tests (direct TLV control),
     // mirroring AnyElementCodecTest's pattern at field (not element) position.

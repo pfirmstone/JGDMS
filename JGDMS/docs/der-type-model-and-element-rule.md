@@ -719,6 +719,30 @@ covering the four fences and E8/E9-style nested-generic cases. The `.asn1` `AnyE
 production and the STD-006 §-section text remain to be transcribed into the formal spec documents
 (a documentation-only follow-up, not a code gap).
 
+### 8.4 Which collections change type in an `Object` field (measured 2026-12-23)
+
+§8.2's "the container is coerced to the declared collection type" holds only where a collection type
+is declared. A field declared `Object` (and an `Object` element inside an `Any` collection) declares
+none. Only the ordering discipline and the map shape travel, so the reader gets an immutable
+`List`, `Set`, `Map` or `SequencedMap`:
+
+| Written | Read back as | Equals what was written |
+|---|---|---|
+| `ArrayList`, `LinkedList` | `List` | yes |
+| `ArrayDeque` | `List` | not meaningful (identity equality) |
+| `HashSet`, concurrent key set | `Set` | yes |
+| `LinkedHashSet`, `TreeSet`, `EnumSet` | `List` | **no** |
+| `HashMap`, `ConcurrentHashMap`, not empty | `Map` | yes |
+| `LinkedHashMap`, `TreeMap`, not empty | `SequencedMap` (never a `SortedMap`) | yes |
+| empty `HashMap` | `Set` | **no** |
+| empty `LinkedHashMap`, `TreeMap`, `LinkedHashSet` | `List` | **no** |
+| `PriorityQueue` or concurrent queue, no duplicate | `Set` | **no** |
+| the same holding a duplicate | written, then **refused on decode** | — |
+
+The last row is a defect, not a rule: a multiset travels under the `[30]` tag a set does and is read
+with the set's strictly-ascending check. `AnyFieldPositionConformanceTest` pins the table. A field
+that must keep its collection type has to declare it.
+
 ---
 
 ## 9. Summary for the board

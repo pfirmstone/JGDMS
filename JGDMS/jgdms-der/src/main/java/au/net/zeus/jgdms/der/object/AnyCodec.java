@@ -113,9 +113,9 @@ import net.jini.io.context.DeserializationCompletion;
  *       {@code > [31]}), or a context tag whose constructed/primitive form does not match its arm,
  *       is a decode error. The decoder never skips, never defaults, never continues.</li>
  *   <li><b>Canonical minimal tag encoding + deterministic value→category mapping.</b> The context
- *       tag MUST be in minimal DER tag encoding (all {@code Any} tags are {@code <= 31}, so all are
- *       single-octet low-tag-number form; a high-tag-number encoding of a low tag is rejected by
- *       {@link Tag#decode}). Every value maps to exactly one category tag on encode (a
+ *       tag MUST be in minimal DER tag encoding ({@code [0]}-{@code [30]} are a single octet and
+ *       {@code [31]} takes the two-octet high-tag-number form; a high-tag-number encoding of a lower
+ *       tag is rejected by {@link Tag#decode}). Every value maps to exactly one category tag on encode (a
  *       {@code String} is always {@code [8]}, an {@code int} always {@code [3]}, a canonicalise
  *       collection always {@code [30]}), so octet-sort and value-equality see one byte form per
  *       value.</li>
@@ -127,6 +127,27 @@ import net.jini.io.context.DeserializationCompletion;
  * {@link CollectionWireTypes#compareOctets}) by tag first, then by value within a category — a
  * total deterministic order, and category-grouping is a provable property of the leading tag. Two
  * {@code .equals} sets of {@code Any} elements therefore encode byte-identically.
+ *
+ * <h2>Which collections change type at an {@code Any} position</h2>
+ * <p>Only the ordering discipline and whether the body is a map travel; the class of the collection
+ * does not, and an {@code Object} field (or an {@code Object} element) declares nothing that would
+ * put it back. A reader gets an immutable {@code List}, {@code Set}, {@code Map} or
+ * {@code SequencedMap}:
+ * <pre>
+ *   written                                          read back as    equals what was written
+ *   ArrayList, LinkedList                            List            yes
+ *   ArrayDeque                                       List            (identity equality)
+ *   HashSet, concurrent key set                      Set             yes
+ *   LinkedHashSet, TreeSet, EnumSet                  List            no
+ *   HashMap, ConcurrentHashMap, not empty            Map             yes
+ *   LinkedHashMap, TreeMap, not empty                SequencedMap    yes (never a SortedMap)
+ *   empty HashMap                                    Set             no
+ *   empty LinkedHashMap, TreeMap, LinkedHashSet      List            no
+ *   PriorityQueue, concurrent queue, no duplicate    Set             no
+ *   the same holding a duplicate                     written, then REFUSED on decode (defect)
+ * </pre>
+ * {@code AnyFieldPositionConformanceTest} pins this table. A field that must keep its collection
+ * type has to declare it, which gives it a typed wire form instead of {@code any}.
  *
  * <p>This class is stateless and thread-safe.
  */
@@ -569,10 +590,11 @@ final class AnyCodec {
      * decodes to an empty {@code List}. An empty {@code Any} map, an empty {@code Any} set, and an
      * empty {@code Any} list are byte-identical on the wire for a given discipline (there is no
      * entry, key, or value to differ), so this resolution is a deterministic function of the tag,
-     * not a decode quirk. The distinction is immaterial: an empty map / set / list are equivalently
-     * empty, and the field's declared collection type coerces the container in Layer 2 (memo §8.2).
-     * A NON-empty {@code Any} map is detected structurally (its entries are universal
-     * {@code SEQUENCE}s) and round-trips as a {@code Map}.
+     * not a decode quirk. It is not harmless everywhere: where the receiving field declares a
+     * collection type, that type decides the container (memo §8.2), but an {@code Object} field
+     * declares none, so an empty map arrives as a {@code Set} or a {@code List} (see the class
+     * javadoc's table). A NON-empty {@code Any} map is detected structurally (its entries are
+     * universal {@code SEQUENCE}s) and round-trips as a {@code Map}.
      */
     private static boolean isMapShape(byte[] innerTlv, boolean canonicalise) throws DerException {
         DerReader outer = new DerReader(innerTlv);
