@@ -336,6 +336,13 @@ public class CodebaseVerificationResolveTest {
                 CodebaseVerificationResolveTest.class.getClassLoader(), null, context);
     }
 
+    /** As {@link #resolveWith(CodebaseAccessor)}, with the loader recorded in {@code capture}. */
+    private static Object resolveWith(CodebaseAccessor bootstrap, LoaderCapture capture) throws Exception {
+        Collection context = new ArrayList();
+        return new PreferredProxyCodebaseProvider().resolve(bootstrap, capture,
+                CodebaseVerificationResolveTest.class.getClassLoader(), null, context);
+    }
+
     /** The loader resolve() built for the codebase whose first URL is {@code firstUrl}. */
     private static ClassLoader loaderFor(String firstUrl) {
         for (ClassLoader loader : PreferredProxyCodebaseProvider.CACHE.values()) {
@@ -744,6 +751,68 @@ public class CodebaseVerificationResolveTest {
         Class<?> marker = loaderFor(url).loadClass("p.Marker");
         assertEquals("the cached loader was built with no verdict check",
                 "not verified", verifiedCheck(marker, url));
+    }
+
+    /**
+     * Two verifying resolve() calls build a loader for one codebase at once; the
+     * one that finds the other's loader already cached never uses its own, and
+     * removes its verified copy there and then.  Without that the copy stays
+     * until the unused loader happens to be collected (the mutant survived the
+     * round-3 tests, Opus review 2026-12-14).  The race is made deterministic as
+     * above, and the copies are counted as soon as the loser returns: a
+     * collection landing in between could hide a missing discard, never fail a
+     * correct one.
+     */
+    @Test
+    public void theLoserOfTheLoaderRaceRemovesItsVerifiedCopyAtOnce() throws Exception {
+        String savedTmp = System.getProperty("java.io.tmpdir");
+        File ownTmp = Files.createTempDirectory("jgdms-race-test-").toFile();
+        final LoaderCapture winner = new LoaderCapture();
+        final LoaderCapture loser = new LoaderCapture();
+        System.setProperty("java.io.tmpdir", ownTmp.getPath());
+        try {
+            byte[] app = jar("a", null, null);
+            server.serve("/app.jar", app);
+            String url = server.url("/app.jar");
+            verdicts.put(sha256(app), VerdictType.COMPLIANT);
+            final VerdictRegistry answering = registry();
+            final AtomicBoolean raced = new AtomicBoolean();
+            final CodebaseAccessor bootstrap = accessor(url);
+            VerdictRegistry racing = (VerdictRegistry) Proxy.newProxyInstance(
+                    VerdictRegistry.class.getClassLoader(),
+                    new Class<?>[]{ VerdictRegistry.class },
+                    new InvocationHandler() {
+                        public Object invoke(Object proxy, Method method, Object[] args)
+                                throws Throwable {
+                            if (!"getVerdictByHash".equals(method.getName())) {
+                                throw new UnsupportedOperationException(method.getName());
+                            }
+                            if (raced.compareAndSet(false, true)) {
+                                assertEquals("service", resolveWith(bootstrap, winner));
+                            }
+                            return answering.getVerdictByHash((String) args[0]);
+                        }
+                    });
+            VerdictRegistryHolder.set(racing);
+
+            assertEquals("service", resolveWith(bootstrap, loser));
+            List<File> copies = verifiedCopyEntries();
+
+            assertTrue("control: the second resolve() ran inside the first", raced.get());
+            assertEquals("control: both calls downloaded, so both made a verified copy",
+                    2, server.gets("/app.jar"));
+            assertTrue("control: the outer call was handed the loader the inner one built",
+                    winner.loader != null && winner.loader == loser.loader);
+            assertEquals(new StringBuilder("only the cached loader's copy is left: ").append(copies).toString(),
+                    1, copies.size());
+            assertEquals("the copy that is left is the cached loader's", "A", origin(winner.loader));
+        } finally {
+            if (winner.loader instanceof PreferredClassLoader) {
+                ((PreferredClassLoader) winner.loader).close();
+            }
+            System.setProperty("java.io.tmpdir", savedTmp);
+            ownTmp.delete();
+        }
     }
 
     /**
