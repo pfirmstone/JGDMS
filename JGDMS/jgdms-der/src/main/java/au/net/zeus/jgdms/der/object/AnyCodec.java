@@ -25,6 +25,7 @@ import au.net.zeus.jgdms.der.DerWriter;
 import au.net.zeus.jgdms.der.Tag;
 import au.net.zeus.jgdms.der.getarg.CollectionWireTypes;
 import au.net.zeus.jgdms.der.getarg.ResolutionContext;
+import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -35,11 +36,14 @@ import net.jini.io.context.DeserializationCompletion;
  * The STD-006 self-describing {@code Any} element form: a context-tagged CHOICE over the
  * closed-subset categories (design memo {@code docs/der-type-model-and-element-rule.md} §4).
  *
- * <p>The {@code Any} form is the element wire-type the element-derivation rule selects when — and
- * only when — a collection field's declared element type is genuinely unresolvable (a raw
- * collection, {@code Set<?>}, {@code Set<Object>}, {@code Set<? super X>}, or a type-variable
- * {@code Set<T>}; memo §3.4, edge cases E10–E14). It is NEVER the default and NEVER chosen for a
- * resolvable element type.
+ * <p>The {@code Any} form is the wire-type the element-derivation rule selects when — and only
+ * when — a declared type is genuinely unresolvable: at collection-ELEMENT position, a collection
+ * field's declared element type (a raw collection, {@code Set<?>}, {@code Set<Object>},
+ * {@code Set<? super X>}, or a type-variable {@code Set<T>}; memo §3.4, edge cases E10–E14); and,
+ * identically, at FIELD position, a serial field declared exactly {@code Object.class} (e.g.
+ * {@code net.jini.core.event.RemoteEvent.source}, inherited from {@code java.util.EventObject} —
+ * memo §2.1 exclusion 1, §3 "the rule is total"). It is NEVER the default and NEVER chosen for a
+ * resolvable type.
  *
  * <h2>CHOICE — the context tag IS the category discriminator (memo §4)</h2>
  * <p>There is no {@code SEQUENCE{tag,body}} wrapper and no {@code ENUMERATED} discriminator: the
@@ -110,9 +114,9 @@ import net.jini.io.context.DeserializationCompletion;
  *       {@code > [31]}), or a context tag whose constructed/primitive form does not match its arm,
  *       is a decode error. The decoder never skips, never defaults, never continues.</li>
  *   <li><b>Canonical minimal tag encoding + deterministic value→category mapping.</b> The context
- *       tag MUST be in minimal DER tag encoding (all {@code Any} tags are {@code <= 31}, so all are
- *       single-octet low-tag-number form; a high-tag-number encoding of a low tag is rejected by
- *       {@link Tag#decode}). Every value maps to exactly one category tag on encode (a
+ *       tag MUST be in minimal DER tag encoding ({@code [0]}-{@code [30]} are a single octet and
+ *       {@code [31]} takes the two-octet high-tag-number form; a high-tag-number encoding of a lower
+ *       tag is rejected by {@link Tag#decode}). Every value maps to exactly one category tag on encode (a
  *       {@code String} is always {@code [8]}, an {@code int} always {@code [3]}, a canonicalise
  *       collection always {@code [30]}), so octet-sort and value-equality see one byte form per
  *       value.</li>
@@ -125,6 +129,30 @@ import net.jini.io.context.DeserializationCompletion;
  * total deterministic order, and category-grouping is a provable property of the leading tag. Two
  * {@code .equals} sets of {@code Any} elements therefore encode byte-identically.
  *
+ * <h2>Which collections change type at an {@code Any} position</h2>
+ * <p>Only the ordering discipline and whether the body is a map travel; the class of the collection
+ * does not, and an {@code Object} field (or an {@code Object} element) declares nothing that would
+ * put it back. A reader gets an immutable {@code List}, {@code Set}, {@code Map} or
+ * {@code SequencedMap}:
+ * <pre>
+ *   written                                          read back as    equals what was written
+ *   ArrayList, LinkedList                            List            yes
+ *   ArrayDeque                                       List            (identity equality)
+ *   HashSet, concurrent key set                      Set             yes
+ *   LinkedHashSet, TreeSet, EnumSet                  List            no
+ *   HashMap, ConcurrentHashMap, not empty            Map             yes
+ *   LinkedHashMap, TreeMap, not empty                SequencedMap    yes (never a SortedMap)
+ *   empty HashMap                                    Set             no
+ *   empty LinkedHashMap, TreeMap, LinkedHashSet      List            no
+ *   any other Collection, no duplicate               Set             no
+ *   the same holding a duplicate                     written, then REFUSED on decode (defect)
+ * </pre>
+ * "Any other Collection" is one that is not a {@code List}, a {@code Set} or an {@code ArrayDeque}:
+ * a priority or concurrent queue, a map's {@code values()}, an unmodifiable or synchronized
+ * {@code Collection} view. A container that holds one with a duplicate is refused with it.
+ * {@code AnyFieldPositionConformanceTest} pins this table. A field that must keep its collection
+ * type has to declare it, which gives it a typed wire form instead of {@code any}.
+ *
  * <p>This class is stateless and thread-safe.
  */
 final class AnyCodec {
@@ -134,7 +162,7 @@ final class AnyCodec {
     }
 
     /** The element wire-type token that routes to the {@code Any} form (memo §3.4, §4). */
-    static final String ANY = "any";
+    static final String ANY = SchemaGenerator.ANY;
 
     // -------------------------------------------------------------------------
     // The Any tag REGISTRY (memo §4.5). The CHOICE context tags ARE the registry.
@@ -257,8 +285,13 @@ final class AnyCodec {
         // closed record: encode it exactly as a typed nested @AtomicSerial element, then wrap.
         // encodeNested throws fail-fast if the value is not a closed-subset object, so an
         // arbitrary Object graph / Serializable can never travel as Any (memo §2.1 exclusion).
+        // Fence (a), encode side: this level is counted as decode() counts it, or a record is written
+        // that decode() then refuses (measured 2026-12-23: mercury stored such an event and lost the
+        // ones after it). An enum constant is a leaf on both sides; any other value's record is read
+        // one level further down than the Any that holds it.
+        int next = requireDepth(depth, "atomicSerialObject");
         enc.begin(ctxConstructed(TAG_ATOMIC));
-        ObjectCodec.encodeNestedTo(value, fieldName, depth, enc);
+        ObjectCodec.encodeNestedTo(value, fieldName, value instanceof Enum<?> ? depth : next, enc);
         enc.end();
     }
 
@@ -315,6 +348,42 @@ final class AnyCodec {
                          DeserializationCompletion decodeUnit,
                          ResolutionContext resolution)
             throws DerException, IOException, ClassNotFoundException {
+        // No declared-type information at this call site (a collection/map element -- an Any
+        // collection's elements are themselves Any by construction, memo §4.4 -- so there is no
+        // narrower receiving slot type to thread). Admits at Object.class, preserving prior
+        // behaviour; see the security-review R2 F1 hardening note on the typed overload below.
+        return decode(reader, Object.class, depth, decodeUnit, resolution);
+    }
+
+    /**
+     * Type-threading variant of {@link #decode(DerReader, int, DeserializationCompletion,
+     * ResolutionContext)}: {@code expectedSupertype} is the receiving slot's <b>declared</b> Java
+     * type (e.g. {@code callerClass.getDeclaredField(name).getType()} for an {@code Any}-resolved
+     * field), threaded into the {@code atomicSerialObject [20]} arm's reconstruction gate exactly
+     * as the typed nested-{@code @AtomicSerial} decode path already threads it (security review R2
+     * F1 -- {@code ObjectCodec#decodeNested(byte[], Class, int, DeserializationCompletion,
+     * ResolutionContext)}). Pass {@code Object.class} when no declared type is known.
+     *
+     * <p><b>This bound is a gate.</b> The peer's transmitted schema chooses the wire type, so
+     * {@code any} can arrive for a field the receiver declares narrowly; {@code expectedSupertype}
+     * is then the only thing that stops a foreign class being constructed into it. It admits
+     * everything only where the declared type really is {@code Object}, as for every element of an
+     * {@code Any} collection. It does not bound the collection arms: their elements are built at
+     * {@code Object}, and a narrowly typed field's own typed read refuses the container afterwards.
+     *
+     * @param reader             positioned at the start of the {@code AnyElement} TLV
+     * @param expectedSupertype  the receiving slot's declared type (never {@code null})
+     * @param depth              current nesting depth (for the {@link ObjectCodec#MAX_NESTING} guard)
+     * @param decodeUnit         the per-decode-unit completion sink, or {@code null}
+     * @param resolution         the endpoint resolution context
+     * @return the decoded element value (may be {@code null} for the DER NULL sentinel)
+     * @throws DerException if the context tag is unregistered/reserved/mismatched, the value is
+     *                      not canonical for its tag, or the depth bound is exceeded
+     */
+    static Object decode(DerReader reader, Class<?> expectedSupertype, int depth,
+                         DeserializationCompletion decodeUnit,
+                         ResolutionContext resolution)
+            throws DerException, IOException, ClassNotFoundException {
         Tag tag = reader.peekTag();
 
         // Null sentinel: DER NULL (universal 0x05) -> null element.
@@ -329,8 +398,8 @@ final class AnyCodec {
         // Fence (c): every AnyElement MUST carry a CONTEXT-class tag. A UNIVERSAL/APPLICATION/
         // PRIVATE tag here is not an AnyElement -- hard reject, no fallback.
         if (tag.tagClass() != Tag.CLASS_CONTEXT) {
-            throw new DerException("AnyCodec.decode: expected a CONTEXT-class Any tag, got " + tag
-                    + " (fail-secure: an AnyElement is always context-tagged)");
+            throw new DerException(new StringBuilder("AnyCodec.decode: expected a CONTEXT-class Any tag, got ")
+                    .append(tag).append(" (fail-secure: an AnyElement is always context-tagged)").toString());
         }
 
         int n = tag.tagNumber();
@@ -340,8 +409,8 @@ final class AnyCodec {
         if (n <= TAG_BYTES) {
             // Fence (c): a scalar arm MUST be primitive. A constructed [0..9] is a mismatch.
             if (constructed) {
-                throw new DerException("AnyCodec.decode: scalar Any tag [" + n
-                        + "] must be primitive, got constructed (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: scalar Any tag [").append(n)
+                        .append("] must be primitive, got constructed (fail-secure)").toString());
             }
             DerReader.TlvHeader hdr = reader.readTlvHeader();
             byte[] content = reader.readRawContent(hdr.contentLength());
@@ -351,8 +420,8 @@ final class AnyCodec {
         // --- [20] EXPLICIT @AtomicSerial object ---
         if (n == TAG_ATOMIC) {
             if (!constructed) {
-                throw new DerException("AnyCodec.decode: atomicSerialObject Any tag [20] must be "
-                        + "constructed (EXPLICIT), got primitive (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: atomicSerialObject Any tag [20] must be ")
+                        .append("constructed (EXPLICIT), got primitive (fail-secure)").toString());
             }
             byte[] innerTlv = readExplicitInner(reader);
             // Fence (a): EVERY Any->atomicSerialObject step counts as one nesting level and is
@@ -361,14 +430,16 @@ final class AnyCodec {
             int next = requireDepth(depth, "atomicSerialObject");
             // Fence (b): reconstruct through the SAME decodeNested path -- the ATOMIC gate, the
             // endpoint ResolutionContext, and each class's check(GetArg) all run identically.
-            return ObjectCodec.decodeNested(innerTlv, next, decodeUnit, resolution);
+            // expectedSupertype is the admission bound: the peer chose this wire type, so for a
+            // narrowly declared field it is the only gate (see this method's javadoc).
+            return ObjectCodec.decodeNested(innerTlv, expectedSupertype, next, decodeUnit, resolution);
         }
 
         // --- [30]/[31] EXPLICIT collections ---
         if (n == TAG_CANONICAL_COLL || n == TAG_ORDERED_COLL) {
             if (!constructed) {
-                throw new DerException("AnyCodec.decode: collection Any tag [" + n + "] must be "
-                        + "constructed (EXPLICIT), got primitive (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: collection Any tag [").append(n)
+                        .append("] must be constructed (EXPLICIT), got primitive (fail-secure)").toString());
             }
             byte[] innerTlv = readExplicitInner(reader);
             // The inner SET OF (0x31) / SEQUENCE OF (0x30) outer tag survived the EXPLICIT wrap and
@@ -379,12 +450,12 @@ final class AnyCodec {
             boolean innerCanonical = Tag.SET.equals(innerTag);
             boolean innerOrdered   = Tag.SEQUENCE.equals(innerTag);
             if (n == TAG_CANONICAL_COLL && !innerCanonical) {
-                throw new DerException("AnyCodec.decode: canonicalCollection [30] inner tag must be "
-                        + "SET OF (0x31), got " + innerTag + " (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: canonicalCollection [30] inner tag must be ")
+                        .append("SET OF (0x31), got ").append(innerTag).append(" (fail-secure)").toString());
             }
             if (n == TAG_ORDERED_COLL && !innerOrdered) {
-                throw new DerException("AnyCodec.decode: orderedCollection [31] inner tag must be "
-                        + "SEQUENCE OF (0x30), got " + innerTag + " (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: orderedCollection [31] inner tag must be ")
+                        .append("SEQUENCE OF (0x30), got ").append(innerTag).append(" (fail-secure)").toString());
             }
             // Fence (a): EVERY Any->collection step counts as one nesting level and is bounded
             // BEFORE recursing -- an Any-of-collection-of-Any-of-... chain is attacker-controlled
@@ -399,9 +470,11 @@ final class AnyCodec {
         }
 
         // Fence (c): reserved gap ([10..19]/[21..29]) or any tag > [31] -> HARD REJECT.
-        throw new DerException("AnyCodec.decode: unregistered/reserved Any context tag [" + n
-                + "] (registry: [0..9] scalars, [20] object, [30]/[31] collections; "
-                + "[10..19]/[21..29] reserved, > [31] unassigned) -- fail-secure hard reject");
+        throw new DerException(new StringBuilder("AnyCodec.decode: unregistered/reserved Any context tag [")
+                .append(n)
+                .append("] (registry: [0..9] scalars, [20] object, [30]/[31] collections; ")
+                .append("[10..19]/[21..29] reserved, > [31] unassigned) -- fail-secure hard reject")
+                .toString());
     }
 
     /**
@@ -414,8 +487,9 @@ final class AnyCodec {
     private static int requireDepth(int depth, String what) throws DerException {
         int next = depth + 1;
         if (next > ObjectCodec.MAX_NESTING) {
-            throw new DerException("AnyCodec.decode: Any " + what + " nesting depth " + next
-                    + " exceeds MAX_NESTING (" + ObjectCodec.MAX_NESTING + ") -- fail-secure");
+            throw new DerException(new StringBuilder("AnyCodec: Any ").append(what)
+                    .append(" nesting depth ").append(next).append(" exceeds MAX_NESTING (")
+                    .append(ObjectCodec.MAX_NESTING).append(") -- fail-secure").toString());
         }
         return next;
     }
@@ -442,7 +516,8 @@ final class AnyCodec {
             case TAG_CHAR    -> { universalTag = Tag.INTEGER;      scalarWireType = "char"; }
             case TAG_STRING  -> { universalTag = Tag.UTF8STRING;   scalarWireType = "java.lang.String"; }
             case TAG_BYTES   -> { universalTag = Tag.OCTET_STRING; scalarWireType = "byte[]"; }
-            default -> throw new DerException("AnyCodec: not a scalar Any tag: [" + ctxTag + "]");
+            default -> throw new DerException(
+                    new StringBuilder("AnyCodec: not a scalar Any tag: [").append(ctxTag).append("]").toString());
         }
         // Rebuild the value's ordinary universal-tagged TLV and decode it with the SAME strict
         // scalar decoder used for declared-type scalar elements. ResolutionContext.NONE is fine:
@@ -453,7 +528,8 @@ final class AnyCodec {
         Object v = au.net.zeus.jgdms.der.getarg.DerFieldStore
                 .decodeScalarElement(r, scalarWireType, ResolutionContext.NONE);
         if (r.hasMore()) {
-            throw new DerException("AnyCodec: trailing bytes in scalar Any [" + ctxTag + "] content");
+            throw new DerException(new StringBuilder("AnyCodec: trailing bytes in scalar Any [")
+                    .append(ctxTag).append("] content").toString());
         }
         return v;
     }
@@ -472,8 +548,8 @@ final class AnyCodec {
         DerReader.TlvHeader innerHdr = ir.readTlvHeader();
         ir.readRawContent(innerHdr.contentLength());
         if (ir.hasMore()) {
-            throw new DerException("AnyCodec.decode: EXPLICIT Any wrapper has trailing bytes after "
-                    + "its single inner TLV (fail-secure)");
+            throw new DerException(new StringBuilder("AnyCodec.decode: EXPLICIT Any wrapper has trailing bytes after ")
+                    .append("its single inner TLV (fail-secure)").toString());
         }
         return inner;
     }
@@ -518,10 +594,11 @@ final class AnyCodec {
      * decodes to an empty {@code List}. An empty {@code Any} map, an empty {@code Any} set, and an
      * empty {@code Any} list are byte-identical on the wire for a given discipline (there is no
      * entry, key, or value to differ), so this resolution is a deterministic function of the tag,
-     * not a decode quirk. The distinction is immaterial: an empty map / set / list are equivalently
-     * empty, and the field's declared collection type coerces the container in Layer 2 (memo §8.2).
-     * A NON-empty {@code Any} map is detected structurally (its entries are universal
-     * {@code SEQUENCE}s) and round-trips as a {@code Map}.
+     * not a decode quirk. It is not harmless everywhere: where the receiving field declares a
+     * collection type, that type decides the container (memo §8.2), but an {@code Object} field
+     * declares none, so an empty map arrives as a {@code Set} or a {@code List} (see the class
+     * javadoc's table). A NON-empty {@code Any} map is detected structurally (its entries are
+     * universal {@code SEQUENCE}s) and round-trips as a {@code Map}.
      */
     private static boolean isMapShape(byte[] innerTlv, boolean canonicalise) throws DerException {
         DerReader outer = new DerReader(innerTlv);

@@ -18,6 +18,7 @@
 package au.net.zeus.jgdms.der.stream;
 
 import au.net.zeus.jgdms.der.marshal.fixtures.CompletionFixture;
+import au.net.zeus.jgdms.der.object.fixtures.AnyFieldRecord;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -82,5 +83,24 @@ class DerDecodeUnitContextTest {
         in.close();
         assertEquals(1, a.fireCount());
         assertEquals(1, b.fireCount());
+    }
+
+    /** A value in a field declared {@code Object} is decoded late, and in the same decode unit. */
+    @Test
+    void completionTokenReachesAnObjectHeldInAnObjectField() throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (DerMarshalOutputStream out = new DerMarshalOutputStream(baos)) {
+            out.writeObject(new CompletionFixture(1));
+            out.writeObject(new AnyFieldRecord(new CompletionFixture(2)));
+        }
+        DerMarshalInputStream in = new DerMarshalInputStream(new ByteArrayInputStream(baos.toByteArray()));
+        CompletionFixture top = in.readObject(CompletionFixture.class);
+        CompletionFixture held = (CompletionFixture) in.readObject(AnyFieldRecord.class).getValue();
+
+        assertNotNull(held.observedToken(), "decode-unit token must reach the object in the Object field");
+        assertSame(top.observedToken(), held.observedToken());
+        assertEquals(0, held.fireCount());
+        in.close();
+        assertEquals(1, held.fireCount());
     }
 }

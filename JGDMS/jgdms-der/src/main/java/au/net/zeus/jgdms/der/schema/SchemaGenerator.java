@@ -345,8 +345,8 @@ public final class SchemaGenerator {
 
         if (rawRecords.isEmpty()) {
             throw new DerException(
-                    "SchemaGenerator.generateChain: no @AtomicSerial classes found "
-                    + "in hierarchy rooted at " + leafClass.getName());
+                    new StringBuilder("SchemaGenerator.generateChain: no @AtomicSerial classes found ")
+                    .append("in hierarchy rooted at ").append(leafClass.getName()).toString());
         }
 
         // rawRecords is leaf-first; SchemaChain.linkAndGetLeafDigest expects leaf-first
@@ -371,8 +371,8 @@ public final class SchemaGenerator {
             AtomicSerial.SerialForm[] forms = delegate.serialForm(clazz);
             if (forms == null) {
                 throw new DerException(
-                        "SchemaGenerator: serialForm() on " + clazz.getName()
-                        + " returned null");
+                        new StringBuilder("SchemaGenerator: serialForm() on ").append(clazz.getName())
+                        .append(" returned null").toString());
             }
             return forms;
         }
@@ -381,8 +381,8 @@ public final class SchemaGenerator {
             method = clazz.getMethod("serialForm");
         } catch (NoSuchMethodException ex) {
             throw new DerException(
-                    "SchemaGenerator: class " + clazz.getName()
-                    + " has no public static serialForm() method");
+                    new StringBuilder("SchemaGenerator: class ").append(clazz.getName())
+                    .append(" has no public static serialForm() method").toString());
         }
         String sv = MarshalDelegates.strictBlockClass(clazz, "serialForm()");
         if (sv != null) throw new DerException(sv);
@@ -390,21 +390,21 @@ public final class SchemaGenerator {
             Object result = method.invoke(null);
             if (result == null) {
                 throw new DerException(
-                        "SchemaGenerator: serialForm() on " + clazz.getName()
-                        + " returned null");
+                        new StringBuilder("SchemaGenerator: serialForm() on ").append(clazz.getName())
+                        .append(" returned null").toString());
             }
             return (AtomicSerial.SerialForm[]) result;
         } catch (java.lang.reflect.InvocationTargetException ex) {
             Throwable cause = ex.getCause();
             DerException de = new DerException(
-                    "SchemaGenerator: serialForm() on " + clazz.getName()
-                    + " threw " + cause);
+                    new StringBuilder("SchemaGenerator: serialForm() on ").append(clazz.getName())
+                    .append(" threw ").append(cause).toString());
             de.initCause(cause);
             throw de;
         } catch (IllegalAccessException ex) {
             throw new DerException(
-                    "SchemaGenerator: cannot invoke serialForm() on "
-                    + clazz.getName(), ex);
+                    new StringBuilder("SchemaGenerator: cannot invoke serialForm() on ")
+                    .append(clazz.getName()).toString(), ex);
         }
     }
 
@@ -457,7 +457,7 @@ public final class SchemaGenerator {
 
         // Enum fields (STD-008 sec.17.1): encode by NAME for version-stability.
         // Must be checked BEFORE the array check since enum types are not arrays.
-        if (javaType.isEnum()) return "enum:" + javaType.getName();
+        if (javaType.isEnum()) return new StringBuilder("enum:").append(javaType.getName()).toString();
 
         // Array fields (STD-008 sec.17.2): one level of array only.
         // byte[] is handled above (OCTET STRING); reaching here means component != byte.
@@ -473,9 +473,9 @@ public final class SchemaGenerator {
             // Reject multi-dimensional arrays (array-of-array)
             if (componentWireType.startsWith("array:")) {
                 throw new DerException(
-                        "SchemaGenerator: multi-dimensional arrays are not yet supported"
-                        + " (type " + javaType.getName() + " in class "
-                        + declaring.getName() + "); inc-3 supports one level only");
+                        new StringBuilder("SchemaGenerator: multi-dimensional arrays are not yet supported")
+                        .append(" (type ").append(javaType.getName()).append(" in class ")
+                        .append(declaring.getName()).append("); inc-3 supports one level only").toString());
             }
             // Reject array:byte (ambiguous with the byte[] -> OCTET STRING mapping above).
             // This path is actually unreachable because byte.class produces "byte" and
@@ -483,18 +483,18 @@ public final class SchemaGenerator {
             // for fail-secure clarity.
             if (componentWireType.equals("byte")) {
                 throw new DerException(
-                        "SchemaGenerator: array:byte is not supported (ambiguous with the"
-                        + " byte[] -> OCTET STRING mapping) in class "
-                        + declaring.getName()
-                        + "; use byte[] directly for octet strings");
+                        new StringBuilder("SchemaGenerator: array:byte is not supported (ambiguous with the")
+                        .append(" byte[] -> OCTET STRING mapping) in class ")
+                        .append(declaring.getName())
+                        .append("; use byte[] directly for octet strings").toString());
             }
             // For @AtomicSerial component arrays, embed the component class name so
             // the decode side can instantiate the correct array type without the field's
             // declared Java type (which is not available from the schema alone).
             if (componentWireType.equals("@AtomicSerial")) {
-                return "array:@AtomicSerial:" + componentType.getName();
+                return new StringBuilder("array:@AtomicSerial:").append(componentType.getName()).toString();
             }
-            return "array:" + componentWireType;
+            return new StringBuilder("array:").append(componentWireType).toString();
         }
 
         // STD-008 sec.17.3 lifted the S7.6 deferral with strict canonicalization
@@ -531,10 +531,10 @@ public final class SchemaGenerator {
 
         // Any other type -- not guessed, clear error
         throw new DerException(
-                "SchemaGenerator: unsupported serial field type " + javaType.getName()
-                + " in class " + declaring.getName()
-                + ". Supported types: boolean, byte, short, int, long, "
-                + "java.lang.String, byte[], @AtomicSerial, enum types, single-dim arrays");
+                new StringBuilder("SchemaGenerator: unsupported serial field type ").append(javaType.getName())
+                .append(" in class ").append(declaring.getName())
+                .append(". Supported types: boolean, byte, short, int, long, ")
+                .append("java.lang.String, byte[], @AtomicSerial, enum types, single-dim arrays").toString());
     }
 
     // =========================================================================
@@ -572,6 +572,24 @@ public final class SchemaGenerator {
         // Only Collection/Map fields need the generic-signature rule. Everything else (scalars,
         // arrays, enums, nested @AtomicSerial, interface/abstract polymorphic slots) is unchanged.
         if (!Collection.class.isAssignableFrom(raw) && !Map.class.isAssignableFrom(raw)) {
+            // A field declared EXACTLY Object.class (e.g. RemoteEvent.source, inherited from
+            // java.util.EventObject) is intercepted HERE -- in the non-collection branch, BEFORE
+            // falling through to toWireType(Class,...) -- and routed to the closed-subset Any
+            // form (memo docs/der-type-model-and-element-rule.md §2.1/§3), the same total,
+            // rule-selected outcome ruleForElement() already gives a genuinely unresolvable
+            // collection ELEMENT type. This is deliberately NOT done inside toWireType(Class,...)
+            // itself: that method is also invoked recursively for array COMPONENT types (and
+            // independently for top-level array derivation, ObjectCodec.java) so patching it
+            // there would silently also flip any Object[]-typed serial field to "array:any",
+            // outside this change's reviewed scope. Every other concrete non-@AtomicSerial type
+            // remains hard-rejected by toWireType exactly as before -- the rule keys on the
+            // declaration the developer already wrote (G4); Object.class is the ONLY concrete
+            // class given this special-case treatment, because it is the ONLY concrete class
+            // that can never be schema-covered (every other concrete type either maps to a
+            // scalar wire-type or is hard-rejected on purpose).
+            if (raw == Object.class) {
+                return ANY;
+            }
             return toWireType(raw, declaring);
         }
         // Recover the declared generic Type of the backing field by name (memo §7 Option A).
@@ -655,7 +673,7 @@ public final class SchemaGenerator {
             if (ANY.equals(comp)) {
                 return ANY; // an array of unresolvable elements is itself unresolvable -> Any
             }
-            return "array:" + comp;
+            return new StringBuilder("array:").append(comp).toString();
         }
         if (t instanceof WildcardType wt) {
             Type upper = resolvableUpperBound(wt);

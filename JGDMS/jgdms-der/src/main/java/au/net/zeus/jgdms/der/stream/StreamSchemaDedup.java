@@ -1766,10 +1766,14 @@ final class StreamSchemaDedup {
      * One {@code AnyElement} TLV: scalars {@code [0..9]} and NULL verbatim;
      * {@code [20]} unwraps to a nested site; {@code [30]}/{@code [31]} unwrap to an
      * inner SET/SEQUENCE of Any elements (map entries are bare inner SEQUENCEs of two
-     * Any elements). Depth accounting mirrors the ENCODER's ({@code AnyCodec.encode}:
-     * collection arm {@code +1}, object arm same depth), so no encoder-producible
-     * stream is falsely rejected here; the record-level decoder's own (stricter)
-     * checks still run on the reconstituted bytes.
+     * Any elements). Depth: a collection arm costs a level here, as it does in
+     * {@code AnyCodec.encodeTo} and {@code AnyCodec.decode}; the object arm costs
+     * none of its own, while both of those charge one for the {@code [20]} wrapper.
+     * This walk is therefore NOT the encoder's accounting: it is the more lenient,
+     * by one level for each record or proxy sent as Any. Nothing the encoder has
+     * depth-checked is refused here (retained proxy bytes are written unchecked),
+     * and the record-level decoder's stricter checks still run on the
+     * reconstituted bytes.
      */
     private void transformAny(byte[] in, int start, int end, int depth, DerEncoder out)
             throws DerException {
