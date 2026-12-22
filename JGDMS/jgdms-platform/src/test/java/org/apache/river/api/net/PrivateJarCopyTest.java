@@ -550,13 +550,36 @@ public class PrivateJarCopyTest {
     }
 
     /**
+     * An {@code Error} after the directory and the jar are made removes them
+     * as well.  {@code create} cleaned up after an {@code IOException} and a
+     * {@code RuntimeException} only, so an {@code Error} there (out of memory
+     * while a large jar is opened is the likely one) left the jar in the
+     * temporary directory with nothing to remove it: the copy is in no list the
+     * shutdown hook or a cleaner knows (Fable review 2026-12-23; measured).
+     */
+    @Test
+    public void anErrorAfterTheJarIsWrittenLeavesNothingBehind() throws Exception {
+        File own = ownTmpdir();
+        try {
+            String output = ForkedJvm.run(FaultChild.class.getName(), "error", own.getPath());
+            assertTrue(output, output.contains("THROWING an Error at the read of the written jar"));
+            assertTrue(output, output.contains("OK the error reached the caller"));
+            assertNothingIn("the jar and its directory were removed", own);
+        } finally {
+            removeTree(own);
+        }
+    }
+
+    /**
      * Grants everything, and acts once on the jar of the copy being made:
-     * "plant" puts a file there when its write is checked, "refuse" throws when
-     * its first read is checked.
+     * "plant" puts a file there when its write is checked, "refuse" throws a
+     * {@code SecurityException} and "error" an {@code Error} when its first read
+     * is checked.
      */
     public static final class FaultChild {
         public static void main(String[] args) throws Exception {
             final boolean plant = "plant".equals(args[0]);
+            final boolean error = "error".equals(args[0]);
             System.setProperty("java.io.tmpdir", args[1]);
             byte[] bytes = jar("a.txt", "fault");
             Policy.setPolicy(new Policy() {
@@ -577,6 +600,10 @@ public class PrivateJarCopyTest {
                         return;
                     }
                     acted = true;
+                    if (error) {
+                        System.out.println("THROWING an Error at the read of the written jar");
+                        throw new InternalError("thrown by the test");
+                    }
                     if (!plant) {
                         System.out.println("REFUSING the read of the written jar");
                         throw new SecurityException("refused by the test");
@@ -599,6 +626,10 @@ public class PrivateJarCopyTest {
                 System.out.println(!plant && "refused by the test".equals(e.getMessage())
                         ? "OK the refusal reached the caller"
                         : new StringBuilder("FAIL refused: ").append(e.getMessage()).toString());
+            } catch (InternalError e) {
+                System.out.println(error && "thrown by the test".equals(e.getMessage())
+                        ? "OK the error reached the caller"
+                        : new StringBuilder("FAIL error: ").append(e.getMessage()).toString());
             }
             System.exit(0);
         }

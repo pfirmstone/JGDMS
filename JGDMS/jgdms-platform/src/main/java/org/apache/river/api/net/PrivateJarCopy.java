@@ -184,7 +184,9 @@ public final class PrivateJarCopy implements Closeable {
         } catch (PrivilegedActionException e) {
             state.run();
             throw asIOException(e.getException());
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
+            // An Error as well (Fable review 2026-12-23): the copy was never
+            // handed out, so nothing else would remove what was written.
             state.run();
             throw e;
         }

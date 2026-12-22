@@ -1200,10 +1200,9 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                 inconclusive |= checkVerdictForJar(vr, contentHash, path);
                 jarFiles.put(codebase[index].toExternalForm(), createVerifiedCopy(jarBytes));
             }
-        } catch (IOException ex) {
-            result.discard();
-            throw ex;
-        } catch (RuntimeException ex) {
+        } catch (IOException | RuntimeException | Error ex) {
+            // An Error as well (Fable review 2026-12-23): these copies are in
+            // no loader yet, so nothing short of JVM exit would close them.
             result.discard();
             throw ex;
         }

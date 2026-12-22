@@ -890,6 +890,60 @@ public class CodebaseVerificationResolveTest {
     }
 
     /**
+     * An {@code Error} while a later jar of the codebase is verified removes
+     * the copies already made for the earlier jars.  They were discarded after
+     * an {@code IOException} or a {@code RuntimeException} only, so after an
+     * {@code Error} the first jar's copy stayed open and on disk until the JVM
+     * exited: no loader owned it, so no close and no cleaner would reach it
+     * (Fable review 2026-12-23; measured).
+     */
+    @Test
+    public void anErrorWhileALaterJarIsVerifiedRemovesTheEarlierCopies() throws Exception {
+        String savedTmp = System.getProperty("java.io.tmpdir");
+        File ownTmp = Files.createTempDirectory("jgdms-error-test-").toFile();
+        System.setProperty("java.io.tmpdir", ownTmp.getPath());
+        try {
+            byte[] first = jar("a", null, null);
+            byte[] second = jar("e", null, null);
+            server.serve("/first.jar", first);
+            server.serve("/second.jar", second);
+            verdicts.put(sha256(first), VerdictType.COMPLIANT);
+            final String secondHash = sha256(second);
+            final VerdictRegistry answering = registry();
+            VerdictRegistryHolder.set((VerdictRegistry) Proxy.newProxyInstance(
+                    VerdictRegistry.class.getClassLoader(),
+                    new Class<?>[]{ VerdictRegistry.class },
+                    new InvocationHandler() {
+                        public Object invoke(Object proxy, Method method, Object[] args)
+                                throws Throwable {
+                            if (!"getVerdictByHash".equals(method.getName())) {
+                                throw new UnsupportedOperationException(method.getName());
+                            }
+                            if (secondHash.equals(args[0])) {
+                                throw new InternalError("thrown by the test");
+                            }
+                            return answering.getVerdictByHash((String) args[0]);
+                        }
+                    }));
+            try {
+                resolve(new StringBuilder(server.url("/first.jar")).append(' ')
+                        .append(server.url("/second.jar")).toString());
+                fail("the error did not reach the caller");
+            } catch (InternalError expected) {
+                assertEquals("thrown by the test", expected.getMessage());
+            }
+            assertEquals("control: the first jar was downloaded, so its copy was made",
+                    1, server.gets("/first.jar"));
+            List<File> left = verifiedCopyEntries();
+            assertEquals(new StringBuilder("the first jar's verified copy was removed, left: ")
+                    .append(left).toString(), 0, left.size());
+        } finally {
+            System.setProperty("java.io.tmpdir", savedTmp);
+            ownTmp.delete();
+        }
+    }
+
+    /**
      * A verified jar's manifest Class-Path names a DIRECTORY.  A directory is
      * searched class by class over the network and has no jar to open, so the
      * "no verified copy" refusal in openJarFile never sees it: only not
