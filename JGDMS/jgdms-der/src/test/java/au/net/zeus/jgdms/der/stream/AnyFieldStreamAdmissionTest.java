@@ -287,7 +287,8 @@ class AnyFieldStreamAdmissionTest {
 
             BUILT.set(0);
             IOException refused = assertThrows(IOException.class, () -> open(bad), spare::toString);
-            assertTrue(DerStreamAdmissionCharacterisationTest.chain(refused).contains("must not wrap NULL"),
+            assertTrue(DerStreamAdmissionCharacterisationTest.chain(refused)
+                    .contains("StreamSchemaDedup: atomicSerialObject Any tag [20] must not wrap NULL"),
                     () -> DerStreamAdmissionCharacterisationTest.chain(refused));
             assertEquals(0, BUILT.get(), "admission builds nothing");
         }
