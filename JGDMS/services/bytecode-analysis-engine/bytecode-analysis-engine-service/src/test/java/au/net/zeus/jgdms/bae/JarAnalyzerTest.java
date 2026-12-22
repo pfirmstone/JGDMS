@@ -1194,6 +1194,177 @@ public class JarAnalyzerTest {
     }
 
     // =========================================================================
+    // Fable review round 5: a class gets the worst its initialiser reaches, not
+    // the first thing the search finds; and the search is bounded
+    // =========================================================================
+
+    private static final String ROUTES = "au/net/zeus/jgdms/bae/test/Routes";
+
+    /** Adds {@code static void name()} that calls {@code AccessController.checkPermission} if {@code guard}, then what {@code then} writes. */
+    private static void route(ClassWriter cw, String name, boolean guard, String... calls) {
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, name, "()V", null, null);
+        mv.visitCode();
+        if (guard) {
+            mv.visitInsn(Opcodes.ACONST_NULL);
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/security/AccessController", "checkPermission",
+                    "(Ljava/security/Permission;)V", false);
+        }
+        for (String call : calls) {
+            if ("sleep".equals(call)) {
+                mv.visitLdcInsn(Long.valueOf(1L));
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Thread", "sleep", "(J)V", false);
+            } else if ("connect".equals(call)) {
+                mv.visitInsn(Opcodes.ACONST_NULL);
+                mv.visitInsn(Opcodes.ACONST_NULL);
+                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/net/Socket", "connect",
+                        "(Ljava/net/SocketAddress;)V", false);
+            } else {
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, ROUTES, call, "()V", false);
+            }
+        }
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(2, 0);
+        mv.visitEnd();
+    }
+
+    private ClassAnalysisResult routes(ClassWriter cw, String list) throws Exception {
+        cw.visitEnd();
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(
+                buildJar(cw.toByteArray(), "au/net/zeus/jgdms/bae/test/Routes.class", list), HASH, null));
+        return report.getResults().get(ROUTES);
+    }
+
+    private static ClassWriter routesClass() {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, ROUTES, null, "java/lang/Object", null);
+        return cw;
+    }
+
+    /**
+     * The initialiser calls a native method of its own class and a helper that
+     * sleeps.  The search returned the first hit, the native call one hop
+     * away, so the class was NATIVE_OPACITY and the jar INCONCLUSIVE with an
+     * unguarded {@code Thread.sleep} two hops away.  Runtime tier: fast.
+     */
+    @Test
+    public void testUnguardedSleepBehindAnOpaqueNativeCall_isBlocking() throws Exception {
+        ClassWriter cw = routesClass();
+        cw.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "n", "()V", null, null).visitEnd();
+        route(cw, "h", false, "sleep");
+        route(cw, "<clinit>", false, "n", "h");
+        assertEquals(ClinitVerdict.BLOCKING, routes(cw, null).getClinitVerdict());
+
+        ClassWriter control = routesClass();
+        control.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "n", "()V", null, null).visitEnd();
+        route(control, "<clinit>", false, "n");
+        assertEquals("control: the native call alone", ClinitVerdict.NATIVE_OPACITY,
+                routes(control, null).getClinitVerdict());
+    }
+
+    /**
+     * Two routes to one {@code Thread.sleep}: a short one through a method
+     * that calls a permission guard, and a longer one that passes none.  The
+     * search keeps the first path to a method, so the class was
+     * BLOCKING_GUARDED.  Runtime tier: fast.
+     */
+    @Test
+    public void testUnguardedRouteBehindAGuardedOne_isBlocking() throws Exception {
+        ClassWriter cw = routesClass();
+        route(cw, "a", true, "sleep");
+        route(cw, "b", false, "c");
+        route(cw, "c", false, "sleep");
+        route(cw, "<clinit>", false, "a", "b");
+        assertEquals(ClinitVerdict.BLOCKING, routes(cw, null).getClinitVerdict());
+
+        ClassWriter control = routesClass();
+        route(control, "a", true, "sleep");
+        route(control, "<clinit>", false, "a");
+        assertEquals("control: the guarded route alone", ClinitVerdict.BLOCKING_GUARDED,
+                routes(control, null).getClinitVerdict());
+    }
+
+    /**
+     * A guarded {@code Thread.sleep}, which no permission of the list guards,
+     * one hop nearer than a guarded {@code Socket.connect}, whose
+     * {@code SocketPermission} the list declares.  Only the first sink was
+     * compared with the list, so the class stayed BLOCKING_GUARDED.  Runtime
+     * tier: fast.
+     */
+    @Test
+    public void testDeclaredGuardedSinkBehindAnotherGuardedSink_isBlockingDeclared() throws Exception {
+        String list = "(java.net.SocketPermission \"*\" \"connect\")\n";
+        ClassWriter cw = routesClass();
+        route(cw, "a", true, "sleep");
+        route(cw, "b", false, "c");
+        route(cw, "c", true, "connect");
+        route(cw, "<clinit>", false, "a", "b");
+        assertEquals(ClinitVerdict.BLOCKING_DECLARED, routes(cw, list).getClinitVerdict());
+
+        ClassWriter control = routesClass();
+        route(control, "a", true, "sleep");
+        route(control, "<clinit>", false, "a");
+        assertEquals("control: the sleep alone, with the same list", ClinitVerdict.BLOCKING_GUARDED,
+                routes(control, list).getClinitVerdict());
+    }
+
+    /**
+     * The searches of one jar examine a bounded number of call-graph edges:
+     * here 40 methods that each call all 40, reached from 30 initialisers,
+     * which is 48,030 edges (30 times 1 + 40 * 40).  Past the bound there is
+     * no verdict.
+     * Runtime tier: fast.
+     */
+    @Test
+    public void testReachabilitySearchesOfOneJar_areBounded() throws Exception {
+        int methods = 40;
+        ClassWriter dense = new ClassWriter(0);
+        dense.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "d/Dense", null, "java/lang/Object", null);
+        for (int i = 0; i < methods; i++) {
+            MethodVisitor mv = dense.visitMethod(Opcodes.ACC_STATIC,
+                    new StringBuilder("m").append(i).toString(), "()V", null, null);
+            mv.visitCode();
+            for (int j = 0; j < methods; j++) {
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, "d/Dense",
+                        new StringBuilder("m").append(j).toString(), "()V", false);
+            }
+            mv.visitInsn(Opcodes.RETURN);
+            mv.visitMaxs(0, 0);
+            mv.visitEnd();
+        }
+        dense.visitEnd();
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("d/Dense.class", dense.toByteArray());
+        for (int i = 0; i < 30; i++) {
+            String name = new StringBuilder("r/R").append(i).toString();
+            ClassWriter root = new ClassWriter(0);
+            root.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, name, null, "java/lang/Object", null);
+            MethodVisitor mv = root.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+            mv.visitCode();
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, "d/Dense", "m0", "()V", false);
+            mv.visitInsn(Opcodes.RETURN);
+            mv.visitMaxs(0, 0);
+            mv.visitEnd();
+            root.visitEnd();
+            entries.put(new StringBuilder(name).append(".class").toString(), root.toByteArray());
+        }
+        byte[] jar = jarOfClasses(entries);
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        java.security.PrivateKey key = kpg.generateKeyPair().getPrivate();
+
+        assertEquals("control: within the bound the jar has a verdict", VerdictType.COMPLIANT,
+                new JarAnalyzer(key, SIG_ALGORITHM, 48030L).analyze(new AnalysisRequest(jar, HASH, null))
+                        .deriveVerdictType());
+        try {
+            VerdictType verdict = new JarAnalyzer(key, SIG_ALGORITHM, 48029L)
+                    .analyze(new AnalysisRequest(jar, HASH, null)).deriveVerdictType();
+            fail(new StringBuilder("one edge past the bound, and a verdict: ").append(verdict).toString());
+        } catch (AnalysisException noVerdict) {
+            assertTrue(noVerdict.getMessage(), noVerdict.getMessage().contains("budget"));
+        }
+    }
+
+    // =========================================================================
     // Round 5 V1: the list is read as the class loader reads it
     // =========================================================================
 

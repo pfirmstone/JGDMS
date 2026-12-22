@@ -146,6 +146,7 @@ final class JarAnalyzer {
 
     private final PrivateKey enginePrivateKey;
     private final String     sigAlgorithm;
+    private final long       maxEdgesExamined;
 
     /**
      * Creates a new {@code JarAnalyzer}.
@@ -156,10 +157,21 @@ final class JarAnalyzer {
      *                         (e.g. {@code "SHA256withRSA"}); must be non-null
      */
     JarAnalyzer(PrivateKey enginePrivateKey, String sigAlgorithm) {
+        this(enginePrivateKey, sigAlgorithm, ClinitBlockingVisitor.MAX_EDGES_EXAMINED);
+    }
+
+    /**
+     * As the two-argument constructor, with the call-graph edges the
+     * reachability searches of one jar may examine
+     * ({@link ClinitBlockingVisitor#MAX_EDGES_EXAMINED} says why there is a
+     * bound); a test gives a small one.
+     */
+    JarAnalyzer(PrivateKey enginePrivateKey, String sigAlgorithm, long maxEdgesExamined) {
         if (enginePrivateKey == null) throw new NullPointerException("enginePrivateKey");
         if (sigAlgorithm == null)     throw new NullPointerException("sigAlgorithm");
         this.enginePrivateKey = enginePrivateKey;
         this.sigAlgorithm     = sigAlgorithm;
+        this.maxEdgesExamined = maxEdgesExamined;
     }
 
     // -------------------------------------------------------------------------
@@ -377,6 +389,14 @@ final class JarAnalyzer {
         ConstrainableProxyComplianceVisitor.Walks proxyWalks =
                 new ConstrainableProxyComplianceVisitor.Walks();
 
+        // One for the whole jar: the sinks as this jar's own list qualifies
+        // them, what its searches may still examine, and (made when a class
+        // first needs it) the graph without the methods that call a guard.
+        ClinitBlockingVisitor.SinkPolicy sinks = sinkPolicy(declaredPermissions);
+        ClinitBlockingVisitor.SearchBudget searchBudget =
+                new ClinitBlockingVisitor.SearchBudget(maxEdgesExamined);
+        Map<String, Set<String>> unguarded = null;
+
         // ---- Phase 2b: Per-class analysis ------------------------------------
         Map<String, ClassAnalysisResult> results =
                 new LinkedHashMap<String, ClassAnalysisResult>(
@@ -416,33 +436,34 @@ final class JarAnalyzer {
                         ClinitVerdict.CYCLE,
                         Collections.<String>emptyList());
             } else {
-                clinitResult = ClinitBlockingVisitor.analyzeClinitReachability(
-                        className, callGraph, isNativeMap, maxDepth);
-            }
-
-            // Upgrade BLOCKING_GUARDED to BLOCKING_DECLARED when the blocking
-            // sink's required permission is explicitly declared in PERMISSIONS.LIST.
-            // Such a declaration signals that the developer intends the permission
-            // to be granted; granting it enables the blocking path and creates a
-            // potential Denial of Service (DoS) via virtual-thread carrier pinning.
-            // For dual-guard sinks (e.g. SocketChannel.connect) the verdict is
-            // promoted when ANY of the sink's guards is declared.
-            if (clinitResult.verdict == ClinitVerdict.BLOCKING_GUARDED
-                    && declaredPermissions.length > 0) {
-                List<String> path = clinitResult.callPath;
-                if (!path.isEmpty()) {
-                    String sinkKey = path.get(path.size() - 1);
-                    Set<String> requiredPermClasses =
-                            BlockingSinkRegistry.getRequiredPermissionClasses(sinkKey);
-                    if (requiredPermClasses != null) {
-                        for (String permEntry : requiredPermClasses) {
-                            if (JarAnalysisReport.declaresPermission(declaredPermissions, permEntry)) {
-                                clinitResult = new ClinitBlockingVisitor.ClinitAnalysisResult(
-                                        ClinitVerdict.BLOCKING_DECLARED, path);
-                                break;
-                            }
+                try {
+                    clinitResult = ClinitBlockingVisitor.analyzeClinitReachability(
+                            className, callGraph, isNativeMap, maxDepth, sinks, searchBudget);
+                    if (clinitResult.verdict == ClinitVerdict.BLOCKING_GUARDED
+                            || clinitResult.verdict == ClinitVerdict.NATIVE_OPACITY) {
+                        // The search keeps one path to each method, the first
+                        // it finds.  If that one passes a guard, the sink
+                        // behind it reads as guarded although another route
+                        // to the same sink passes none, and the class was
+                        // BLOCKING_GUARDED (INCONCLUSIVE) where it is BLOCKING
+                        // (Fable review round 5, 2026-12-23; measured,
+                        // JarAnalyzerTest).  So a class with no worse result
+                        // than these two is searched again where no method
+                        // calls a guard.
+                        if (unguarded == null) {
+                            unguarded = ClinitBlockingVisitor.withoutGuardedMethods(callGraph);
+                        }
+                        ClinitBlockingVisitor.ClinitAnalysisResult noGuard =
+                                ClinitBlockingVisitor.analyzeClinitReachability(
+                                        className, unguarded, isNativeMap, maxDepth, sinks, searchBudget);
+                        if (noGuard.verdict == ClinitVerdict.BLOCKING) {
+                            clinitResult = noGuard;
                         }
                     }
+                } catch (ClinitBlockingVisitor.SearchBudgetException tooMuch) {
+                    // The same whole-jar refusal as a decompression cap: no verdict.
+                    throw new AnalysisException(new StringBuilder("JAR analysis aborted: ")
+                            .append(tooMuch.getMessage()).toString(), tooMuch);
                 }
             }
 
@@ -481,6 +502,9 @@ final class JarAnalyzer {
                     clinitResult.callPath,
                     cycleParticipants));
         }
+
+        logger.log(Level.FINE, "JAR {0}: the reachability searches examined {1} call-graph edges",
+                new Object[]{contentHash, Long.valueOf(maxEdgesExamined - searchBudget.left())});
 
         // ---- Codebase URLs for traceability / reactive condemnation ---------
         String[] codebaseUrls = (request.getOriginalUri() != null)
@@ -529,6 +553,56 @@ final class JarAnalyzer {
         } catch (PrivilegedActionException e) {
             throw (IOException) e.getException();
         }
+    }
+
+    /**
+     * The blocking sinks as a jar with these {@code PERMISSIONS.LIST} lines has
+     * them: a guarded sink is BLOCKING_DECLARED when the list declares a
+     * permission that guards it.  Such a declaration signals that the developer
+     * intends the permission to be granted; granting it enables the blocking
+     * path and creates a potential Denial of Service (DoS) via virtual-thread
+     * carrier pinning.  For dual-guard sinks (e.g. SocketChannel.connect) any
+     * one of the sink's guards being declared is enough.
+     *
+     * <p>Decided for every sink the search reaches.  It was decided after the
+     * search, for the one sink the search had stopped at, so a guarded sink
+     * whose permission IS declared went unseen behind an earlier one whose
+     * permission is not (Fable review round 5, 2026-12-23; measured,
+     * JarAnalyzerTest).
+     */
+    private static ClinitBlockingVisitor.SinkPolicy sinkPolicy(final String[] declaredPermissions) {
+        final ClinitBlockingVisitor.SinkPolicy blocking = ClinitBlockingVisitor.BLOCKING_SINK_POLICY;
+        if (declaredPermissions.length == 0) {
+            return blocking;
+        }
+        return new ClinitBlockingVisitor.SinkPolicy() {
+            @Override
+            public boolean isSink(String owner, String name, String descriptor) {
+                return blocking.isSink(owner, name, descriptor);
+            }
+
+            @Override
+            public boolean isSafeNative(String owner, String name, String descriptor) {
+                return blocking.isSafeNative(owner, name, descriptor);
+            }
+
+            @Override
+            public ClinitVerdict sinkVerdict(List<String> path, Map<String, Set<String>> callGraph) {
+                ClinitVerdict verdict = blocking.sinkVerdict(path, callGraph);
+                if (verdict == ClinitVerdict.BLOCKING_GUARDED && !path.isEmpty()) {
+                    Set<String> guards = BlockingSinkRegistry.getRequiredPermissionClasses(
+                            path.get(path.size() - 1));
+                    if (guards != null) {
+                        for (String permEntry : guards) {
+                            if (JarAnalysisReport.declaresPermission(declaredPermissions, permEntry)) {
+                                return ClinitVerdict.BLOCKING_DECLARED;
+                            }
+                        }
+                    }
+                }
+                return verdict;
+            }
+        };
     }
 
     /** At most 200 characters of a line the jar's author wrote, without control characters. */
