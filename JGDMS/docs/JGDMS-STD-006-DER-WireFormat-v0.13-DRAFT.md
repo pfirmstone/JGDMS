@@ -1482,7 +1482,18 @@ After the migration window, JOSS is removed from the wire entirely:
   and flagged; a type that loader has and cannot link, or reports as a failed lookup (a
   `ClassNotFoundException` with anything but further `ClassNotFoundException`s beneath it),
   fails the analysis (no verdict). The JDK's application loader reports a class it cannot read
-  as absent with no cause, so that fault is not seen (round 4). A class
+  as absent with no cause, so that fault is not seen (round 4). The loader the service starter
+  gives a deployed engine (`RFC3986URLClassLoader`) did the same, so there the rule decided
+  nothing; it now reports a jar entry it has and cannot read with the `IOException` as the cause
+  (Fable review 2026-12-23). Still not seen: a jar of the engine's class path that could not be
+  opened when first needed is dropped by that loader and by the JDK's for the life of the loader,
+  and its types read as absent. **Which entries are classes:** the analysis reads every entry of
+  the jar's central directory and takes those whose name ends in `.class` for classes. An entry
+  named as a directory (`p/C.class/`) that holds data makes the jar `NON_COMPLIANT`:
+  `JarFile.getJarEntry("p/C.class")` answers with it when no entry has the exact name, so a
+  loader could define a class the analysis had read past; the codebase class loader now takes
+  only the entry of the exact name, for classes and for the preferred and permission lists (same
+  review; measured). A class
   file of the jar does not settle a name by itself: the JDK and the engine's loader are asked
   about that name as well, and either one saying Serializable decides (a jar carrying its own
   class file named `java/util/ArrayList` or `net/jini/core/entry/Entry` otherwise hid that the

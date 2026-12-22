@@ -82,7 +82,10 @@ public enum AtomicSerialVerdict {
      * serialization, which cannot ride the DER path (CL-ATOMICDER-0020,
      * RL-JGDMS-0358).  It is also the verdict for a class file that cannot be
      * verified: one whose bytes could not be parsed, or a malformed module
-     * descriptor or class with no super class.
+     * descriptor or class with no super class.  The analysis engine reports an
+     * entry of the jar that is named as a directory and holds data the same
+     * way, under the entry's name: a class loader can be handed that entry
+     * for the class of the same path (Fable review 2026-12-23).
      */
     MISSING_CONSTRUCTOR,
 
