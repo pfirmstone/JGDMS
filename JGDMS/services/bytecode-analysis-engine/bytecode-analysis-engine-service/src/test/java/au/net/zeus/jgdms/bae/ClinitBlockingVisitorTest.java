@@ -797,6 +797,72 @@ public class ClinitBlockingVisitorTest {
     }
 
     // -------------------------------------------------------------------------
+    // Fable review round 5: an initialiser cycle through a method whose
+    // descriptor names a class
+    // -------------------------------------------------------------------------
+
+    /** A class whose {@code <clinit>} calls the static {@code other.m} of the given descriptor (object parameters only). */
+    private static byte[] initialiserCalling(String self, String other, String descriptor) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, self, null, "java/lang/Object", null);
+        int parameters = org.objectweb.asm.Type.getArgumentTypes(descriptor).length;
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, "m", descriptor, null, null);
+        mv.visitCode();
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, parameters);
+        mv.visitEnd();
+        mv = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+        mv.visitCode();
+        for (int i = 0; i < parameters; i++) {
+            mv.visitInsn(Opcodes.ACONST_NULL);
+        }
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, other, "m", descriptor, false);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(parameters, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /** The classes in a cycle when c/A and c/B call each other's {@code m} from their initialisers. */
+    private static java.util.Set<String> cycleThrough(String descriptor) {
+        java.util.Map<String, java.util.Set<String>> graph =
+                new java.util.HashMap<String, java.util.Set<String>>();
+        java.util.Map<String, Boolean> natives = new java.util.HashMap<String, Boolean>();
+        assertTrue(ClinitBlockingVisitor.indexClass(
+                initialiserCalling("c/A", "c/B", descriptor), graph, natives, new String[1]));
+        assertTrue(ClinitBlockingVisitor.indexClass(
+                initialiserCalling("c/B", "c/A", descriptor), graph, natives, new String[1]));
+        return new java.util.TreeSet<String>(ClinitBlockingVisitor.detectClinitCycles(graph));
+    }
+
+    /**
+     * The owner of a call was cut out of its key at the key's last two
+     * slashes, which are inside the descriptor when it names a class.  Two
+     * initialisers calling each other through {@code m(String)} were no cycle,
+     * and the jar derived COMPLIANT where the same cycle through {@code m()}
+     * is NON_COMPLIANT (Fable review round 5, 2026-12-23).  Runtime tier: fast.
+     */
+    @Test
+    public void testClinitCycle_throughAMethodWhoseDescriptorNamesAClass_isFound() {
+        java.util.Set<String> both = new java.util.TreeSet<String>(java.util.Arrays.asList("c/A", "c/B"));
+        assertEquals("control: the cycle through m()", both, cycleThrough("()V"));
+        assertEquals("the cycle through m(String)", both, cycleThrough("(Ljava/lang/String;)V"));
+        assertEquals("the cycle through m(String, List)", both,
+                cycleThrough("(Ljava/lang/String;Ljava/util/List;)V"));
+    }
+
+    /** {@link ClinitBlockingVisitor#ownerOf}: the owner is everything before the method name, whatever the descriptor holds. */
+    @Test
+    public void testOwnerOf() {
+        assertEquals("p/C", ClinitBlockingVisitor.ownerOf("p/C/m/()V"));
+        assertEquals("p/C", ClinitBlockingVisitor.ownerOf("p/C/<init>/(Ljava/lang/String;I)V"));
+        assertEquals("C", ClinitBlockingVisitor.ownerOf("C/<clinit>/()V"));
+        assertNull(ClinitBlockingVisitor.ownerOf("no descriptor"));
+        assertNull(ClinitBlockingVisitor.ownerOf("m/()V"));
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 

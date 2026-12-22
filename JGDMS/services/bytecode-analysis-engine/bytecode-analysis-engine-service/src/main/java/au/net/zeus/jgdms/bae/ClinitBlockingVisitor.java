@@ -376,18 +376,8 @@ final class ClinitBlockingVisitor {
             Map<String, Set<String>> callGraph) {
         Map<String, Set<String>> index = new HashMap<String, Set<String>>();
         for (String key : callGraph.keySet()) {
-            int descStart = key.indexOf('(');
-            if (descStart < 1) continue; // malformed key; skip defensively
-            // First boundary found is name/descriptor, not owner/name — lastIndexOf's
-            // fromIndex is inclusive, so searching from (descStart - 1) lands on the
-            // separator immediately preceding the descriptor, i.e. the end of the
-            // method name. A second backward search from just before that boundary
-            // is required to find the actual owner/name separator.
-            int nameDescBoundary = key.lastIndexOf('/', descStart - 1);
-            if (nameDescBoundary < 1) continue; // malformed key; skip defensively
-            int ownerNameBoundary = key.lastIndexOf('/', nameDescBoundary - 1);
-            if (ownerNameBoundary < 0) continue; // malformed key; skip defensively
-            String owner = key.substring(0, ownerNameBoundary);
+            String owner = ownerOf(key);
+            if (owner == null) continue; // malformed key; skip defensively
             Set<String> ownedKeys = index.get(owner);
             if (ownedKeys == null) {
                 ownedKeys = new LinkedHashSet<String>();
@@ -396,6 +386,27 @@ final class ClinitBlockingVisitor {
             ownedKeys.add(key);
         }
         return index;
+    }
+
+    /**
+     * The owner of a method key {@code "owner/name/descriptor"}, or
+     * {@code null} for a key of another shape.  Found from the descriptor's
+     * {@code '('} backwards, for the reason {@link #buildOwnerIndex} gives:
+     * the descriptor holds slashes of its own.
+     */
+    static String ownerOf(String key) {
+        int descStart = key.indexOf('(');
+        if (descStart < 1) return null;
+        // First boundary found is name/descriptor, not owner/name — lastIndexOf's
+        // fromIndex is inclusive, so searching from (descStart - 1) lands on the
+        // separator immediately preceding the descriptor, i.e. the end of the
+        // method name. A second backward search from just before that boundary
+        // is required to find the actual owner/name separator.
+        int nameDescBoundary = key.lastIndexOf('/', descStart - 1);
+        if (nameDescBoundary < 1) return null;
+        int ownerNameBoundary = key.lastIndexOf('/', nameDescBoundary - 1);
+        if (ownerNameBoundary < 0) return null;
+        return key.substring(0, ownerNameBoundary);
     }
 
     /**
@@ -820,13 +831,15 @@ final class ClinitBlockingVisitor {
             classDeps.put(fromClass, deps);
 
             for (String callee : entry.getValue()) {
-                // callee = "owner/name/descriptor" — extract owner
-                int nameSlash = callee.lastIndexOf('/');
-                if (nameSlash < 0) continue;
-                String ownerAndName = callee.substring(0, nameSlash);
-                int ownerSlash = ownerAndName.lastIndexOf('/');
-                if (ownerSlash < 0) continue;
-                String toClass = ownerAndName.substring(0, ownerSlash);
+                // callee = "owner/name/descriptor".  The owner was cut at the
+                // last two slashes of the key, which lie inside the
+                // descriptor whenever a parameter or the return type is an
+                // object: an initialiser cycle through such a method (a
+                // constructor taking a String, say) was not seen, and its
+                // classes were CLEAN (Fable review round 5, 2026-12-23;
+                // measured, ClinitBlockingVisitorTest).
+                String toClass = ownerOf(callee);
+                if (toClass == null) continue;
                 if (!toClass.equals(fromClass)
                         && callGraph.containsKey(toClass + "/<clinit>/()V")) {
                     deps.add(toClass);
