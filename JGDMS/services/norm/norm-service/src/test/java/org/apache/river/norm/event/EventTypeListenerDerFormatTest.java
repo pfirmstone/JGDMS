@@ -131,8 +131,7 @@ public class EventTypeListenerDerFormatTest {
         MarshalledInstance mi = (MarshalledInstance)
             DerFormatTestSupport.getField(et, "marshalledListener");
 
-        assertEquals("EventType.setListener must use MarshallingFormat.ATOMIC_DER "
-            + "(not the legacy JOSS default)",
+        assertEquals("EventType.setListener must use MarshallingFormat.ATOMIC_DER (not the legacy JOSS default)",
             MarshallingFormat.ATOMIC_DER.getFormat(),
             DerFormatTestSupport.payloadFormatOf(mi));
     }
@@ -146,8 +145,7 @@ public class EventTypeListenerDerFormatTest {
         simulateRecoveredState(et);
 
         RemoteEventListener recovered = getListener(et);
-        assertEquals("getListener() must decode the DER-encoded marshalledListener "
-            + "back to an equivalent listener",
+        assertEquals("getListener() must decode the DER-encoded marshalledListener back to an equivalent listener",
             listener, recovered);
     }
 
@@ -174,8 +172,7 @@ public class EventTypeListenerDerFormatTest {
         // escaped a doPrivileged block (which only wraps checked exceptions),
         // silently killing the event-retry task.
         RemoteEventListener recovered = getListener(et);
-        assertNull("an unresolvable payloadFormat must be caught and treated as "
-            + "'listener not yet available', not propagate", recovered);
+        assertNull("an unresolvable payloadFormat must be caught and treated as 'listener not yet available', not propagate", recovered);
 
         // haveListener() must still report true -- the registration itself is
         // still there (marshalledListener != null); it just couldn't be
