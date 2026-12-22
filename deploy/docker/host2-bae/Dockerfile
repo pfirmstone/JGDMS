@@ -84,6 +84,9 @@ EXPOSE 1098
 
 WORKDIR /opt/jgdms
 
+# host2-bae.policy names the platform and engine JARs by version.
+ENV JDK_JAVA_OPTIONS="-Djgdms.version=${JGDMS_VERSION}"
+
 ENTRYPOINT ["java", \
   "-Djava.security.manager=org.apache.river.api.security.ConcurrentPolicyFile", \
   "-Djava.security.policy=/opt/jgdms/policy/host2-bae.policy", \

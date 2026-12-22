@@ -99,11 +99,25 @@ import java.util.logging.Logger;
  * operation needs, on the paths of this copy only.  The caller needs no
  * permission on the temporary directory, and code the caller loads from the
  * jar is never given any.  Under a SecurityManager this class's own domain
- * needs {@code FilePermission} on {@code java.io.tmpdir} (write, read,
- * delete) and {@code PropertyPermission java.io.tmpdir read}.  The list of a
- * limited {@code doPrivileged} narrows nothing on DirtyChai (measured
- * 2026-12-23): there this class's domain keeps every permission the policy
- * grants it, and the lists record what each operation needs.
+ * (the jar that holds this class) needs
+ * <ul>
+ * <li>{@code RuntimePermission "createPrivateJarCopy"}, as does every caller,</li>
+ * <li>{@code PropertyPermission "java.io.tmpdir" "read"},</li>
+ * <li>{@code FilePermission "${java.io.tmpdir}${/}-" "read,write,delete"},</li>
+ * <li>{@code RuntimePermission "accessUserInformation"} (the owner of the
+ *     directory, where the file system has ACLs),</li>
+ * <li>{@code RuntimePermission "shutdownHooks"}, without which a copy not
+ *     closed outlives the JVM,</li>
+ * <li>for {@link #closeWhenUnreachable}, on DirtyChai,
+ *     {@code RuntimePermission "createInnocuousThread"} and
+ *     {@code "createPlatformThread"} (the cleaner's thread).</li>
+ * </ul>
+ * Measured 2026-12-23 on DirtyChai JDK 27 under a SecurityManager granting
+ * this domain these and nothing else for the copy (Windows, so the ACL branch;
+ * the POSIX branch was not run).  The list of a limited {@code doPrivileged}
+ * narrows nothing on DirtyChai: there this class's domain keeps every
+ * permission the policy grants it, and the lists record what each operation
+ * needs.  {@code LimitedScopeListsTest} fails if one of them is wrong.
  *
  * <p><b>Limits.</b>  The directory keeps other users out; a process of the
  * same user can still write the file in place, as it can write this JVM's

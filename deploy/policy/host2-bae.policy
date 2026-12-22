@@ -31,6 +31,29 @@
  * permissions.
  */
 
+/* ── The private copy of a JAR under analysis ──────────────────────────
+ * PrivateJarCopy (jgdms-platform) writes each JAR to a new directory below
+ * java.io.tmpdir and reads it from there, so it is one level below what
+ * "/tmp/*" covers.  The copy is made with this domain's permissions; the
+ * engine's JAR needs only the right to ask for it, and getClassLoader to ask
+ * the JDK whether a super type is Serializable.  Codebase grants cannot
+ * wildcard part of a file name: jgdms.version is set by the container image
+ * (JDK_JAVA_OPTIONS in the Dockerfile).  Measured on DirtyChai, Windows
+ * (2026-12-23); the POSIX branch of the copy, which this host takes, was not
+ * run.  Without shutdownHooks a copy not closed outlives the JVM.
+ */
+grant codebase "file:/opt/jgdms/lib/jgdms-platform-${jgdms.version}.jar" {
+    permission java.lang.RuntimePermission "createPrivateJarCopy";
+    permission java.util.PropertyPermission "java.io.tmpdir", "read";
+    permission java.io.FilePermission "${java.io.tmpdir}${/}-", "read,write,delete";
+    permission java.lang.RuntimePermission "shutdownHooks";
+};
+
+grant codebase "file:/opt/jgdms/lib/bytecode-analysis-engine-service-${jgdms.version}.jar" {
+    permission java.lang.RuntimePermission "createPrivateJarCopy";
+    permission java.lang.RuntimePermission "getClassLoader";
+};
+
 /* ── BAE download JAR ────────────────────────────────────────────────── */
 grant codebase "file:${jgdms.lib-dl}/*" {
     permission org.apache.river.api.io.DeSerializationPermission "ATOMIC";
