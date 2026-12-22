@@ -424,6 +424,17 @@ final class AnyCodec {
                         .append("constructed (EXPLICIT), got primitive (fail-secure)").toString());
             }
             byte[] innerTlv = readExplicitInner(reader);
+            // Fence (d), one encoding per value: a null Any value is the bare DER NULL handled
+            // above and is never written inside this wrapper. decodeNested reads NULL as null, which
+            // is right for a typed nested field and wrong here: with both forms read, a set:any held
+            // null twice and a map:{any}{any} two null keys, each pair passing the strictly ascending
+            // check because the two encodings differ (measured 2026-12-23 at 0a752ddfd: the set
+            // 31 06 05 00 B4 02 05 00 decoded to [null, null]).
+            if (innerTlv[0] == TAG_NULL) {
+                throw new DerException(new StringBuilder("AnyCodec.decode: atomicSerialObject Any tag [20] must not ")
+                        .append("wrap NULL: a null Any value is the bare DER NULL (fail-secure, one encoding per value)")
+                        .toString());
+            }
             // Fence (a): EVERY Any->atomicSerialObject step counts as one nesting level and is
             // bounded, BEFORE recursing -- under Any the wire (not the schema) chooses to nest an
             // object, so an unbounded chain is a StackOverflow DoS.
