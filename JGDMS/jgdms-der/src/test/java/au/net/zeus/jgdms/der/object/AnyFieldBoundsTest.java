@@ -39,8 +39,10 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -173,6 +175,17 @@ class AnyFieldBoundsTest {
      * or three (a proxy and its handler). A leaf that costs an odd number is put inside a list as
      * well, so that it is tried with the budget exactly spent: an enum constant or a proxy charged
      * one level too many would still fit on its own.
+     *
+     * <p>A record inside a list or a map is tried too. The collection's own level is charged by a
+     * different line of the encoder than the record's, and the leaves named so far do not see that
+     * line: with the collection level dropped from the encoder (measured 2026-12-23, delta review
+     * mutant DV2), an empty list, a list of an enum constant and a list of a proxy are all still
+     * refused one record too deep, while a list of a record is written and then refused by the
+     * decoder.
+     *
+     * <p>So are two values that are not what their class suggests: a {@code URI}, which travels as
+     * the record of its serializer, and an enum constant with a body, whose class is not itself an
+     * enum class.
      */
     @Test
     void theEncoderWritesToTheSameDepthTheDecoderReads() throws Exception {
@@ -186,6 +199,18 @@ class AnyFieldBoundsTest {
         assertDepthLimit(greeter, 6, v -> assertEquals("hi: x", ((Greeter) v).greet("x")));
         assertDepthLimit(List.of(greeter), 6,
                 v -> assertEquals("hi: x", ((Greeter) ((List<?>) v).get(0)).greet("x")));
+        assertDepthLimit(List.of(new NestedValue(5, "five")), 6,
+                v -> assertEquals(new NestedValue(5, "five"), ((List<?>) v).get(0)));
+        assertDepthLimit(Map.of("k", new NestedValue(5, "five")), 6,
+                v -> assertEquals(new NestedValue(5, "five"), ((Map<?, ?>) v).get("k")));
+        assertDepthLimit(List.of(URI.create("http://x/")), 6,
+                v -> assertEquals(URI.create("http://x/"), ((List<?>) v).get(0)));
+        assertDepthLimit(List.of(Bodied.ONE), 7, v -> assertEquals(Bodied.ONE, ((List<?>) v).get(0)));
+    }
+
+    /** A constant with a body is an instance of an anonymous subclass of its enum. */
+    public enum Bodied {
+        ONE { }
     }
 
     private interface LeafCheck {
