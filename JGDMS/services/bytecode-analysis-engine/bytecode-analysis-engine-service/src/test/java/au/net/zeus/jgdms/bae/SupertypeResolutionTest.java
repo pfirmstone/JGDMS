@@ -153,6 +153,26 @@ public class SupertypeResolutionTest {
     }
 
     /**
+     * As above with the stub stored at the path of the type it is named as, where
+     * a loader that prefers it would find it (Opus review 2026-12-14, round 3).
+     * Which copy the client takes is not knowable to the engine, so the
+     * platform's Serializable one still decides.
+     */
+    @Test
+    public void aStubOfAPlatformTypeAtItsOwnPathDoesNotHideThatItIsSerializable() throws Exception {
+        byte[] gadget = shape("OwnPathGadget", "java/lang/Object", "net/jini/core/entry/Entry");
+        byte[] stub = shapeNamed("net/jini/core/entry/Entry",
+                Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, "java/lang/Object");
+        byte[] jar = jarOfEntries(
+                new String[]{ "au/net/zeus/jgdms/bae/test/OwnPathGadget.class", "net/jini/core/entry/Entry.class" },
+                new byte[][]{ gadget, stub });
+        JarAnalysisReport report = analyzer().analyze(new AnalysisRequest(jar, "abc123", null));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                report.getResults().get("au/net/zeus/jgdms/bae/test/OwnPathGadget").getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
      * The control: a super class that only the jar has, and that is not
      * Serializable, still leaves its subclass NA and the jar COMPLIANT, so the two
      * refusals above are the hidden type's and not a refusal of every jar that
