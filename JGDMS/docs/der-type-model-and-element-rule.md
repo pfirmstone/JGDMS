@@ -736,8 +736,12 @@ none. Only the ordering discipline and the map shape travel, so the reader gets 
 | `LinkedHashMap`, `TreeMap`, not empty | `SequencedMap` (never a `SortedMap`) | yes |
 | empty `HashMap` | `Set` | **no** |
 | empty `LinkedHashMap`, `TreeMap`, `LinkedHashSet` | `List` | **no** |
-| `PriorityQueue` or concurrent queue, no duplicate | `Set` | **no** |
+| any other `Collection`, no duplicate | `Set` | **no** |
 | the same holding a duplicate | written, then **refused on decode** | — |
+
+"Any other `Collection`" is one that is not a `List`, a `Set` or an `ArrayDeque`: a priority or
+concurrent queue, a map's `values()`, an unmodifiable or synchronized `Collection` view. A container
+that holds one with a duplicate is refused with it.
 
 The last row is a defect, not a rule: a multiset travels under the `[30]` tag a set does and is read
 with the set's strictly-ascending check. `AnyFieldPositionConformanceTest` pins the table. A field

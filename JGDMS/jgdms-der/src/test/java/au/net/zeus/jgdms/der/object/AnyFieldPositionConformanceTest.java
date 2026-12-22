@@ -33,6 +33,7 @@ import java.io.IOException;
 import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -224,6 +225,9 @@ class AnyFieldPositionConformanceTest {
         assertReadBack(new ArrayDeque<>(ab), List.class, false); // ArrayDeque has identity equality
 
         assertReadBack(new HashSet<>(ab), Set.class, true);
+        Set<String> concurrentKeys = ConcurrentHashMap.newKeySet();
+        concurrentKeys.addAll(ab);
+        assertReadBack(concurrentKeys, Set.class, true);
         assertReadBack(new LinkedHashSet<>(ab), List.class, false);
         assertReadBack(new TreeSet<>(ab), List.class, false);
         assertReadBack(EnumSet.of(Status.ACTIVE, Status.CLOSED), List.class, false);
@@ -243,21 +247,32 @@ class AnyFieldPositionConformanceTest {
         assertReadBack(new PriorityQueue<>(ab), Set.class, false);
         assertReadBack(new ConcurrentLinkedQueue<>(ab), Set.class, false);
         assertReadBack(new LinkedBlockingQueue<>(ab), Set.class, false);
+
+        Map<String, String> distinct = Map.of("k", "a", "l", "b");
+        assertReadBack(new HashMap<>(distinct).values(), Set.class, false);
+        assertReadBack(new TreeMap<>(distinct).values(), Set.class, false);
+        assertReadBack(Collections.unmodifiableCollection(ab), Set.class, false);
+        assertReadBack(Collections.synchronizedCollection(new ArrayList<>(ab)), Set.class, false);
     }
 
     /**
-     * A multiset (a priority or concurrent queue) holding the same element twice is written and then
-     * refused: it travels under the tag a set does, and is read with the set's strictly ascending rule.
-     * A known defect, pinned so that a change to it is seen.
+     * A multiset (any {@code Collection} that is not a {@code List}, a {@code Set} or an
+     * {@code ArrayDeque}) holding the same element twice is written and then refused: it travels under
+     * the tag a set does, and is read with the set's strictly ascending rule. So is a list that holds
+     * one. A known defect, pinned so that a change to it is seen.
      */
     @Test
-    void aQueueWithADuplicateIsWrittenButRefusedOnDecode() throws Exception {
+    void aMultisetWithADuplicateIsWrittenButRefusedOnDecode() throws Exception {
         List<String> twice = List.of("a", "a");
-        for (Object queue : new Object[] { new PriorityQueue<>(twice), new ConcurrentLinkedQueue<>(twice),
-                new LinkedBlockingQueue<>(twice) }) {
-            byte[] written = encodeReal(queue);
+        Map<String, String> same = Map.of("k", "a", "l", "a");
+        for (Object multiset : new Object[] { new PriorityQueue<>(twice), new ConcurrentLinkedQueue<>(twice),
+                new LinkedBlockingQueue<>(twice), new HashMap<>(same).values(), new TreeMap<>(same).values(),
+                Collections.unmodifiableCollection(twice),
+                Collections.synchronizedCollection(new ArrayList<>(twice)),
+                List.of(new HashMap<>(same).values()) }) {
+            byte[] written = encodeReal(multiset);
             IOException e = assertThrows(IOException.class, () -> decodeReal(written),
-                    queue.getClass().getSimpleName());
+                    multiset.getClass().getSimpleName());
             assertTrue(messageChainContains(e, "strictly ascending"), e::toString);
         }
     }

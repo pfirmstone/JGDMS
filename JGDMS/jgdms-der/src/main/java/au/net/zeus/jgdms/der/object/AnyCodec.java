@@ -146,9 +146,12 @@ import net.jini.io.context.DeserializationCompletion;
  *   LinkedHashMap, TreeMap, not empty                SequencedMap    yes (never a SortedMap)
  *   empty HashMap                                    Set             no
  *   empty LinkedHashMap, TreeMap, LinkedHashSet      List            no
- *   PriorityQueue, concurrent queue, no duplicate    Set             no
+ *   any other Collection, no duplicate               Set             no
  *   the same holding a duplicate                     written, then REFUSED on decode (defect)
  * </pre>
+ * "Any other Collection" is one that is not a {@code List}, a {@code Set} or an {@code ArrayDeque}:
+ * a priority or concurrent queue, a map's {@code values()}, an unmodifiable or synchronized
+ * {@code Collection} view. A container that holds one with a duplicate is refused with it.
  * {@code AnyFieldPositionConformanceTest} pins this table. A field that must keep its collection
  * type has to declare it, which gives it a typed wire form instead of {@code any}.
  *
