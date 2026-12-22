@@ -191,15 +191,10 @@ import au.net.zeus.jgdms.api.codebase.AtomicSerialVerdict;
  *       {@code serialForm()}).</li>
  * </ol>
  *
- * <p>If the class is <em>not</em> {@code Serializable} (declared directly on
- * the class or inherited: {@code Serializable} and {@code Externalizable}
- * are followed up the classes of the same jar, through JDK types and through the
- * types of the engine's own class loader (the JGDMS platform's), see
- * {@link #inheritsSerializable}) and does not have a {@code (GetArg)} constructor, the result is
- * {@link AtomicSerialVerdict#NA}.  A class that <em>is</em> {@code Serializable},
- * has no {@code @AtomicSerial} annotation and no {@code (GetArg)} constructor
- * is {@link AtomicSerialVerdict#MISSING_CONSTRUCTOR}: it can only ride plain
- * Java serialization (CL-ATOMICDER-0020).  An interface is {@code NA}.
+ * <p>Which classes these rules do not apply to, and which fail without the
+ * annotation, is stated once, on {@link AtomicSerialVerdict#NA} and
+ * {@link AtomicSerialVerdict#MISSING_CONSTRUCTOR}; {@link #inheritsSerializable}
+ * follows the hierarchy.
  *
  * <p>Thread safety: a new {@code AtomicSerialComplianceVisitor} must be
  * created for each class to analyse.
@@ -719,11 +714,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         // Serializable, no @AtomicSerial annotation and no (GetArg) constructor
         // (the NOT_ANNOTATED case returned above): plain Java serialization,
         // which cannot ride the DER path and is an unvalidated deserialization
-        // path.  Flagged (CL-ATOMICDER-0020, RL-JGDMS-0358).  Only an interface
-        // is excluded: it has no constructor or readObject to run.  An abstract
-        // class, an enum and a class that is a subclass of a Serializable one
-        // are NOT excluded: a superclass's readObject runs when a concrete
-        // subclass is read, and nothing here proves JGDMS never reads them.
+        // path.  Flagged (CL-ATOMICDER-0020, RL-JGDMS-0358).  Of what reaches
+        // here only an interface is excluded: it has no constructor or
+        // readObject to run.  (An annotated interface returned
+        // MISSING_CONSTRUCTOR above.)  An abstract class is flagged, and so is a
+        // subclass of a Serializable one: a superclass's readObject runs when a
+        // concrete subclass is read, and nothing here proves JGDMS never reads
+        // them.  An enum reaches here only when something other than
+        // java.lang.Enum makes it Serializable; one that is Serializable through
+        // Enum alone returned NA above.
         if (isInterface) {
             return AtomicSerialVerdict.NA;
         }
@@ -741,7 +740,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * it declares, followed up the hierarchy: through the classes of the same
      * jar ({@link #jarShapes}), through JDK types, which are asked of the JDK
      * itself, and through any other type, which is asked of the engine's own
-     * class loader (the JGDMS platform's types).  Iterative with a visited set,
+     * class loader (everything on the engine's class path).  Iterative with a visited set,
      * so a crafted cyclic or very deep hierarchy neither loops nor overflows the
      * stack.  A super class that is in none of those places cannot be decided
      * and counts as not Serializable: reporting it INCONCLUSIVE needs a verdict
@@ -820,9 +819,10 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * stays {@code false} in {@link #loadOrNull}, or the jar's author picks
      * which static initialisers run in the engine.
      *
-     * <p>An enum is not counted: its serialization ignores {@code readObject} and
-     * resolves a constant by name, and it keeps the verdict it had before the
-     * hierarchy was resolved.  A type that is not there is undecided and counts
+     * <p>An enum type ({@code java.lang.Enum} included) is answered "no": its
+     * serialization ignores {@code readObject} and resolves a constant by name.
+     * The interfaces an enum of the jar declares are still followed by the
+     * caller.  A type that is not there is undecided and counts
      * as not Serializable; a type that cannot be linked, or whose lookup failed,
      * fails the analysis ({@link #loadOrNull}).
      *

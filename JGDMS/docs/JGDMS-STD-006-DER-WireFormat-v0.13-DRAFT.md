@@ -1462,11 +1462,16 @@ After the migration window, JOSS is removed from the wire entirely:
   fail-closed branch, CL-ATOMICDER-0020, RL-JGDMS-0358):** a class that declares
   `java.io.Serializable` or `java.io.Externalizable` itself, or inherits one of them, has no
   `@AtomicSerial` and no `GetArg` constructor receives `AtomicSerialVerdict.MISSING_CONSTRUCTOR`,
-  so its jar derives `NON_COMPLIANT`. Inheritance is followed up the classes and interfaces of
+  so its jar derives `NON_COMPLIANT`. So does an interface that is annotated `@AtomicSerial`,
+  and a class file with the module flag or with no super class (`java.lang.Object` apart) that
+  is not a well-formed module descriptor; a module descriptor is `NA` (round 4). Inheritance is
+  followed up the classes and interfaces of
   the same jar, and through `java.*`/`javax.*` types by asking the JDK (so the `Throwable`
-  family and the `java.util` collections are seen). An interface is excluded (`NA`); an
-  abstract class is not; an enum is excluded because its serialization ignores `readObject` and
-  resolves a constant by name. The JDK is asked through its platform loader, so the types of
+  family and the `java.util` collections are seen). An unannotated interface is excluded
+  (`NA`); an abstract class is not. An enum type does not make a class Serializable, because its
+  serialization ignores `readObject` and resolves a constant by name: an enum that is
+  Serializable only through `java.lang.Enum` is `NA`, one that declares `Serializable`, or
+  implements an interface that extends it, is not. The JDK is asked through its platform loader, so the types of
   every JDK module the analysing JVM has are seen (`java.sql.SQLException` as well as
   `java.lang.Exception`). Under a SecurityManager the engine's own domain needs
   `RuntimePermission("getClassLoader")` to ask; without it the analysis fails and no verdict is

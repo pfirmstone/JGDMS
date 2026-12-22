@@ -1422,6 +1422,35 @@ public class AtomicSerialComplianceVisitorTest {
         assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
     }
 
+    /**
+     * The enum exemption is for {@code java.lang.Enum} alone: an enum that
+     * declares {@code Serializable}, or implements an interface that extends it
+     * (here the platform's {@code Entry}), is flagged, as
+     * {@link AtomicSerialVerdict#NA} says.
+     */
+    @Test
+    public void testEnumSerializableByMoreThanEnum_isFlagged() {
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(
+                buildShape("DeclaredColour", "java/lang/Enum", false, SERIALIZABLE)));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(
+                buildShape("EntryColour", "java/lang/Enum", false, "net/jini/core/entry/Entry")));
+    }
+
+    /**
+     * An interface is NA only without the annotation: an annotated one has no
+     * {@code (GetArg)} constructor to offer.
+     */
+    @Test
+    public void testAnnotatedSerializableInterface_isMissingConstructor() {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+                 internal("AnnotatedIface"), null, "java/lang/Object", new String[]{ SERIALIZABLE });
+        cw.visitAnnotation("Lorg/apache/river/api/io/AtomicSerial;", true).visitEnd();
+        cw.visitEnd();
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     AtomicSerialComplianceVisitor.analyze(cw.toByteArray()));
+    }
+
     /** A cyclic hierarchy (a crafted jar) terminates. */
     @Test(timeout = 10000)
     public void testCyclicHierarchy_terminates() {

@@ -76,11 +76,13 @@ public enum AtomicSerialVerdict {
 
     /**
      * The class lacks the required {@code (GetArg)} deserialization
-     * constructor, and either is annotated {@code @AtomicSerial} or implements
-     * {@code java.io.Serializable} without the annotation.  The second case is
-     * plain Java serialization, which cannot ride the DER path
-     * (CL-ATOMICDER-0020, RL-JGDMS-0358); it is also the verdict for a class
-     * whose bytes could not be parsed.
+     * constructor, and either is annotated {@code @AtomicSerial} or is
+     * {@code Serializable} or {@code Externalizable}, declared or inherited (see
+     * {@link #NA}), without the annotation.  The second case is plain Java
+     * serialization, which cannot ride the DER path (CL-ATOMICDER-0020,
+     * RL-JGDMS-0358).  It is also the verdict for a class file that cannot be
+     * verified: one whose bytes could not be parsed, or a malformed module
+     * descriptor or class with no super class.
      */
     MISSING_CONSTRUCTOR,
 
@@ -135,17 +137,38 @@ public enum AtomicSerialVerdict {
     UNTYPED_GET,
 
     /**
-     * {@code @AtomicSerial} compliance analysis is not applicable: the class is
-     * an interface, or it is not {@code Serializable} (or {@code Externalizable})
-     * either by declaration or by inheritance, and it is not annotated
-     * {@code @AtomicSerial} and has no {@code (GetArg)} constructor.
-     * Inheritance is followed up the classes of the same jar, through JDK types,
-     * and through the types of the analysing engine's own class loader (the JGDMS
-     * platform's).  An enum is NA too.  A super type that none of these has
-     * cannot be decided and also yields NA, so NA does not prove that the class
-     * is not Serializable (an open design question, STD-006 s5.5).  A
-     * {@code Serializable} class with no annotation and no {@code (GetArg)}
-     * constructor is {@link #MISSING_CONSTRUCTOR}, not NA.
+     * {@code @AtomicSerial} compliance analysis is not applicable.  A class file
+     * gets this when it is not annotated {@code @AtomicSerial}, has no
+     * {@code (GetArg)} constructor, and either
+     * <ul>
+     * <li>is not found to be {@code Serializable} or {@code Externalizable},
+     *     by its own declaration or through a super class or interface; or</li>
+     * <li>is an interface, a {@code Serializable} one included: it has no
+     *     constructor to run.  (An interface that IS annotated is
+     *     {@link #MISSING_CONSTRUCTOR}.)</li>
+     * </ul>
+     * A module descriptor ({@code module-info}) is also NA.
+     *
+     * <p><b>How inheritance is followed.</b>  Each super type name is looked up
+     * among the classes of the same jar, and is asked of the running engine as
+     * well: a {@code java.*} name of the JDK's loaders; a {@code javax.*} name
+     * of the JDK's loaders and, when they do not have it, of the engine's class
+     * loader; any other name of the engine's class loader, which answers for
+     * whatever is on the engine's class path, not for the JGDMS platform alone.
+     * Either copy being Serializable decides: a class file in the jar does not
+     * hide the type the engine has.
+     *
+     * <p><b>Enums.</b>  An enum type does not make a class Serializable, because
+     * an enum's serialization ignores {@code readObject} and resolves a constant
+     * by name.  So an enum that is Serializable only through
+     * {@code java.lang.Enum} is NA, and one that declares {@code Serializable},
+     * or implements an interface that extends it, is not.
+     *
+     * <p><b>What NA does not prove.</b>  A super type that neither the jar nor
+     * the engine has cannot be decided and counts as not Serializable, so NA is
+     * not proof that the class is not Serializable (an open design question,
+     * STD-006 s5.5).  The answer also depends on what the engine has on its
+     * class path.
      */
     NA
 }
