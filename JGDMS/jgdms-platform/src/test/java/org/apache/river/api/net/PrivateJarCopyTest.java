@@ -508,6 +508,101 @@ public class PrivateJarCopyTest {
         file.delete();
     }
 
+    /**
+     * {@link PrivateJarCopy#create} itself writes with {@code CREATE_NEW}, not
+     * only its package-private write method: a file that appears at the jar's
+     * path between the making of the directory and the write is refused, not
+     * written over.  Nothing but the same user could put one there, so a
+     * SecurityManager plants it at the moment the write is checked.  A
+     * {@code CREATE} write in {@code create} survived the round-3 tests (Fable
+     * review 2026-12-14).
+     */
+    @Test
+    public void createDoesNotWriteOverAFileThatAppearedInItsDirectory() throws Exception {
+        File own = ownTmpdir();
+        try {
+            String output = ForkedJvm.run(FaultChild.class.getName(), "plant", own.getPath());
+            assertTrue(output, output.contains("PLANTED"));
+            assertTrue(output, output.contains("OK refused the planted file"));
+            assertNothingIn("the refused copy was removed", own);
+        } finally {
+            removeTree(own);
+        }
+    }
+
+    /**
+     * A failure that is not an {@code IOException}, after the directory and the
+     * jar are made, still removes them: the copy was never handed out, so no
+     * caller, cleaner or shutdown hook ever would.  Removing the cleanup in
+     * that {@code catch} survived the round-3 tests (Fable review 2026-12-14).
+     */
+    @Test
+    public void aRefusalAfterTheJarIsWrittenLeavesNothingBehind() throws Exception {
+        File own = ownTmpdir();
+        try {
+            String output = ForkedJvm.run(FaultChild.class.getName(), "refuse", own.getPath());
+            assertTrue(output, output.contains("REFUSING the read of the written jar"));
+            assertTrue(output, output.contains("OK the refusal reached the caller"));
+            assertNothingIn("the jar and its directory were removed", own);
+        } finally {
+            removeTree(own);
+        }
+    }
+
+    /**
+     * Grants everything, and acts once on the jar of the copy being made:
+     * "plant" puts a file there when its write is checked, "refuse" throws when
+     * its first read is checked.
+     */
+    public static final class FaultChild {
+        public static void main(String[] args) throws Exception {
+            final boolean plant = "plant".equals(args[0]);
+            System.setProperty("java.io.tmpdir", args[1]);
+            byte[] bytes = jar("a.txt", "fault");
+            Policy.setPolicy(new Policy() {
+                @Override
+                public boolean implies(ProtectionDomain domain, Permission permission) {
+                    return true;
+                }
+            });
+            System.setSecurityManager(new SecurityManager() {
+                private boolean acted;
+
+                @Override
+                public void checkPermission(Permission permission) {
+                    super.checkPermission(permission);
+                    if (acted || !(permission instanceof java.io.FilePermission)
+                            || !permission.getName().endsWith("codebase.jar")
+                            || !permission.getActions().contains(plant ? "write" : "read")) {
+                        return;
+                    }
+                    acted = true;
+                    if (!plant) {
+                        System.out.println("REFUSING the read of the written jar");
+                        throw new SecurityException("refused by the test");
+                    }
+                    try {
+                        Files.write(new File(permission.getName()).toPath(), new byte[]{ 1, 2, 3 });
+                        System.out.println("PLANTED");
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            });
+            try {
+                PrivateJarCopy.create(bytes, "jgdms-pjc-fault-", false).close();
+                System.out.println("FAIL a copy was returned");
+                System.exit(1);
+            } catch (java.nio.file.FileAlreadyExistsException e) {
+                System.out.println(plant ? "OK refused the planted file" : "FAIL nothing was planted");
+            } catch (SecurityException e) {
+                System.out.println(!plant && "refused by the test".equals(e.getMessage())
+                        ? "OK the refusal reached the caller"
+                        : new StringBuilder("FAIL refused: ").append(e.getMessage()).toString());
+            }
+            System.exit(0);
+        }
+    }
 
     /**
      * {@link PrivateJarCopy#create} is public in an exported package and writes
