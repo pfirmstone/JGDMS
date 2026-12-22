@@ -260,8 +260,13 @@ final class AnyCodec {
         // closed record: encode it exactly as a typed nested @AtomicSerial element, then wrap.
         // encodeNested throws fail-fast if the value is not a closed-subset object, so an
         // arbitrary Object graph / Serializable can never travel as Any (memo §2.1 exclusion).
+        // Fence (a), encode side: this level is counted as decode() counts it, or a record is written
+        // that decode() then refuses (measured 2026-12-23: mercury stored such an event and lost the
+        // ones after it). An enum constant is a leaf on both sides; any other value's record is read
+        // one level further down than the Any that holds it.
+        int next = requireDepth(depth, "atomicSerialObject");
         enc.begin(ctxConstructed(TAG_ATOMIC));
-        ObjectCodec.encodeNestedTo(value, fieldName, depth, enc);
+        ObjectCodec.encodeNestedTo(value, fieldName, value instanceof Enum<?> ? depth : next, enc);
         enc.end();
     }
 
@@ -334,11 +339,12 @@ final class AnyCodec {
      * F1 -- {@code ObjectCodec#decodeNested(byte[], Class, int, DeserializationCompletion,
      * ResolutionContext)}). Pass {@code Object.class} when no declared type is known.
      *
-     * <p><b>Hardening, not a new gate.</b> For a genuinely {@code Object}-typed slot the admission
-     * gate is vacuous either way (identical to the residual the withdrawn {@code MarshalledInstance}
-     * wrap already had, and to every {@code Any} collection element on trunk today) -- this overload
-     * exists so the F1 gate stays uniform across every {@code decodeNested} entry point, not because
-     * an {@code Any} field is reachable through a different door than an {@code Any} element.
+     * <p><b>This bound is a gate.</b> The peer's transmitted schema chooses the wire type, so
+     * {@code any} can arrive for a field the receiver declares narrowly; {@code expectedSupertype}
+     * is then the only thing that stops a foreign class being constructed into it. It admits
+     * everything only where the declared type really is {@code Object}, as for every element of an
+     * {@code Any} collection. It does not bound the collection arms: their elements are built at
+     * {@code Object}, and a narrowly typed field's own typed read refuses the container afterwards.
      *
      * @param reader             positioned at the start of the {@code AnyElement} TLV
      * @param expectedSupertype  the receiving slot's declared type (never {@code null})
@@ -399,9 +405,8 @@ final class AnyCodec {
             int next = requireDepth(depth, "atomicSerialObject");
             // Fence (b): reconstruct through the SAME decodeNested path -- the ATOMIC gate, the
             // endpoint ResolutionContext, and each class's check(GetArg) all run identically.
-            // Threads expectedSupertype (Hardening note, class javadoc): vacuous for a genuine
-            // Object-typed slot, but keeps the F1 admission gate uniform across every
-            // decodeNested entry point.
+            // expectedSupertype is the admission bound: the peer chose this wire type, so for a
+            // narrowly declared field it is the only gate (see this method's javadoc).
             return ObjectCodec.decodeNested(innerTlv, expectedSupertype, next, decodeUnit, resolution);
         }
 
@@ -457,7 +462,7 @@ final class AnyCodec {
     private static int requireDepth(int depth, String what) throws DerException {
         int next = depth + 1;
         if (next > ObjectCodec.MAX_NESTING) {
-            throw new DerException(new StringBuilder("AnyCodec.decode: Any ").append(what)
+            throw new DerException(new StringBuilder("AnyCodec: Any ").append(what)
                     .append(" nesting depth ").append(next).append(" exceeds MAX_NESTING (")
                     .append(ObjectCodec.MAX_NESTING).append(") -- fail-secure").toString());
         }

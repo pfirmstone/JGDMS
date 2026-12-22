@@ -201,6 +201,25 @@ class AnyFieldStreamAdmissionTest {
         }
     }
 
+    /** {@code count} carriers, each held in the {@code Object} field of the one outside it. */
+    private static Carrier chain(int count) {
+        Carrier c = new Carrier(0, "leaf");
+        for (int i = 1; i < count; i++) {
+            c = new Carrier(i, c);
+        }
+        return c;
+    }
+
+    /** The deepest chain the encoder writes is one the stream admits and delivers; one more is not written. */
+    @Test
+    void theDeepestChainTheEncoderWritesPassesAnAdmittedStream() throws Exception {
+        Carrier deepest = chain(9);
+        try (DerMarshalInputStream in = open(streamOf(deepest))) {
+            assertEquals(deepest, in.readObject());
+        }
+        assertThrows(IOException.class, () -> streamOf(chain(10)));
+    }
+
     @Test
     void aValueInAnAnyFieldNobodyReadsIsCheckedByAdmissionAlone() throws Exception {
         byte[] good = streamOf(new Idle(1, MARKER_VALUE));

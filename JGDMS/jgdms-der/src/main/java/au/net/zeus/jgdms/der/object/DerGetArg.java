@@ -368,10 +368,10 @@ public final class DerGetArg extends AtomicSerial.GetArg {
         // (mirroring the nested-@AtomicSerial arm above) so that der.getarg stays cycle-free.
         if (store.isAny(name)) {
             try {
-                // Thread the receiver's DECLARED field type as the pre-construction admission
-                // bound (security review R2, Hardening note on AnyCodec.decode): vacuous for a
-                // genuine Object-typed slot, but keeps the F1 gate uniform with the nested-field
-                // path. Unknown (synthesized field / no backing Field) -> Object.class.
+                // The receiver's DECLARED field type is the pre-construction admission bound.
+                // The peer's schema chooses the wire type, so "any" can arrive for a narrowly
+                // declared field, and this is then the only gate on what is constructed for it.
+                // Unknown (synthesized field / no backing Field) -> Object.class.
                 Class<?> declared = declaredFieldType(callerClass, name);
                 Class<?> expected = declared != null ? declared : Object.class;
                 return AnyCodec.decode(new DerReader(store.rawAny(name)), expected,

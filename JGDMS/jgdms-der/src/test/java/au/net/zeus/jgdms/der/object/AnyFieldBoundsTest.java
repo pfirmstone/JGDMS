@@ -17,20 +17,26 @@
 
 package au.net.zeus.jgdms.der.object;
 
+import au.net.zeus.jgdms.der.DerException;
 import au.net.zeus.jgdms.der.DerReader;
 import au.net.zeus.jgdms.der.DerWriter;
 import au.net.zeus.jgdms.der.Tag;
 import au.net.zeus.jgdms.der.object.fixtures.AnyFieldRecord;
+import au.net.zeus.jgdms.der.object.fixtures.Greeter;
+import au.net.zeus.jgdms.der.object.fixtures.GreeterHandler;
 import au.net.zeus.jgdms.der.object.fixtures.NestedValue;
 import au.net.zeus.jgdms.der.object.fixtures.OuterWithNested;
+import au.net.zeus.jgdms.der.object.fixtures.Status;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
+import au.net.zeus.jgdms.der.schema.SchemaChain;
 import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 import org.apache.river.api.io.AtomicSerial;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -124,12 +130,15 @@ class AnyFieldBoundsTest {
         assertEquals(0, Witness.BUILT.get(), "refused before the foreign class is constructed");
     }
 
-    /** {@code depth} records, each held in the {@code Object} field of the one outside it. */
-    private static byte[] recordsNestedInOpenSlots(int depth) throws Exception {
+    /**
+     * {@code depth} records, each held in the {@code Object} field of the one outside it, the
+     * innermost holding {@code leafAny}. Built by hand, so it can exceed what the encoder writes.
+     */
+    private static byte[] recordsNestedInOpenSlots(int depth, byte[] leafAny) throws Exception {
         DerReader one = new DerReader(ObjectCodec.encodeNested(new AnyFieldRecord("x"), "value", 0))
                 .readSequence();
         byte[] chain = one.readOctetString();
-        byte[] any = AnyCodec.encode("leaf", "value", 0);
+        byte[] any = leafAny;
         for (int i = 0; i < depth; i++) {
             byte[] hierarchy = DerWriter.writeSequence(List.of(DerWriter.writeSequence(List.of(any))));
             byte[] record = DerWriter.writeSequence(
@@ -142,15 +151,64 @@ class AnyFieldBoundsTest {
     @Test
     void recordsNestedThroughObjectFieldsShareOneDepthBudget() throws Exception {
         // control: the hand-built framing is what the decoder reads
-        Object two = decodeOpenSlot(recordsNestedInOpenSlots(2));
+        byte[] leaf = AnyCodec.encode("leaf", "value", 0);
+        Object two = decodeOpenSlot(recordsNestedInOpenSlots(2, leaf));
         assertEquals("leaf", ((AnyFieldRecord) ((AnyFieldRecord) two).getValue()).getValue());
 
         for (int depth : new int[] { ObjectCodec.MAX_NESTING + 40, 1500 }) {
-            byte[] deep = recordsNestedInOpenSlots(depth);
+            byte[] deep = recordsNestedInOpenSlots(depth, leaf);
             IOException e = assertThrows(IOException.class, () -> decodeOpenSlot(deep),
                     () -> new StringBuilder("depth ").append(depth).toString());
             assertTrue(chainContains(e, "MAX_NESTING"), e::toString);
         }
+    }
+
+    /**
+     * The encoder refuses exactly what the decoder refuses. {@code deepest} is the most records that
+     * fit between the outermost record and the leaf: each costs two of {@code MAX_NESTING} (16), and
+     * the leaf itself costs none (a scalar), one (a collection or an enum constant), two (a record)
+     * or three (a proxy and its handler).
+     */
+    @Test
+    void theEncoderWritesToTheSameDepthTheDecoderReads() throws Exception {
+        Object greeter = Proxy.newProxyInstance(Greeter.class.getClassLoader(),
+                new Class<?>[] { Greeter.class }, new GreeterHandler("hi"));
+        assertDepthLimit("leaf", 8, v -> assertEquals("leaf", v));
+        assertDepthLimit(List.of(), 7, v -> assertEquals(0, ((List<?>) v).size()));
+        assertDepthLimit(Status.ACTIVE, 7, v -> assertEquals(Status.ACTIVE, v));
+        assertDepthLimit(new NestedValue(5, "five"), 7, v -> assertEquals(new NestedValue(5, "five"), v));
+        assertDepthLimit(greeter, 6, v -> assertEquals("hi: x", ((Greeter) v).greet("x")));
+    }
+
+    private interface LeafCheck {
+        void check(Object decodedLeaf) throws Exception;
+    }
+
+    private static void assertDepthLimit(Object leaf, int deepest, LeafCheck expected) throws Exception {
+        String what = new StringBuilder("leaf ").append(leaf.getClass().getSimpleName()).toString();
+        SchemaChain.Result chain = SchemaGenerator.generateChain(AnyFieldRecord.class);
+        AnyFieldRecord record = new AnyFieldRecord(leaf);
+        for (int i = 0; i < deepest; i++) {
+            record = new AnyFieldRecord(record);
+        }
+        Object v = ObjectCodec.decodeHierarchy(AnyFieldRecord.class, chain,
+                ObjectCodec.encodeHierarchy(record, chain)).getValue();
+        for (int i = 0; i < deepest; i++) {
+            v = ((AnyFieldRecord) v).getValue();
+        }
+        expected.check(v);
+
+        AnyFieldRecord oneTooMany = new AnyFieldRecord(record);
+        DerException encode = assertThrows(DerException.class,
+                () -> ObjectCodec.encodeHierarchy(oneTooMany, chain), what);
+        assertTrue(chainContains(encode, "MAX_NESTING"), encode::toString);
+
+        // the decoder's own limit, from bytes the encoder is not asked to write
+        byte[] leafAny = AnyCodec.encode(leaf, "value", 0);
+        decodeOpenSlot(recordsNestedInOpenSlots(deepest, leafAny));
+        byte[] over = recordsNestedInOpenSlots(deepest + 1, leafAny);
+        IOException decode = assertThrows(IOException.class, () -> decodeOpenSlot(over), what);
+        assertTrue(chainContains(decode, "MAX_NESTING"), decode::toString);
     }
 
     private static byte[] anyListOfInts(int count) throws Exception {
