@@ -736,6 +736,134 @@ public class JarAnalyzerTest {
     // Private helpers
     // =========================================================================
 
+    // =========================================================================
+    // Class files with no super class: module descriptors, and claims to be one
+    // =========================================================================
+
+    /** A class file with no members but what is asked for; {@code superName} may be {@code null}. */
+    private static byte[] bare(int access, String name, String superName, boolean withMethod,
+                               String... interfaces) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, access, name, null, superName, interfaces);
+        if (withMethod) {
+            cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "m", "()V", null, null).visitEnd();
+        }
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /** A jar of the given class files, each at the path of the entry name given. */
+    private static byte[] jarOfClasses(Map<String, byte[]> entries) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (JarOutputStream jos = new JarOutputStream(baos)) {
+            for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+                jos.putNextEntry(new JarEntry(e.getKey()));
+                jos.write(e.getValue());
+                jos.closeEntry();
+            }
+        }
+        return baos.toByteArray();
+    }
+
+    /**
+     * A modular jar, as javac makes one, is analysed like any other: its
+     * {@code module-info} has no super class, which threw a
+     * {@code NullPointerException} out of the analysis, so a modular codebase
+     * got no verdict at all (Fable review 2026-12-14, round 3).
+     */
+    @Test
+    public void testModularJar_isAnalysedNormally() throws Exception {
+        File dir = Files.createTempDirectory("bae-module-").toFile();
+        File moduleSource = new File(dir, "module-info.java");
+        File packageDir = new File(dir, "p");
+        File classSource = new File(packageDir, "Plain.java");
+        File out = new File(dir, "out");
+        File moduleClass = new File(out, "module-info.class");
+        File plainClass = new File(new File(out, "p"), "Plain.class");
+        try {
+            packageDir.mkdirs();
+            Files.write(moduleSource.toPath(), "module jgdms.test.m { }".getBytes(StandardCharsets.UTF_8));
+            Files.write(classSource.toPath(), "package p; public class Plain { }".getBytes(StandardCharsets.UTF_8));
+            assertEquals("javac", 0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                    "--release", "11", "-d", out.getPath(), moduleSource.getPath(), classSource.getPath()));
+            Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+            entries.put("module-info.class", Files.readAllBytes(moduleClass.toPath()));
+            entries.put("p/Plain.class", Files.readAllBytes(plainClass.toPath()));
+
+            JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jarOfClasses(entries), HASH, null));
+
+            assertEquals(AtomicSerialVerdict.NA, report.getResults().get("module-info").getAtomicVerdict());
+            assertEquals(AtomicSerialVerdict.NA, report.getResults().get("p/Plain").getAtomicVerdict());
+            assertEquals(VerdictType.COMPLIANT, report.deriveVerdictType());
+        } finally {
+            for (File f : new File[]{ moduleClass, plainClass, new File(out, "p"), out, classSource,
+                    packageDir, moduleSource, dir }) {
+                f.delete();
+            }
+        }
+    }
+
+    /**
+     * A class is not a module descriptor for being named {@code module-info}: a
+     * loader can define one that lacks the module flag, so it is analysed like
+     * any class.
+     */
+    @Test
+    public void testClassNamedModuleInfoWithoutTheModuleFlag_isAnalysed() throws Exception {
+        byte[] impostor = bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "module-info", "java/lang/Object",
+                false, "java/io/Serializable");
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(
+                buildJar(impostor, "module-info.class", null), HASH, null));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     report.getResults().get("module-info").getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
+     * A class file that has the module flag or no super class and is not a
+     * module descriptor cannot be verified: it gets the verdict of a class that
+     * cannot be parsed.  Each case differs from a descriptor in one thing.
+     */
+    @Test
+    public void testMalformedModuleDescriptorAndRootlessClass_areRefused() throws Exception {
+        String[] what = { "module flag and a super class", "module flag and an interface",
+            "module flag and a method", "module flag and another name", "no super class" };
+        byte[][] cases = {
+            bare(Opcodes.ACC_MODULE, "module-info", "java/lang/Object", false),
+            bare(Opcodes.ACC_MODULE, "module-info", null, false, "java/io/Serializable"),
+            bare(Opcodes.ACC_MODULE, "module-info", null, true),
+            bare(Opcodes.ACC_MODULE, "p/NotADescriptor", null, false),
+            bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "p/Rootless", null, false)
+        };
+        for (int i = 0; i < cases.length; i++) {
+            assertEquals(what[i], AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                         AtomicSerialComplianceVisitor.analyze(cases[i]));
+        }
+    }
+
+    /**
+     * {@code java/lang/Object} is the one class with no super class; a jar's copy
+     * of it, and a class whose walk up the jar's hierarchy passes a class with no
+     * super class, are analysed without failing.
+     */
+    @Test
+    public void testNullSuperClassInTheHierarchy_isWalked() throws Exception {
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("java/lang/Object.class",
+                bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "java/lang/Object", null, false));
+        entries.put("p/Rootless.class", bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "p/Rootless", null, false));
+        entries.put("p/Child.class",
+                bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "p/Child", "p/Rootless", false));
+
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jarOfClasses(entries), HASH, null));
+
+        assertEquals(AtomicSerialVerdict.NA, report.getResults().get("java/lang/Object").getAtomicVerdict());
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     report.getResults().get("p/Rootless").getAtomicVerdict());
+        assertEquals(AtomicSerialVerdict.NA, report.getResults().get("p/Child").getAtomicVerdict());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
     /**
      * Builds a minimal, structurally valid class file using ASM.
      * The class has no fields, no methods other than an implicit default

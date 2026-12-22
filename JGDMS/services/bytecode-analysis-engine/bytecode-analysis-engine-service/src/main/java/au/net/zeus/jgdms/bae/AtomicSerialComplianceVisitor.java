@@ -248,6 +248,8 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     private boolean hasSerialFormMethod             = false;
     private boolean hasSerializeMethod              = false;
     private boolean isInterface                     = false;
+    private boolean hasModuleFlag                   = false;
+    private boolean hasMethodsOrFields              = false;
     private String superInternal                    = null;
     private String[] interfaceInternals             = new String[0];
     private JarShapes jarShapes                     = null;
@@ -424,6 +426,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
                       String superName, String[] interfaces) {
         classInternalName = name;
         isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
+        hasModuleFlag = (access & Opcodes.ACC_MODULE) != 0;
         superInternal = superName;
         interfaceInternals = interfaces == null ? new String[0] : interfaces.clone();
         if (interfaces != null) {
@@ -459,6 +462,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         // those fields.  A class with no non-static fields (e.g. a
         // delegation-only proxy subclass) inherits its serial form entirely
         // from the superclass and does not need either.
+        hasMethodsOrFields = true;
         if ((access & Opcodes.ACC_STATIC)    == 0
                 && (access & Opcodes.ACC_TRANSIENT) == 0) {
             hasNonStaticInstanceFields = true;
@@ -469,6 +473,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     @Override
     public MethodVisitor visitMethod(int access, String name, String descriptor,
                                       String signature, String[] exceptions) {
+        hasMethodsOrFields = true;
         if ("<init>".equals(name) && GET_ARG_CTOR_DESC.equals(descriptor)) {
             hasGetArgConstructor = true;
             // (GetArg) constructors are always instance methods: slot 0 is
@@ -622,6 +627,18 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     // -------------------------------------------------------------------------
 
     private AtomicSerialVerdict computeVerdict() {
+        // Only a module descriptor and java.lang.Object have no super class.  A
+        // descriptor is not a type (a loader will not define a class file with
+        // the module flag), so nothing in it can be deserialized.  The answer is
+        // taken from the whole shape, not from the name "module-info": a class
+        // of that name without the flag can be defined and is analysed below.
+        // Anything else with the flag, or with no super class, is malformed and
+        // is treated as a class that cannot be parsed.
+        if (hasModuleFlag || (superInternal == null && !OBJECT_INTERNAL.equals(classInternalName))) {
+            return isModuleDescriptor()
+                    ? AtomicSerialVerdict.NA : AtomicSerialVerdict.MISSING_CONSTRUCTOR;
+        }
+
         // If class has a GetArg constructor but no annotation
         if (hasGetArgConstructor && !hasAtomicSerialAnnotation) {
             return AtomicSerialVerdict.NOT_ANNOTATED;
@@ -713,6 +730,12 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         return AtomicSerialVerdict.MISSING_CONSTRUCTOR;
     }
 
+    /** Whether the class file has the form JVMS 4.1 gives a module descriptor. */
+    private boolean isModuleDescriptor() {
+        return hasModuleFlag && "module-info".equals(classInternalName) && superInternal == null
+                && interfaceInternals.length == 0 && !hasMethodsOrFields;
+    }
+
     /**
      * Whether the class is Serializable through its super class or an interface
      * it declares, followed up the hierarchy: through the classes of the same
@@ -741,13 +764,16 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     private boolean inheritsSerializable() {
         Deque<String> pending = new ArrayDeque<String>();
         Set<String> seen = new HashSet<String>();
-        pending.add(superInternal);
+        // ArrayDeque takes no null: java.lang.Object, here or in the jar, has no super class to follow.
+        if (superInternal != null) {
+            pending.add(superInternal);
+        }
         for (String iface : interfaceInternals) {
             pending.add(iface);
         }
         while (!pending.isEmpty()) {
             String name = pending.poll();
-            if (name == null || OBJECT_INTERNAL.equals(name) || !seen.add(name)) {
+            if (OBJECT_INTERNAL.equals(name) || !seen.add(name)) {
                 continue;
             }
             if (SERIALIZABLE_INTERNAL.equals(name) || EXTERNALIZABLE_INTERNAL.equals(name)) {
@@ -755,7 +781,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             }
             ClassShape shape = jarShapes.get(name);
             if (shape != null) {
-                pending.add(shape.superName);
+                if (shape.superName != null) {
+                    pending.add(shape.superName);
+                }
                 for (String iface : shape.interfaces) {
                     pending.add(iface);
                 }
