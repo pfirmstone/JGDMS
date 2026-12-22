@@ -503,9 +503,11 @@ public class VerdictRegistryImplTest {
         // canonicalBytes().  Deliberately NOT a network permission: a
         // SocketPermission would derive INCONCLUSIVE (JGDMS proxies leave the
         // transport to JERI), which is neither published COMPLIANT nor NON_COMPLIANT.
+        // In the form the class loader reads: a line it cannot read, policy file
+        // syntax included, derives INCONCLUSIVE too (round 5).
         String[] perms = {
-            "permission java.util.PropertyPermission \"*\", \"read\";",
-            "permission java.io.FilePermission \"/tmp/-\", \"read\";"
+            "(java.util.PropertyPermission \"*\" \"read\")",
+            "(java.io.FilePermission \"/tmp/-\" \"read\")"
         };
         String[] urls = { "http://example.com/lib.jar" };
         JarAnalysisReport report = buildSignedReport(
