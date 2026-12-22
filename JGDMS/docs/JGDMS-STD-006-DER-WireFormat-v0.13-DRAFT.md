@@ -49,6 +49,11 @@ There is no Appendix B. **Appendix D — Sidecar Registrar Records**
 > §7.7.7 and the §4.5 `maxNesting` row) state refusals that the existing rules already
 > imply. Every new obligation is marked **[PROPOSED - operator]**.
 
+> **Null at an `Any` position (2026-12-23, approved by the operator).** §3.12: a null `Any`
+> value has one form, the bare DER `NULL`; `atomicSerialObject [20]` never wraps `NULL`, and a
+> decoder MUST reject that form. Earlier text of this draft named DER `NULL` as the inner record
+> of a stateless class. The ASN.1 module changes in comments only.
+
 > **Editorial note (v0.13-DRAFT):** This is a working scaffold. Sections marked
 > **[OPEN]** require Peter's knowledge of the exact field layout of the current
 > implementation. Sections marked **[PROPOSED]** are design suggestions for
@@ -942,14 +947,22 @@ AnyElement ::= CHOICE {
   primitive category from the context tag alone, and the value bytes past the tag
   are the scalar's ordinary canonical DER — no wrapper.
 - **`atomicSerialObject [20]` is `EXPLICIT`, not `IMPLICIT`.** The inner
-  `AtomicSerialRecord`'s own tag (a `SEQUENCE` for most records, a proxy-record
-  tag for a substituted `@AtomicSerial` class, or DER `NULL` for a stateless
-  record) is itself load-bearing: a decoder recognises the record's shape from
-  that tag before it ever reads the schema digest. `IMPLICIT` would overwrite that
+  `AtomicSerialRecord`'s own tag (a `SEQUENCE` for a record, with or without
+  serial fields, the `[8]` tag of a proxy record, or the `[7]` tag of an enum
+  leaf; never DER `NULL`) is itself load-bearing: a decoder recognises the record's
+  shape from that tag before it ever reads the schema digest. `IMPLICIT` would overwrite that
   tag in place; X.680 §31.2.7 forbids `IMPLICIT`-tagging a `CHOICE`/`ANY`
   alternative whose own outer tag carries meaning (§4.6 states the same rule for
   this standard's tagging mode generally). `EXPLICIT` wraps the tag instead, so
   the inner record's tag survives underneath it.
+- **A null `Any` value has one form, the bare DER `NULL` (`05 00`) (NORMATIVE).** It
+  stands in place of the whole `AnyElement`: it is not an alternative of the `CHOICE` and
+  carries no context tag. An encoder MUST NOT write `[20]` around `NULL` (`B4 02 05 00`),
+  and a decoder MUST reject that form. The duplicate checks of `set:` and `map:` compare
+  encodings, so a second form of null would let a set hold null twice and a map hold two
+  null keys. A record with no serial fields is still a `SEQUENCE`, not `NULL`. This rule is
+  about `Any` positions only: `NULL` in a field declared as an `@AtomicSerial` type still
+  reads as a null field (STD-008 §16).
 - **`canonicalCollection [30]`/`orderedCollection [31]` are `EXPLICIT`** for the
   identical reason: the inner `SET OF` (`0x31`)/`SEQUENCE OF` (`0x30`) outer tag
   is the §3.8/§7.6 preserve-vs-canonicalise discriminator and MUST survive.

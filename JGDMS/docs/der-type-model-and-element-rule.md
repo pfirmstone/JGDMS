@@ -319,8 +319,8 @@ context tag **is** the category discriminator, carried in-place on the element's
 -- are [n] IMPLICIT (the value's own tag is replaced in-place; a scalar's universal tag
 -- carries no further meaning once the category is known from the context tag). The
 -- atomicSerialObject AND collection arms MUST be EXPLICIT so the inner tag SURVIVES: for
--- atomicSerialObject the inner AtomicSerialRecord's own tag (a SEQUENCE, a [8] proxy record,
--- or DER NULL, depending on the concrete @AtomicSerial class) is itself load-bearing —
+-- atomicSerialObject the inner AtomicSerialRecord's own tag (a SEQUENCE, a [8] proxy record
+-- or a [7] enum leaf, never DER NULL) is itself load-bearing —
 -- IMPLICIT would overwrite it in place, exactly as it would the collection's SET OF/SEQUENCE
 -- OF outer tag (0x31 / 0x30, the Option-A discipline discriminator, STD-006 §3.8). You cannot
 -- IMPLICIT-tag an alternative whose own outer tag carries meaning (X.680 §31.2.7).
@@ -353,8 +353,8 @@ AnyElement ::= CHOICE {
 - **`@AtomicSerial` objects** are `[20] EXPLICIT`; the concrete class identity is the **schema digest**
   already embedded in the record — the tag says only "this is a closed record", the digest says which.
   **EXPLICIT is required, not merely conservative:** the inner `AtomicSerialRecord`'s own tag (a
-  `SEQUENCE` for most records, a `[8]` proxy record for a substituted/proxy-form
-  `@AtomicSerial` class, or DER `NULL` for a stateless no-field record) is itself load-bearing — it is
+  `SEQUENCE` for a record, with or without serial fields, a `[8]` proxy record, or a `[7]` enum
+  leaf; never DER `NULL`) is itself load-bearing — it is
   part of how a decoder (JVM or non-JVM) recognises the record's shape before it ever reads the schema
   digest. An `IMPLICIT` tag *replaces* the leading tag octet in place, exactly as it would a
   collection's outer tag; on `atomicSerialObject` that overwrite would destroy the inner record's own
@@ -363,6 +363,10 @@ AnyElement ::= CHOICE {
   instead, so the inner record's tag survives underneath it. `Any` therefore keeps *most* of the
   schema-digest machinery: an `@AtomicSerial`-valued `Any` element is fully digest-covered inside its
   record. (Reconstruction of that record is gated identically to a typed element — fence (b), §4.3.)
+- **Null (corrected 2026-12-23).** A null `Any` value is the bare DER `NULL` (`05 00`) in place of
+  the whole `AnyElement`, not an alternative of the CHOICE. `[20]` around `NULL` is never written and
+  a decoder MUST reject it: the duplicate checks of `set:` and `map:` compare encodings, so a second
+  form of null would let a set hold null twice and a map two null keys (STD-006 §3.12).
 - **Collections** split into two `EXPLICIT` arms — `canonicalCollection [30]` (`SET OF`, `0x31`) and
   `orderedCollection [31]` (`SEQUENCE OF`, `0x30`) — **because the inner outer tag `0x31`/`0x30` is the
   Option-A preserve-vs-canonicalise discriminator (§3.8) and MUST survive.** An `IMPLICIT` tag would
