@@ -21,9 +21,11 @@ import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -396,7 +398,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         if (classBytes == null) throw new NullPointerException("classBytes");
         AtomicSerialComplianceVisitor v = new AtomicSerialComplianceVisitor();
         v.jarShapes = jarShapes != null ? jarShapes
-                : new JarShapes(java.util.Collections.<String, ClassShape>emptyMap());
+                : new JarShapes(Collections.<String, ClassShape>emptyMap());
         try {
             ClassReader cr = new ClassReader(classBytes);
             cr.accept(v, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
@@ -793,8 +795,8 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * <p>An enum is not counted: its serialization ignores {@code readObject} and
      * resolves a constant by name, and it keeps the verdict it had before the
      * hierarchy was resolved.  A type that is not there is undecided and counts
-     * as not Serializable; a type that is there and cannot be linked fails the
-     * analysis ({@link #loadOrNull}).
+     * as not Serializable; a type that cannot be linked, or whose lookup failed,
+     * fails the analysis ({@link #loadOrNull}).
      *
      * <p>Two things here were fail-open (Fable review 2026-12-14, round 2):
      * <ul>
@@ -882,34 +884,68 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     /**
      * Loads {@code binaryName} from {@code loader} without initialising it.
      * Only "there is no such class" is an answer ({@code null}: the type is
-     * undecided, as it was before; STD-006 s5.5 limit).  A class that is there
-     * and cannot be linked ({@link LinkageError}) is not "not Serializable":
-     * it fails the analysis.  Any other throwable (a {@code SecurityException}
-     * included) propagates and fails it too.
+     * undecided, as it was before; STD-006 s5.5 limit).  A class that cannot be
+     * linked ({@link LinkageError}), or a lookup that failed, is not "not
+     * Serializable": it fails the analysis.  Any other throwable (a
+     * {@code SecurityException} included) propagates and fails it too.
      *
-     * @throws UnresolvableSupertypeException if the class exists and cannot be linked
+     * <p>A lookup that failed is told from an absent class by the causes of the
+     * {@code ClassNotFoundException} ({@link #saysOnlyThatThereIsNoSuchClass}).
+     * This sees only what the loader reports.  The JDK's application loader
+     * drops an {@code IOException} while reading a class on its class path and
+     * reports the class absent with no cause (DirtyChai JDK 27,
+     * {@code BuiltinClassLoader.findClassOnClassPathOrNull}), and any delegating
+     * loader drops its parent's exception; a read fault of that kind still
+     * reads as absence here.
+     *
+     * @throws UnresolvableSupertypeException if the class cannot be linked, or
+     *         the loader reports a failure and not an absence
      */
     static Class<?> loadOrNull(String binaryName, ClassLoader loader) {
         try {
             return Class.forName(binaryName, false, loader);
-        } catch (ClassNotFoundException absent) {
-            return null;
+        } catch (ClassNotFoundException notLoaded) {
+            if (saysOnlyThatThereIsNoSuchClass(notLoaded)) {
+                return null;
+            }
+            throw new UnresolvableSupertypeException(binaryName, notLoaded);
         } catch (LinkageError unlinkable) {
             throw new UnresolvableSupertypeException(binaryName, unlinkable);
         }
     }
 
     /**
-     * A super type is there and cannot be linked, so whether the class is
-     * Serializable cannot be said: the analysis fails and no verdict is issued
-     * ({@link JarAnalyzer#analyze} reports an {@code AnalysisException}).
+     * Whether every cause under {@code notFound} is itself a
+     * {@code ClassNotFoundException} (or there is none).  {@code URLClassLoader}
+     * reports a class it has and cannot read with the {@code IOException} as the
+     * cause, and {@code PreferredClassLoader} likewise when it cannot read its
+     * preferred list.  "Any cause means failure" would be wrong too: JGDMS's
+     * {@code BundleDelegatingClassLoader} wraps one absence in another for every
+     * name nobody has, and would have every such jar refused.  A cycle of causes
+     * is not an absence.
+     */
+    private static boolean saysOnlyThatThereIsNoSuchClass(ClassNotFoundException notFound) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        seen.add(notFound);
+        for (Throwable cause = notFound.getCause(); cause != null; cause = cause.getCause()) {
+            if (!(cause instanceof ClassNotFoundException) || !seen.add(cause)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a super type is Serializable cannot be said, because the type cannot
+     * be linked or looking it up failed: the analysis fails and no verdict is
+     * issued ({@link JarAnalyzer#analyze} reports an {@code AnalysisException}).
      */
     static final class UnresolvableSupertypeException extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
         UnresolvableSupertypeException(String binaryName, Throwable cause) {
             super(new StringBuilder("The super type ").append(binaryName)
-                    .append(" exists and cannot be linked, so whether it is Serializable cannot be decided")
+                    .append(" could not be loaded, so whether it is Serializable cannot be decided")
                     .toString(), cause);
         }
     }

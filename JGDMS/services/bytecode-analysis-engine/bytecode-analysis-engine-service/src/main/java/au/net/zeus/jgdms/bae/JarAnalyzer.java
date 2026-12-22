@@ -393,7 +393,7 @@ final class JarAnalyzer {
             try {
                 atomicVerdict = AtomicSerialComplianceVisitor.analyze(classBytes, hierarchy);
             } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException unlinkable) {
-                // A super type that exists and cannot be linked: no verdict, rather than "not Serializable".
+                // A super type that cannot be linked or looked up: no verdict, rather than "not Serializable".
                 throw new AnalysisException(new StringBuilder("JAR analysis aborted: class ")
                         .append(className).append(" has a super type that cannot be resolved").toString(), unlinkable);
             } catch (AtomicSerialComplianceVisitor.SupertypeBudgetException tooMany) {

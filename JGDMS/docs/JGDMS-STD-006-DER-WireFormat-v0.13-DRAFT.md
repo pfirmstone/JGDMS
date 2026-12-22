@@ -1474,7 +1474,10 @@ After the migration window, JOSS is removed from the wire entirely:
   a `javax.*` extension on the class path included, Fable review 2026-12-14, round 3) is
   asked of the engine's own class loader, by name and without initialising it, so the JGDMS
   platform's Serializable types (`net.jini.core.entry.Entry` and its implementors) are decided
-  and flagged; a type that loader has and cannot link fails the analysis (no verdict). A class
+  and flagged; a type that loader has and cannot link, or reports as a failed lookup (a
+  `ClassNotFoundException` with anything but further `ClassNotFoundException`s beneath it),
+  fails the analysis (no verdict). The JDK's application loader reports a class it cannot read
+  as absent with no cause, so that fault is not seen (round 4). A class
   file of the jar does not settle a name by itself: the JDK and the engine's loader are asked
   about that name as well, and either one saying Serializable decides (a jar carrying its own
   class file named `java/util/ArrayList` or `net/jini/core/entry/Entry` otherwise hid that the

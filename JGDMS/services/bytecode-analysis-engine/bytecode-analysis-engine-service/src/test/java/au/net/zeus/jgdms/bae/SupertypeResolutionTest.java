@@ -19,6 +19,13 @@ package au.net.zeus.jgdms.bae;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPairGenerator;
@@ -35,6 +42,7 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -209,6 +217,103 @@ public class SupertypeResolutionTest {
             assertTrue(output, output.contains("OK analysis failed"));
         } finally {
             deleteTree(dir.toFile());
+        }
+    }
+
+    /**
+     * A lookup that failed is not an answer.  {@code URLClassLoader} reports a
+     * class it has and cannot read as a {@code ClassNotFoundException} carrying
+     * the {@code IOException}; that was taken for "there is no such class", so a
+     * read fault on the engine's host made a Serializable super type NA and the
+     * jar COMPLIANT (Opus review 2026-12-14, round 3).  The fixture is the real
+     * JDK loader over a resource that opens and cannot be read.
+     */
+    @Test
+    public void aClassTheLoaderHasAndCannotReadIsNotTakenForAbsent() throws Exception {
+        URLStreamHandler faulty = new URLStreamHandler() {
+            @Override
+            protected URLConnection openConnection(final URL url) {
+                return new URLConnection(url) {
+                    @Override
+                    public void connect() {
+                    }
+
+                    @Override
+                    public InputStream getInputStream() throws IOException {
+                        if (!url.getPath().endsWith("/Unreadable.class")) {
+                            throw new FileNotFoundException(url.toString());
+                        }
+                        return new InputStream() {
+                            @Override
+                            public int read() throws IOException {
+                                throw new IOException("read fault");
+                            }
+                        };
+                    }
+                };
+            }
+        };
+        URLClassLoader loader = new URLClassLoader(
+                new URL[]{ new URL("jgdmsfault", null, -1, "/classes/", faulty) }, null);
+        try {
+            try {
+                Class.forName("fault.Unreadable", false, loader);
+                fail("the fixture did not fail");
+            } catch (ClassNotFoundException e) {
+                assertTrue(String.valueOf(e.getCause()),
+                        e.getCause() instanceof IOException);
+            }
+            try {
+                Class<?> answer = AtomicSerialComplianceVisitor.loadOrNull("fault.Unreadable", loader);
+                fail(new StringBuilder("a class that could not be read was answered with ").append(answer).toString());
+            } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException expected) {
+                // no answer, so no verdict
+            }
+            assertNull("the control: a name the same loader does not have is absent",
+                    AtomicSerialComplianceVisitor.loadOrNull("fault.Absent", loader));
+        } finally {
+            loader.close();
+        }
+    }
+
+    /**
+     * A cause does not by itself mean failure: a delegating loader may wrap one
+     * "no such class" in another (JGDMS's OSGi {@code BundleDelegatingClassLoader}
+     * does, for every name nobody has).  Absence is a chain of nothing but
+     * {@code ClassNotFoundException}; anything else in it is a failed lookup.
+     */
+    @Test
+    public void anAbsenceWrappedInAnAbsenceIsStillAbsence() throws Exception {
+        ClassLoader wrapping = new ClassLoader(null) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                ClassNotFoundException inner = name.endsWith("Failed")
+                        ? new ClassNotFoundException(name, new IOException("read fault"))
+                        : new ClassNotFoundException(name);
+                throw new ClassNotFoundException(name, inner);
+            }
+        };
+        assertNull(AtomicSerialComplianceVisitor.loadOrNull("wrapped.Absent", wrapping));
+        try {
+            AtomicSerialComplianceVisitor.loadOrNull("wrapped.Failed", wrapping);
+            fail("an I/O failure under two ClassNotFoundExceptions was taken for absence");
+        } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException expected) {
+            // no answer
+        }
+    }
+
+    /**
+     * The loaders the engine asks give no cause for a name they do not have, so
+     * the rule above refuses no jar on their account.
+     */
+    @Test
+    public void theJdkLoadersSayPlainlyThatAClassIsAbsent() throws Exception {
+        ClassLoader application = ClassLoader.getSystemClassLoader();
+        ClassLoader[] loaders = { application, application.getParent(), null,
+            AtomicSerialComplianceVisitor.class.getClassLoader() };
+        for (ClassLoader loader : loaders) {
+            assertNull(AtomicSerialComplianceVisitor.loadOrNull("zz.jgdms.Absent", loader));
+            assertNull(AtomicSerialComplianceVisitor.loadOrNull("java.zz.Absent", loader));
         }
     }
 
