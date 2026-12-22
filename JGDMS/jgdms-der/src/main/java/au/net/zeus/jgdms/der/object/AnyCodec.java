@@ -25,6 +25,7 @@ import au.net.zeus.jgdms.der.DerWriter;
 import au.net.zeus.jgdms.der.Tag;
 import au.net.zeus.jgdms.der.getarg.CollectionWireTypes;
 import au.net.zeus.jgdms.der.getarg.ResolutionContext;
+import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -158,7 +159,7 @@ final class AnyCodec {
     }
 
     /** The element wire-type token that routes to the {@code Any} form (memo §3.4, §4). */
-    static final String ANY = "any";
+    static final String ANY = SchemaGenerator.ANY;
 
     // -------------------------------------------------------------------------
     // The Any tag REGISTRY (memo §4.5). The CHOICE context tags ARE the registry.
