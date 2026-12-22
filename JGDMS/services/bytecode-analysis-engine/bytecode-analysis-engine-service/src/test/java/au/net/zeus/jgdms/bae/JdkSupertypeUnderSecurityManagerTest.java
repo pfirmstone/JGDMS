@@ -26,6 +26,9 @@ import java.security.Policy;
 import java.security.PrivilegedAction;
 import java.security.PrivilegedExceptionAction;
 import java.security.ProtectionDomain;
+import java.util.Arrays;
+import java.util.List;
+import org.apache.river.api.net.PrivateJarCopy;
 import org.junit.Test;
 import au.net.zeus.jgdms.api.codebase.AnalysisRequest;
 import org.objectweb.asm.ClassWriter;
@@ -81,8 +84,10 @@ public class JdkSupertypeUnderSecurityManagerTest {
      * <p>DirtyChai's limited {@code doPrivileged} does not narrow (see
      * {@code VerifiedCopyUnderSecurityManagerTest} in jgdms-pref-class-loader),
      * so there the restricted name is answered in the engine's domain.  The
-     * child measures which kind of JDK it runs on; on DirtyChai this shows only
-     * that the lists are enough for the analysis.
+     * child measures which kind of JDK it runs on; on DirtyChai this test shows
+     * only that the lists are enough for the analysis, under a Policy that
+     * grants the engine everything.  {@link #eachListHoldsWhatItsBlockNeeds}
+     * is the one that fails for a wrong list there.
      */
     @Test
     public void theEngineLendsNoMoreThanItsPrivilegedScopesList() throws Exception {
@@ -93,6 +98,21 @@ public class JdkSupertypeUnderSecurityManagerTest {
         assertTrue(output, output.contains("FLAGGED 3"));
         assertTrue(output, output.contains(narrows ? "PROBE refused" : "PROBE granted"));
         assertTrue(output, output.contains(narrows ? "RESTRICTED refused" : "RESTRICTED answered NA"));
+    }
+
+    /**
+     * A wrong name in either of the engine's limited {@code doPrivileged} lists
+     * fails the analysis.  DirtyChai builds the domain of such a block with no
+     * class loader and asks the Policy about it by code source, so an ordinary
+     * policy hides a wrong list; this child's Policy grants such a domain of the
+     * engine's and the platform's classes nothing, so only the list counts.
+     */
+    @Test
+    public void eachListHoldsWhatItsBlockNeeds() throws Exception {
+        String output = ForkedJvm.run(Child.class.getName(), "lists");
+        assertTrue(output, output.contains("CONTROL refused"));
+        assertTrue(output, output.contains("JAR NON_COMPLIANT"));
+        assertTrue(output, output.contains("FLAGGED 3"));
     }
 
     /** {@code class HostileException extends java.lang.Exception}, no members. */
@@ -132,6 +152,9 @@ public class JdkSupertypeUnderSecurityManagerTest {
         public static void main(String[] args) throws Exception {
             if ("nobody".equals(args[0])) {
                 nobody();
+            }
+            if ("lists".equals(args[0])) {
+                lists();
             }
             final boolean engineDenied = "engine-denied".equals(args[0]);
             final String engine = location(AtomicSerialComplianceVisitor.class);
@@ -238,6 +261,50 @@ public class JdkSupertypeUnderSecurityManagerTest {
                     return null;
                 }
             }, nobody);
+            System.exit(0);
+        }
+
+        /** See {@link JdkSupertypeUnderSecurityManagerTest#eachListHoldsWhatItsBlockNeeds}; does not return. */
+        private static void lists() throws Exception {
+            final JarAnalyzer analyzer = SupertypeResolutionTest.analyzer();
+            final byte[][] flagged = {
+                hostileException(),
+                SupertypeResolutionTest.shape("HostileSql", "java/sql/SQLException"),
+                SupertypeResolutionTest.shape("HostileEntry", "java/lang/Object", "net/jini/core/entry/Entry")
+            };
+            final AnalysisRequest request = new AnalysisRequest(
+                    SupertypeResolutionTest.jarOf("HostileEntry", flagged[2]), "abc123", null);
+            // The engine, the platform classes it calls, and these tests for the control.
+            final List<String> narrowed = Arrays.asList(location(JarAnalyzer.class),
+                    location(PrivateJarCopy.class), location(Child.class));
+            Policy.setPolicy(new Policy() {
+                @Override
+                public boolean implies(ProtectionDomain domain, Permission permission) {
+                    CodeSource source = domain.getCodeSource();
+                    // A block with no list has a loader-less domain too, with no
+                    // permissions of its own; that one is left to the Policy.
+                    return !(domain.getClassLoader() == null && domain.getPermissions() != null
+                            && source != null && source.getLocation() != null
+                            && narrowed.contains(source.getLocation().toString()));
+                }
+            });
+            System.setSecurityManager(new SecurityManager());
+            AccessController.doPrivileged(new PrivilegedAction<Void>() {
+                @Override
+                public Void run() {
+                    System.out.println(refused("jgdms.test.probe") ? "CONTROL refused" : "CONTROL granted");
+                    return null;
+                }
+            }, null, new RuntimePermission("jgdms.test.other"));
+            System.out.println(new StringBuilder("JAR ")
+                    .append(analyzer.analyze(request).deriveVerdictType()).toString());
+            int count = 0;
+            for (byte[] classBytes : flagged) {
+                if (AtomicSerialComplianceVisitor.analyze(classBytes) == AtomicSerialVerdict.MISSING_CONSTRUCTOR) {
+                    count++;
+                }
+            }
+            System.out.println(new StringBuilder("FLAGGED ").append(count).toString());
             System.exit(0);
         }
 

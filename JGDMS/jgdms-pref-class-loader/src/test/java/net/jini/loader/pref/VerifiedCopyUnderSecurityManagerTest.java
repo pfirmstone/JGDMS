@@ -67,6 +67,11 @@ public class VerifiedCopyUnderSecurityManagerTest {
      * its combined output.  The JVM's exit value must be 0.
      */
     static String runChild(String mode) throws Exception {
+        return run(Child.class.getName(), mode);
+    }
+
+    /** As {@link #runChild}, for any {@code main} of this package. */
+    static String run(String mainClass, String mode) throws Exception {
         String javaBin = new StringBuilder(System.getProperty("java.home"))
                 .append(File.separator).append("bin").append(File.separator).append("java").toString();
         ProcessBuilder pb = new ProcessBuilder(
@@ -74,7 +79,7 @@ public class VerifiedCopyUnderSecurityManagerTest {
                 "-cp", System.getProperty("java.class.path"),
                 "-Djava.security.manager=allow",
                 new StringBuilder("-Djava.io.tmpdir=").append(System.getProperty("java.io.tmpdir")).toString(),
-                Child.class.getName(),
+                mainClass,
                 mode);
         pb.redirectErrorStream(true);
         Process proc = pb.start();
@@ -120,8 +125,10 @@ public class VerifiedCopyUnderSecurityManagerTest {
      * caller, and hands no other check on to the frames below, listed or not.
      * The child measures which kind it runs on, and the probe at the copy's own
      * check must be refused exactly when the JDK narrows.  On a stock JDK with a
-     * SecurityManager an unlimited scope fails here; on DirtyChai this shows
-     * only that the list is enough for the copy to be made.
+     * SecurityManager an unlimited scope fails here; on DirtyChai this test
+     * shows only that the list is enough for the copy to be made
+     * ({@code LimitedScopeListsTest} is the one that fails for a wrong list
+     * there).
      */
     @Test
     public void thePrivilegedScopeAroundTheCopyLendsNoMoreThanItLists() throws Exception {

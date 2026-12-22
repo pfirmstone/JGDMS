@@ -256,7 +256,10 @@ public final class PrivateJarCopy implements Closeable {
                     public Cleaner run() {
                         return Cleaner.create();
                     }
-                }, null, new RuntimePermission("modifyThread"));
+                }, null, new RuntimePermission("modifyThread"),
+                        // DirtyChai checks these when the cleaner starts its thread.
+                        new RuntimePermission("createPlatformThread"),
+                        new RuntimePermission("createInnocuousThread"));
             }
             c = cleaner;
         }
@@ -388,7 +391,9 @@ public final class PrivateJarCopy implements Closeable {
                     }, "PrivateJarCopy-shutdown"));
                     return null;
                 }
-            }, null, new RuntimePermission("shutdownHooks"));
+            }, null, new RuntimePermission("shutdownHooks"),
+                    // DirtyChai checks this when the hook's Thread is made.
+                    new RuntimePermission("createPlatformThread"));
         } catch (RuntimeException e) {
             // The JVM is already shutting down, or no permission: the copies are still
             // closed by close() and by the cleaner.
