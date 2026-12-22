@@ -1193,6 +1193,28 @@ public class JarAnalyzerTest {
         }
     }
 
+    /**
+     * Whether a directory-named entry holds data is decided by reading it.  The
+     * size in its headers is written by the jar's author: a deflated entry
+     * that claims no data still gives its data to whoever reads it.  A check
+     * of the claimed size passed every round 5 test, because the loader no
+     * longer defines from such an entry (Fable review round 5, 2026-12-23:
+     * mutant A3 survived).  Verdicts signed for a jar stay valid for every
+     * loader that reads it, so the engine's own answer is asserted.  Runtime
+     * tier: fast.
+     */
+    @Test
+    public void testDirectoryEntryWithDataThatClaimsNone_jarIsNotCompliant() throws Exception {
+        byte[] evil = plainSerializableClassBytes("p/Evil");
+        byte[] other = bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "ok/Benign", "java/lang/Object", false);
+        byte[] jar = rawZip(new RawEntry("ok/B.class", other),
+                new RawEntry("p/Evil.class/", "p/Evil.class/", evil, true, 0));
+        assertArrayEquals("control: the entry gives its data although it claims none",
+                evil, asTheLoaderReads(jar, "p/Evil.class"));
+        assertEquals(VerdictType.NON_COMPLIANT,
+                analyzer.analyze(new AnalysisRequest(jar, HASH, null)).deriveVerdictType());
+    }
+
     // =========================================================================
     // Fable review round 5: a class gets the worst its initialiser reaches, not
     // the first thing the search finds; and the search is bounded
