@@ -394,18 +394,19 @@ public class PrivateJarCopyTest {
      */
     @Test
     public void aFileThatDoesNotHoldTheVouchedForBytesIsRefusedAndRemoved() throws Exception {
-        String prefix = "jgdms-pjc-mismatch-";
-        List<String> before = entriesStartingWith(prefix);
+        String saved = System.getProperty("java.io.tmpdir");
+        File own = ownTmpdir();
+        System.setProperty("java.io.tmpdir", own.getPath());
         try {
-            PrivateJarCopy.create(jar("a.txt", "vouched"), jar("a.txt", "written"), prefix, false);
+            PrivateJarCopy.create(jar("a.txt", "vouched"), jar("a.txt", "written"), "jgdms-pjc-mismatch-", false);
             fail("a copy that does not hold the vouched-for bytes was returned");
         } catch (IOException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("does not hold the verified bytes"));
+            assertNothingIn("the refused copy was removed", own);
+        } finally {
+            System.setProperty("java.io.tmpdir", saved);
+            removeTree(own);
         }
-        List<String> after = entriesStartingWith(prefix);
-        after.removeAll(before);
-        assertTrue(new StringBuilder("the refused copy was removed, left: ").append(after).toString(),
-                after.isEmpty());
     }
 
     /** The control: the same call with identical bytes gives a copy that reads back. */
@@ -481,16 +482,32 @@ public class PrivateJarCopyTest {
         }
     }
 
-    private static List<String> entriesStartingWith(String prefix) {
-        List<String> found = new java.util.ArrayList<String>();
-        String[] names = new File(System.getProperty("java.io.tmpdir")).list();
-        for (int i = 0; names != null && i < names.length; i++) {
-            if (names[i].startsWith(prefix)) {
-                found.add(names[i]);
-            }
-        }
-        return found;
+    /*
+     * A test that asks "was anything written?" asks it of a temporary directory
+     * of its own.  In the shared one the answer depended on who else had written
+     * there: one directory left by a killed run failed the permission test on
+     * every later run (Opus and Fable reviews 2026-12-14, round 3).
+     */
+    private static File ownTmpdir() throws IOException {
+        return Files.createTempDirectory("jgdms-pjc-own-").toFile();
     }
+
+    private static void assertNothingIn(String claim, File directory) {
+        String[] names = directory.list();
+        assertTrue(new StringBuilder(claim).append(": ").append(directory).append(" cannot be listed").toString(),
+                names != null);
+        assertEquals(new StringBuilder(claim).append(", left in ").append(directory).append(": ")
+                .append(java.util.Arrays.toString(names)).toString(), 0, names.length);
+    }
+
+    private static void removeTree(File file) {
+        File[] children = file.listFiles();
+        for (int i = 0; children != null && i < children.length; i++) {
+            removeTree(children[i]);
+        }
+        file.delete();
+    }
+
 
     /**
      * {@link PrivateJarCopy#create} is public in an exported package and writes
@@ -502,16 +519,26 @@ public class PrivateJarCopyTest {
      */
     @Test
     public void aCallerWithoutThePermissionIsRefusedBeforeAnythingIsWritten() throws Exception {
-        String output = ForkedJvm.run(PermissionChild.class.getName(), "deny");
-        assertTrue(output, output.contains("OK refused"));
-        assertTrue(output, output.contains("NOTHING written"));
+        File own = ownTmpdir();
+        try {
+            String output = ForkedJvm.run(PermissionChild.class.getName(), "deny", own.getPath());
+            assertTrue(output, output.contains("OK refused"));
+            assertNothingIn("nothing was written", own);
+        } finally {
+            removeTree(own);
+        }
     }
 
     /** The control: the same caller, granted the permission, gets its copy, so the refusal above is the check's. */
     @Test
     public void aCallerWithThePermissionIsServed() throws Exception {
-        String output = ForkedJvm.run(PermissionChild.class.getName(), "allow");
-        assertTrue(output, output.contains("OK allowed"));
+        File own = ownTmpdir();
+        try {
+            String output = ForkedJvm.run(PermissionChild.class.getName(), "allow", own.getPath());
+            assertTrue(output, output.contains("OK allowed"));
+        } finally {
+            removeTree(own);
+        }
     }
 
     /** See {@link #aCallerWithoutThePermissionIsRefusedBeforeAnythingIsWritten}. */
@@ -521,6 +548,7 @@ public class PrivateJarCopyTest {
             final String testClasses = PermissionChild.class.getProtectionDomain().getCodeSource()
                     .getLocation().toString();
             final String prefix = new StringBuilder("jgdms-pjc-perm-").append(args[0]).append('-').toString();
+            System.setProperty("java.io.tmpdir", args[1]);
             Policy.setPolicy(new Policy() {
                 @Override
                 public boolean implies(ProtectionDomain domain, Permission permission) {
@@ -540,15 +568,8 @@ public class PrivateJarCopyTest {
                     System.out.println("FAIL refused although allowed");
                     System.exit(1);
                 }
-                String[] names = new File(System.getProperty("java.io.tmpdir")).list();
-                for (int i = 0; names != null && i < names.length; i++) {
-                    if (names[i].startsWith(prefix)) {
-                        System.out.println(new StringBuilder("FAIL a copy was written: ").append(names[i]).toString());
-                        System.exit(1);
-                    }
-                }
+                // The parent looks at what is left in this child's own temporary directory.
                 System.out.println("OK refused");
-                System.out.println("NOTHING written");
                 System.exit(0);
             }
             if (deny) {
