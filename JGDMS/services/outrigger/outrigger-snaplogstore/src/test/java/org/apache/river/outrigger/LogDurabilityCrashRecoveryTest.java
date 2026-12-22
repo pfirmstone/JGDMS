@@ -14,6 +14,7 @@
 package org.apache.river.outrigger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -73,8 +74,10 @@ import org.junit.rules.Timeout;
  * recovery. Stand-ins: the exporter, the transaction manager, and the crash.
  * For the crash the store directory is copied as soon as the call returns, and
  * a second space is booted from the copy. While the call runs, a record ahead
- * of its own is stalled (the prepare record of another transaction, whose
- * manager is slow to serialise, as a slow disk would be slow to write). A space
+ * of its own is stalled (a join-state record that is slow to serialise, as a
+ * slow disk would be slow to write; the store serialises that record in its
+ * turn, where it serialises an entry, a registration and a transaction before
+ * their turn). A space
  * that returns without waiting for its record is copied without it. Nothing
  * here depends on how the store orders or writes its records. Each case has a
  * control that stalls nothing and closes the store before the copy is taken.
@@ -93,6 +96,8 @@ public class LogDurabilityCrashRecoveryTest {
     private static final String STALLED = "stalled";
     /** How long a call is given to return ahead of the stalled record. */
     private static final long RETURN_WINDOW_MILLIS = 2000;
+    /** How long another caller's record may take while a manager is stalled. */
+    private static final long OTHER_CALLER_MILLIS = 10000;
     private static final int CALLERS = 8;
     private static final int CONCURRENT_WRITES = 200;
 
@@ -227,9 +232,28 @@ public class LogDurabilityCrashRecoveryTest {
     }
 
     /**
-     * Leaves a record ahead of the next operation's unwritten: another
-     * transaction is being prepared and its record is stalled.
+     * Leaves a record ahead of the next operation's unwritten: a join-state
+     * record that stalls while it is serialised, which the store does in the
+     * record's turn. Once released it fails, so it is never written and the
+     * copy has no join state to recover.
      */
+    private Stall stallAnEarlierRecord() throws Exception {
+        final Stall s = stall = new Stall();
+        final StorableObject<?> slow = (StorableObject<?>) Proxy.newProxyInstance(
+                StorableObject.class.getClassLoader(),
+                new Class<?>[] { StorableObject.class }, (proxy, method, args) -> {
+            if (method.getName().equals("store")) {
+                s.await();
+                throw new UnsupportedOperationException("the stalled record is abandoned");
+            }
+            return null;
+        });
+        calls.submit(() -> lastLog.joinStateOp(slow));
+        assertTrue("the earlier record did not stall", s.entered.await(10, TimeUnit.SECONDS));
+        return s;
+    }
+
+    /** Another transaction is being prepared and its manager is slow to serialise. */
     private Stall stallAPrepareRecord(PersistentOutriggerImpl server) throws Exception {
         final Manager slow = new Manager(STALLED);
         server.write(new EntryRep(new Item("slow")), new ServerTransaction(slow, OTHER_ID),
@@ -266,7 +290,7 @@ public class LogDurabilityCrashRecoveryTest {
             lastStore.close();
             return boot(crashImage(dir));
         }
-        final Stall s = stallAPrepareRecord(first);
+        final Stall s = stallAnEarlierRecord();
         final Future<?> call = calls.submit(operation);
         boolean early = true;
         try {
@@ -416,6 +440,29 @@ public class LogDurabilityCrashRecoveryTest {
         for (int i = 0; i < CONCURRENT_WRITES; i++) {
             assertTrue(text("write lost: ", i), present(second, Integer.toString(i)));
         }
+    }
+
+    /**
+     * A transaction manager is the client's object, and code of its class runs
+     * when the prepare record is serialised. A slow one holds up its own
+     * caller, not the records of the others.
+     */
+    @Test
+    public void aManagerSlowToSerialiseDoesNotHoldUpAnotherCaller() throws Exception {
+        final PersistentOutriggerImpl first = boot(tmp.newFolder("space"));
+        final Stall s = stallAPrepareRecord(first);
+        final Future<?> write = calls.submit(
+                () -> first.write(new EntryRep(new Item("a")), null, Lease.FOREVER));
+        boolean waited = false;
+        try {
+            write.get(OTHER_CALLER_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException held) {
+            waited = true;
+        }
+        s.release.countDown();
+        observed("another caller's write waited for a stalled manager=", waited);
+        assertFalse("another caller's write waited for a manager that is slow to serialise",
+                waited);
     }
 
     @Test(expected = RejectedExecutionException.class)

@@ -23,6 +23,8 @@ import java.util.Observable;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import net.jini.id.Uuid;
@@ -43,7 +45,9 @@ import org.apache.river.outrigger.proxy.StorableResource;
  * monitor (a transaction's, a leased resource's, a watcher's) when it takes
  * the lock, so writing a record must not wait for a monitor that another thread
  * can hold while it calls in here. {@code Txn.store} takes the transaction's
- * monitor, which {@code prepare} already holds.
+ * monitor, which {@code prepare} already holds. An entry, a registration and
+ * a transaction are serialised before the lock is taken, so the lock is not
+ * held while code chosen by a client runs (see {@code record}).
  * <p>
  * Failure: an unchecked failure while writing a record, such as an object that
  * cannot be stored, is logged at SEVERE and not thrown, because the server does
@@ -56,7 +60,7 @@ public class LogOutputFile implements LogOps {
     /** Logger for logging persistent store related information */
     private static final Logger logger = 
 	Logger.getLogger(OutriggerServerImpl.storeLoggerName);
-    private final LogOps logFile;
+    private final LogOutputFileImpl logFile;
     /* Fair: callers are served in arrival order, so a busy space cannot
      * starve one of them.
      */
@@ -80,18 +84,49 @@ public class LogOutputFile implements LogOps {
      * @throws RejectedExecutionException if the log has been closed
      */
     private void record(Runnable op) {
+	record(() -> null, nothing -> op.run());
+    }
+
+    /**
+     * Serialises a record's objects, then writes the record on this thread,
+     * in turn.
+     * <p>
+     * The objects are serialised before the lock is taken. Serialising a
+     * transaction manager or an event listener runs code of that object's
+     * class, and the client chooses the object. Under the lock, an object
+     * that is slow to serialise, or never returns, would hold up every
+     * caller's record and <code>close()</code> (seen 2026-12-22 at 12cd1387c:
+     * LogDurabilityCrashRecoveryTest stalled one manager and a write, a take,
+     * a prepare and a commit by other callers each waited for it). It is safe
+     * to serialise first only where the object cannot change before its record
+     * is written: the caller holds its monitor, or no other thread has the
+     * object yet.
+     *
+     * @throws RejectedExecutionException if the log has been closed
+     */
+    private <R> void record(Supplier<R> serialise, Consumer<R> write) {
 	Throwable failure = null;
+	R serialised = null;
+	try {
+	    serialised = AccessController.doPrivileged(
+		(PrivilegedAction<R>) serialise::get, context);
+	} catch (RuntimeException | Error e) {
+	    failure = e;
+	}
+	final R record = serialised;
 	lock.lock();
 	try {
 	    if (closed)
 		throw new RejectedExecutionException("The space's log is closed");
-	    try {
-		AccessController.doPrivileged((PrivilegedAction<Void>) () -> {
-		    op.run();
-		    return null;
-		}, context);
-	    } catch (RuntimeException | Error e) {
-		failure = e;
+	    if (failure == null) {
+		try {
+		    AccessController.doPrivileged((PrivilegedAction<Void>) () -> {
+			write.accept(record);
+			return null;
+		    }, context);
+		} catch (RuntimeException | Error e) {
+		    failure = e;
+		}
 	    }
 	} finally {
 	    lock.unlock();
@@ -108,6 +143,12 @@ public class LogOutputFile implements LogOps {
 	});
     }
 
+    /* Serialised under the lock, unlike the other records. The join state is
+     * read when it is serialised and its callers (start-up and JoinAdmin
+     * calls) hold no monitor from the change to this call. Serialised outside
+     * the lock, two changes could be written in the other order and the older
+     * state recovered.
+     */
     @Override
     public void joinStateOp(StorableObject state) {
 	record(() -> {
@@ -117,16 +158,14 @@ public class LogOutputFile implements LogOps {
 
     @Override
     public void writeOp(StorableResource entry, Long txnId) {
-	record(() -> {
-	    logFile.writeOp(entry, txnId);
-	});
+	record(() -> new Resource(entry),
+	    entryRecord -> logFile.writeRecord(entryRecord, txnId));
     }
 
     @Override
     public void writeOp(StorableResource[] entries, Long txnId) {
-	record(() -> {
-	    logFile.writeOp(entries, txnId);
-	});
+	record(() -> LogOutputFileImpl.resources(entries),
+	    entryRecords -> logFile.writeRecords(entryRecords, txnId));
     }
 
     @Override
@@ -145,9 +184,8 @@ public class LogOutputFile implements LogOps {
 
     @Override
     public void registerOp(StorableResource registration, String type, StorableObject[] templates) {
-	record(() -> {
-	    logFile.registerOp(registration, type, templates);
-	});
+	record(() -> new Registration(registration, type, templates),
+	    registrationRecord -> logFile.registerRecord(registrationRecord));
     }
 
     @Override
@@ -166,9 +204,8 @@ public class LogOutputFile implements LogOps {
 
     @Override
     public void prepareOp(Long txnId, StorableObject transaction) {
-	record(() -> {
-	    logFile.prepareOp(txnId, transaction);
-	});
+	record(() -> new BaseObject(transaction),
+	    transactionRecord -> logFile.prepareRecord(txnId, transactionRecord));
     }
 
     @Override
@@ -204,7 +241,7 @@ public class LogOutputFile implements LogOps {
 	}
 	try {
 	    closed = true;
-	    ((LogOutputFileImpl) logFile).destroy();
+	    logFile.destroy();
 	} finally {
 	    if (locked) lock.unlock();
 	}
@@ -216,7 +253,7 @@ public class LogOutputFile implements LogOps {
 	lock.lock();
 	try {
 	    closed = true;
-	    ((LogOutputFileImpl)logFile).close();
+	    logFile.close();
 	} catch (IOException ex) {
 	    logger.log(Level.WARNING, "Unable to close LogFile", ex);
 	} finally {
@@ -225,7 +262,7 @@ public class LogOutputFile implements LogOps {
     }
     
     Observable observable() {
-	return ((LogOutputFileImpl) logFile).observable();
+	return logFile.observable();
     }
     
 }
