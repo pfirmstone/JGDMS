@@ -18,6 +18,7 @@
 package au.net.zeus.jgdms.der.schema;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -84,9 +85,37 @@ class ObjectTypedSerialFieldReachTest {
             "ServiceItem.service"
     );
 
-    /** Matches {@code new SerialForm(<anything-but-comma>, Object.class)} (comment/string-stripped source). */
-    private static final Pattern SITE_PATTERN =
-            Pattern.compile("new\\s+SerialForm\\s*\\(\\s*([^,]+?)\\s*,\\s*Object\\.class\\s*\\)");
+    /**
+     * Matches {@code new SerialForm(<anything-but-comma>, Object.class)} in comment-stripped source,
+     * with the class named plainly or qualified ({@code AtomicSerial.SerialForm}) and with or
+     * without the third ({@code unshared}) argument. Main sources already use both the qualified
+     * name and the three-argument constructor for other types, so a pattern that knows only the
+     * plain two-argument form lets a new {@code Object} field through unseen.
+     */
+    private static final Pattern SITE_PATTERN = Pattern.compile(
+            new StringBuilder("new\\s+(?:[A-Za-z_$][\\w$]*\\s*\\.\\s*)*SerialForm\\s*\\(")
+            .append("\\s*([^,]+?)\\s*,\\s*Object\\.class\\s*(?:,[^()]*)?\\)").toString());
+
+    /** Every way a serial field can be declared {@code Object}; a type that only ends in "Object" is not one. */
+    @Test
+    void scan_seesEverySpellingOfAnObjectTypedField(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("Spellings.java");
+        Files.writeString(file, String.join("\n",
+                "class Spellings {",
+                "    static Object[] forms() {",
+                "        return new Object[] {",
+                "            new SerialForm(\"plain\", Object.class),",
+                "            new SerialForm(\"unshared\", Object.class, true),",
+                "            new AtomicSerial.SerialForm(\"qualified\", Object.class),",
+                "            new org.apache.river.api.io.AtomicSerial.SerialForm(\"full\", Object.class, false),",
+                "            new SerialForm(\"other\", MarshalledObject.class, true),",
+                "        };",
+                "    }",
+                "}"));
+        List<String> hits = new ArrayList<>();
+        scanFile(file, hits);
+        assertEquals(List.of("Spellings.plain", "Spellings.unshared", "Spellings.qualified", "Spellings.full"), hits);
+    }
 
     @Test
     void objectTypedSerialFieldSites_matchReviewedAllowlist() throws IOException {

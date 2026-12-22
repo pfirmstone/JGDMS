@@ -33,8 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * {@code EventRegistration.source} and {@code RemoteEvent.source} are both declared
  * {@code Object.class}, and both travel as {@code Any}. These round trips go through an
- * {@code ATOMIC_DER} {@link MarshalledInstance}, so that the whole-stream admission which runs
- * ahead of construction also walks the {@code Any} field.
+ * {@code ATOMIC_DER} {@link MarshalledInstance}, which is decoded at record level: whole-stream
+ * admission does not run on this path. The DER object stream, where it does, is covered by
+ * {@code AnyFieldStreamAdmissionTest}.
  */
 class EventSourceMarshalledRoundTripTest {
 
