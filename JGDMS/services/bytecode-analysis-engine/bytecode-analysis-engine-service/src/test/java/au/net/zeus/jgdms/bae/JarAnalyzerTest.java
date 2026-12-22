@@ -454,6 +454,104 @@ public class JarAnalyzerTest {
     }
 
     // =========================================================================
+    // Fable review 2026-12-23: an entry stored under a directory name
+    // =========================================================================
+
+    /** The bytes {@code JarFile.getJarEntry(name)} leads to, as a class loader reads them; {@code null} if no entry. */
+    private static byte[] asTheLoaderReads(byte[] jarBytes, String name) throws IOException {
+        File file = Files.createTempFile("jgdms-bae-test-", ".jar").toFile();
+        try {
+            Files.write(file.toPath(), jarBytes);
+            try (JarFile jar = new JarFile(file)) {
+                JarEntry entry = jar.getJarEntry(name);
+                if (entry == null) {
+                    return null;
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (java.io.InputStream in = jar.getInputStream(entry)) {
+                    byte[] buf = new byte[4096];
+                    for (int n = in.read(buf); n > 0; n = in.read(buf)) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                return out.toByteArray();
+            }
+        } finally {
+            file.delete();
+        }
+    }
+
+    /**
+     * A class stored in an entry named as a directory, {@code .../Hidden.class/}.
+     * {@code JarFile.getJarEntry(".../Hidden.class")} answers with that entry
+     * when the jar has none of the exact name, and its stream gives the data, so
+     * a class loader that looks the class up by its path defines it.  The
+     * analysis took only names ending in {@code .class} for classes: the hidden
+     * class was read past unanalysed and the jar derived COMPLIANT (Fable review
+     * 2026-12-23; measured on DirtyChai JDK 27).  The loader's view is checked
+     * first, so the fixture is known to hide the class.  Runtime tier: fast.
+     */
+    @Test
+    public void testClassStoredUnderADirectoryName_jarIsNotCompliant() throws Exception {
+        String hidden = "au/net/zeus/jgdms/bae/test/Hidden";
+        String path = new StringBuilder(hidden).append(".class").toString();
+        byte[] hiddenClass = plainSerializableClassBytes(hidden);
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("au/net/zeus/jgdms/bae/test/MinimalClass.class", minimalClassBytes());
+        entries.put(new StringBuilder(path).append('/').toString(), hiddenClass);
+        byte[] jar = jarOfClasses(entries);
+
+        assertEquals("control: at its own path the class makes the jar NON_COMPLIANT", VerdictType.NON_COMPLIANT,
+                analyzer.analyze(new AnalysisRequest(buildJar(hiddenClass, path, null), HASH, null))
+                        .deriveVerdictType());
+        assertArrayEquals("control: a loader asking for the class's path is given the hidden class",
+                hiddenClass, asTheLoaderReads(jar, path));
+
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jar, HASH, null));
+        assertEquals("a class the loader can define was not analysed",
+                VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
+     * The same for {@code META-INF/PERMISSIONS.LIST/}: the client's loader reads
+     * the advisory permissions through {@code getJarEntry}, so it reads this
+     * entry, and the analysis, which matched the exact name, reported no
+     * declared permissions; a declared {@code SocketPermission} then did not make
+     * the jar INCONCLUSIVE.  Runtime tier: fast.
+     */
+    @Test
+    public void testPermissionsListStoredUnderADirectoryName_jarIsNotCompliant() throws Exception {
+        String list = "permission java.net.SocketPermission \"*\", \"connect\";\n";
+        byte[] listBytes = list.getBytes(StandardCharsets.UTF_8);
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("au/net/zeus/jgdms/bae/test/MinimalClass.class", minimalClassBytes());
+        entries.put("META-INF/PERMISSIONS.LIST/", listBytes);
+        byte[] jar = jarOfClasses(entries);
+
+        assertEquals("control: under its own name the list makes the jar INCONCLUSIVE", VerdictType.INCONCLUSIVE,
+                analyzer.analyze(new AnalysisRequest(buildJar(minimalClassBytes(), list), HASH, null))
+                        .deriveVerdictType());
+        assertArrayEquals("control: a loader asking for the list is given the hidden one",
+                listBytes, asTheLoaderReads(jar, "META-INF/PERMISSIONS.LIST"));
+
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jar, HASH, null));
+        assertEquals("permissions the loader reads were not seen by the analysis",
+                VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /** The control: an ordinary directory entry, which holds no data, changes nothing. */
+    @Test
+    public void testEmptyDirectoryEntries_areIgnored() throws Exception {
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("au/", new byte[0]);
+        entries.put("au/net/zeus/jgdms/bae/test/", new byte[0]);
+        entries.put("au/net/zeus/jgdms/bae/test/MinimalClass.class", minimalClassBytes());
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jarOfClasses(entries), HASH, null));
+        assertEquals(1, report.getResults().size());
+        assertEquals(VerdictType.COMPLIANT, report.deriveVerdictType());
+    }
+
+    // =========================================================================
     // PERMISSIONS.LIST — signature covers declared permissions
     // =========================================================================
 

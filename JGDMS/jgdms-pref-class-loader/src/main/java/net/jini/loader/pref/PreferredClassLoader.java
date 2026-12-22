@@ -854,7 +854,13 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	/* The jar is the one held open since it was verified: it is read, not closed. */
 	JarFile jar = heldJar(copy, url);
 	JarEntry entry = jar.getJarEntry(resource);
-	if (entry == null) {
+	/*
+	 * Only the entry of exactly this name is the list: getJarEntry also
+	 * answers with a directory entry "<resource>/" and the data it holds,
+	 * which the bytecode analysis does not take for the list (Fable review
+	 * 2026-12-23).
+	 */
+	if (entry == null || !resource.equals(entry.getName())) {
 	    return null;
 	}
 	InputStream in = jar.getInputStream(entry);

@@ -392,6 +392,80 @@ public class CodebaseVerificationResolveTest {
     }
 
     // ------------------------------------------------------------------
+    // Fable review 2026-12-23: an entry stored under a directory name
+    // ------------------------------------------------------------------
+
+    /** The jar of {@code classes/<variant>} with one more entry of the given name and data. */
+    private static byte[] jarWithEntry(String variant, String entryName, byte[] data) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        JarOutputStream jos = new JarOutputStream(bytes);
+        File root = new File(classesDir, variant);
+        addClasses(jos, root, root);
+        jos.putNextEntry(new JarEntry(entryName));
+        jos.write(data);
+        jos.closeEntry();
+        jos.close();
+        return bytes.toByteArray();
+    }
+
+    /**
+     * A class file stored in an entry named as a directory,
+     * {@code p/Marker.class/}, is not a class of the jar.
+     * {@code JarFile.getJarEntry("p/Marker.class")} answers with that entry when
+     * no entry has the exact name, and the loader defined the class from it,
+     * while the bytecode analysis, which takes the names ending in
+     * {@code .class} for classes, never saw it: a jar with a COMPLIANT verdict
+     * loaded a class nobody analysed (Fable review 2026-12-23, measured).
+     */
+    @Test
+    public void aClassStoredUnderADirectoryNameIsNotDefined() throws Exception {
+        byte[] hidden = Files.readAllBytes(new File(classesDir, "a/p/Marker.class").toPath());
+        byte[] app = jarWithEntry("e", "p/Marker.class/", hidden);
+        server.serve("/app.jar", app);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+
+        assertEquals("service", resolve(url));
+        ClassLoader loader = loaderFor(url);
+        assertNotNull("resolve() built a loader", loader);
+        assertEquals("control: the loader serves the jar's ordinary classes",
+                "p.Extra", loader.loadClass("p.Extra").getName());
+        try {
+            Class<?> defined = loader.loadClass("p.Marker");
+            fail(new StringBuilder("a class was defined from a directory entry: ").append(defined)
+                    .append(", ORIGIN ").append(defined.getField("ORIGIN").get(null)).toString());
+        } catch (ClassNotFoundException expected) {
+            // the jar has no entry named p/Marker.class
+        }
+    }
+
+    /**
+     * The same for the preferred list: {@code META-INF/PREFERRED.LIST/} is not
+     * the jar's preferred list.  With the list read from that entry every class
+     * of the jar was preferred, so the jar's {@code p.Marker} (A) was defined
+     * where the parent's (B) should have been.
+     */
+    @Test
+    public void aPreferredListStoredUnderADirectoryNameIsNotRead() throws Exception {
+        byte[] list = "PreferredResources-Version: 1.0\nPreferred: true\n".getBytes(StandardCharsets.UTF_8);
+        byte[] app = jarWithEntry("a", "META-INF/PREFERRED.LIST/", list);
+        URL url = new URL("http://localhost:1/app.jar");
+        java.net.URLClassLoader parent = new java.net.URLClassLoader(
+                new URL[]{ new File(classesDir, "b").toURI().toURL() }, null);
+        org.apache.river.api.net.PrivateJarCopy copy =
+                org.apache.river.api.net.PrivateJarCopy.create(app, "jgdms-verified-", true);
+        PreferredClassLoader loader = new PreferredClassLoader(new URL[]{ url }, parent, null, false, null,
+                null, null, Collections.singletonMap(url.toExternalForm(), copy));
+        try {
+            assertEquals("control: the parent has its own p.Marker", "B", origin(parent));
+            assertEquals("a list in a directory entry made the jar's classes preferred", "B", origin(loader));
+        } finally {
+            loader.close();
+            parent.close();
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Opus F6 / Fable 7: the verified copy is private, held and removed
     // ------------------------------------------------------------------
 

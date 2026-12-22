@@ -514,7 +514,15 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         Class<?> findClass(String packageName, String name, String origName) {
             String entryName = new StringBuilder(prefixName.length() + name.length()).append(prefixName).append(name).toString();
             JarEntry entry = jf.getJarEntry(entryName);
-            if (entry != null) {
+            // Only the entry of exactly this name is the class.  getJarEntry
+            // also answers "p/C.class" with a directory entry "p/C.class/" when
+            // the jar has no entry of the exact name, and that entry's stream
+            // gives whatever data it holds.  A class file stored there was
+            // defined, although a reader that takes the names ending in
+            // ".class" for the jar's classes (the bytecode analysis behind a
+            // codebase verdict) never saw it (Fable review 2026-12-23; measured,
+            // CodebaseVerificationResolveTest in jgdms-pref-class-loader).
+            if (entry != null && entryName.equals(entry.getName())) {
                 /**
                  * Avoid recursive load class, especially the class
                  * is an implementation class of security provider

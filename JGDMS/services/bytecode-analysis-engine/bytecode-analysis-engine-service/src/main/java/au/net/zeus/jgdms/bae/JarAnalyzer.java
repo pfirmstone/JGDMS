@@ -247,7 +247,24 @@ final class JarAnalyzer {
                             if (!entryName.endsWith(".class")) {
                                 // Not a class entry: still read under the same
                                 // caps, so the caps describe the whole jar.
-                                drainEntry(in, entryName, counters);
+                                long drained = drainEntry(in, entryName, counters);
+                                if (drained > 0 && entryName.endsWith("/")) {
+                                    // An entry named as a directory that holds
+                                    // data.  JarFile.getJarEntry("p/C.class")
+                                    // answers with the entry "p/C.class/" when
+                                    // no entry has the exact name, and its
+                                    // stream gives this data.  The client's
+                                    // loader defined a class from it, and read
+                                    // a permissions list from it, that this
+                                    // loop had read past: the jar derived
+                                    // COMPLIANT with a class nobody analysed
+                                    // (Fable review 2026-12-23; measured,
+                                    // DirtyChai JDK 27, JarAnalyzerTest).  The
+                                    // jar is refused like one holding a class
+                                    // that cannot be parsed; a directory entry
+                                    // of an ordinary jar holds no data.
+                                    parseFailures.add(entryName);
+                                }
                                 continue;
                             }
                             counters.classEntries++;
@@ -500,7 +517,9 @@ final class JarAnalyzer {
      */
     private static byte[] readEntry(InputStream zis, String entryName,
                                     CapCounters counters) throws IOException {
-        return readCapped(zis, entryName, counters, true);
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(READ_CHUNK_SIZE);
+        readCapped(zis, entryName, counters, buf);
+        return buf.toByteArray();
     }
 
     /**
@@ -519,13 +538,14 @@ final class JarAnalyzer {
      * @param entryName the entry's name, for diagnostics
      * @param counters  running totals shared across the whole {@link #analyze}
      *                  call
+     * @return the number of bytes the entry held
      * @throws CapExceededException if the per-entry or aggregate cap is
      *                               exceeded while draining
      * @throws IOException if a genuine I/O error occurs
      */
-    private static void drainEntry(InputStream zis, String entryName,
+    private static long drainEntry(InputStream zis, String entryName,
                                    CapCounters counters) throws IOException {
-        readCapped(zis, entryName, counters, false);
+        return readCapped(zis, entryName, counters, null);
     }
 
     /**
@@ -536,16 +556,13 @@ final class JarAnalyzer {
      * — i.e. the cap fires the moment it is exceeded, not after the entry has
      * been fully (and unboundedly) inflated.
      *
-     * @param capture if {@code true}, bytes are accumulated and returned; if
-     *                {@code false}, bytes are read and discarded (draining)
-     * @return the entry's bytes if {@code capture} is {@code true};
-     *         {@code null} otherwise
+     * @param capture where the bytes are accumulated, or {@code null} to read
+     *                and discard them (draining)
+     * @return the number of bytes read from the entry
      */
-    private static byte[] readCapped(InputStream zis, String entryName,
-                                     CapCounters counters, boolean capture)
+    private static long readCapped(InputStream zis, String entryName,
+                                   CapCounters counters, ByteArrayOutputStream capture)
             throws IOException {
-        ByteArrayOutputStream buf = capture
-                ? new ByteArrayOutputStream(READ_CHUNK_SIZE) : null;
         byte[] tmp = new byte[READ_CHUNK_SIZE];
         long entryTotal = 0;
         int n;
@@ -565,11 +582,11 @@ final class JarAnalyzer {
                         .append(" bytes (while reading entry '").append(entryName)
                         .append("')").toString());
             }
-            if (capture) {
-                buf.write(tmp, 0, n);
+            if (capture != null) {
+                capture.write(tmp, 0, n);
             }
         }
-        return capture ? buf.toByteArray() : null;
+        return entryTotal;
     }
 
     /**
