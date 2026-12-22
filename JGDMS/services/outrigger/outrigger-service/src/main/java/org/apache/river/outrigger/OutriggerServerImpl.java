@@ -250,6 +250,27 @@ public class OutriggerServerImpl
 	"persistenceDirectory";
 
     /**
+     * Reads the <code>maxLogCloseDelay</code> configuration entry: the longest
+     * time the snaplogstore waits for its log on close and destroy, and the
+     * longest the destroy thread waits for the thread that records lease
+     * expiries in that log. Here rather than in the store so that the two
+     * have one default and one range.
+     *
+     * @param config the server's configuration
+     * @return the delay in milliseconds, zero or more
+     * @throws ConfigurationException if the entry is not a non-negative long
+     */
+    public static long maxLogCloseDelay(Configuration config)
+	throws ConfigurationException
+    {
+	/* 30 s lets a long queue of records, each an append and a sync,
+	 * through on a slow disk.
+	 */
+	return Config.getLongEntry(config, COMPONENT_NAME, "maxLogCloseDelay",
+				   30 * SECONDS, 0, Long.MAX_VALUE);
+    }
+
+    /**
      * List of <code>org.apache.river.outrigger.EntryHolder</code>s for 
      * each specific type.
      */
@@ -531,6 +552,12 @@ public class OutriggerServerImpl
     private final long maxUnexportDelay;
 
     /**
+     * When destroying the space, how long to wait for the thread that writes
+     * lease expiries to the log, see {@link #maxLogCloseDelay(Configuration)}
+     */
+    private final long maxLogCloseDelay;
+
+    /**
      * Length of time to sleep between unexport attempts
      */
     private final long unexportRetryDelay;
@@ -664,6 +691,7 @@ public class OutriggerServerImpl
             nextLimit = h.nextLimit;
             takeLimit = h.takeLimit;
             maxUnexportDelay = h.maxUnexportDelay;
+            maxLogCloseDelay = h.maxLogCloseDelay;
             unexportRetryDelay = h.unexportRetryDelay;
             templateReaperThread = h.templateReaperThread;
             entryReaperThread = h.entryReaperThread;
@@ -695,6 +723,7 @@ public class OutriggerServerImpl
             nextLimit = 0;
             takeLimit = 0;
             maxUnexportDelay = 0;
+            maxLogCloseDelay = 0;
             unexportRetryDelay = 0;
             notifier = null; 
             templateReaperThread = null;
@@ -1091,6 +1120,7 @@ public class OutriggerServerImpl
         int nextLimit;
         int takeLimit;
         long maxUnexportDelay;
+        long maxLogCloseDelay;
         long unexportRetryDelay;
         TemplateReaper templateReaperThread;
         EntryReaper entryReaperThread;
@@ -1391,7 +1421,9 @@ public class OutriggerServerImpl
             h.maxUnexportDelay = Config.getLongEntry(config, COMPONENT_NAME, 
                 "maxUnexportDelay", 2 * MINUTES, 0, Long.MAX_VALUE);
 
-            h.unexportRetryDelay = Config.getLongEntry(config, COMPONENT_NAME, 
+            h.maxLogCloseDelay = maxLogCloseDelay(config);
+
+            h.unexportRetryDelay = Config.getLongEntry(config, COMPONENT_NAME,
                 "unexportRetryDelay", SECONDS, 1, Long.MAX_VALUE);
 
 
@@ -4003,10 +4035,10 @@ public class OutriggerServerImpl
 		 * record that does not finish it never ends, and this thread
 		 * would not get to the store, whose own wait for the log is
 		 * limited. The store refuses the expiry record once it has
-		 * stopped the log. The limit is the one already given to
-		 * calls in progress.
+		 * stopped the log. What is waited for is a log writer, so the
+		 * limit is the one the store gives its log.
 		 */
-		joinThread(expirationOpQueue, maxUnexportDelay);
+		joinThread(expirationOpQueue, maxLogCloseDelay);
 	    }
 
 	    if (store != null) {
@@ -4927,11 +4959,17 @@ public class OutriggerServerImpl
 	     * check above to the remove below.
 	     */
 	    txn.makeInactive();
+
+	    /* Ahead of the try: if the log refuses the record, because it has
+	     * been closed, nothing is committed and the transaction stays in
+	     * the table for its manager to ask again. Removed, it would be
+	     * answered with UnknownTransactionException, which a manager may
+	     * take for a commit already done.
+	     */
+	    if (log != null)
+		log.commitOp(txn.getId());
+
 	    try {
-
-		if (log != null)
-		    log.commitOp(txn.getId());
-
 		txn.commit(this);
 	    } finally {
 		txnTable.remove(mgr, id);

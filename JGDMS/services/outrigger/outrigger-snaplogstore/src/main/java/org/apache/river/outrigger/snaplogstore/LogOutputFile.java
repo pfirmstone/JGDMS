@@ -15,10 +15,12 @@
  */
 package org.apache.river.outrigger.snaplogstore;
 
+import java.io.File;
 import java.io.IOException;
 import java.security.AccessControlContext;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
+import java.util.List;
 import java.util.Observable;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -313,15 +315,23 @@ public class LogOutputFile implements LogOps {
 	return true;
     }
 
-    /** Closes and deletes the log. Call only after {@link #stopRecords} has returned true. */
-    void destroy() {
+    /**
+     * Closes and deletes the log. Call only after {@link #stopRecords} has
+     * returned true.
+     *
+     * @return the log files that could not be deleted
+     */
+    List<File> destroy() {
+	final List<File> left;
 	lock.lock();
 	try {
-	    logFile.destroy();
+	    left = logFile.destroy();
 	} finally {
 	    lock.unlock();
 	}
-	logger.log(Level.INFO, "Log destroyed");
+	if (left.isEmpty())
+	    logger.log(Level.INFO, "Log destroyed");
+	return left;
     }
     
     /**

@@ -26,6 +26,7 @@ import org.apache.river.system.FileSystem;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -71,13 +72,7 @@ public class LogStore implements Store {
 				"maxOps",
 				1000, 1, Integer.MAX_VALUE);
 
-	/* 30 s lets a long queue of records, each an append and a sync,
-	 * through on a slow disk.
-	 */
-	maxLogCloseDelay = Config.getLongEntry(config,
-				OutriggerServerImpl.COMPONENT_NAME,
-				"maxLogCloseDelay",
-				30000, 0, Long.MAX_VALUE);
+	maxLogCloseDelay = OutriggerServerImpl.maxLogCloseDelay(config);
 	logger.log(Level.CONFIG,
 		"close and destroy wait at most {0} ms for the log",
 		Long.valueOf(maxLogCloseDelay));
@@ -125,14 +120,19 @@ public class LogStore implements Store {
     /**
      * Destroy everything.
      *
-     * @throws IOException if a record is still being written after
-     *         <code>maxLogCloseDelay</code>. Nothing is deleted then, so the
-     *         directory is still a store that a space can start on. The log
-     *         takes no further record.
+     * @throws IOException if a file of the store is left, or may be written
+     *         again. If a record is still being written after
+     *         <code>maxLogCloseDelay</code>, nothing is deleted, so the
+     *         directory is still a store that a space can start on.
+     *         Otherwise the message names the files that could not be deleted;
+     *         while a log file is one of them the snapshot is kept. It also
+     *         says so if the snapshot writer did not stop, because it may
+     *         write the directory again. The log takes no further record in
+     *         any case.
      */
     public void destroy() throws IOException {
-	/* The log first: once the snapshot is deleted, log files left behind
-	 * would recover as part of the space, or as a space that was destroyed.
+	/* The log first: if the record in progress does not finish, nothing is
+	 * deleted.
 	 */
 	if (!log.stopRecords()) {
 	    logger.log(Level.WARNING,
@@ -146,9 +146,33 @@ public class LogStore implements Store {
 		.append(path)
 		.toString());
 	}
-	be.destroy();
-	log.destroy();
+	// The consumer reads the log files and writes the snapshot.
+	final boolean consumerStopped = be.stopConsumer();
+	/* Log files before the snapshot. Log files without the snapshot they
+	 * follow would recover as part of the space, or as part of a space that
+	 * was destroyed. In this order a destroy cut short leaves no such files,
+	 * and the snapshot is kept while one of them cannot be deleted.
+	 */
+	final List<File> left = log.destroy();
+	final boolean snapshotKept = !left.isEmpty();
+	if (!snapshotKept)
+	    left.addAll(be.destroySnapshot());
+	else if (consumerStopped)
+	    be.closeWithinLimit();
 	new File(path).delete();
+	if (left.isEmpty() && consumerStopped)
+	    return;
+	final StringBuilder problem =
+	    new StringBuilder("store not destroyed in ").append(path);
+	if (!left.isEmpty())
+	    problem.append("; could not delete ").append(left);
+	if (snapshotKept)
+	    problem.append("; the snapshot is kept");
+	if (!consumerStopped)
+	    problem.append("; the snapshot writer is still running");
+	final String message = problem.toString();
+	logger.log(Level.WARNING, "{0}", message);
+	throw new IOException(message);
     }
 
     // Inherit from super

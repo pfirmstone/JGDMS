@@ -24,7 +24,9 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.List;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -94,8 +96,11 @@ class LogFile {
     protected static final byte BATCH_TAKE_OP 	= 14;
 
     /** Logger for logging persistent store related information */
-    private static final Logger logger = 
+    private static final Logger logger =
 	Logger.getLogger(OutriggerServerImpl.storeLoggerName);
+
+    /** How long destroy() waits before it tries a failed delete again. */
+    private static final long RETRY_DELETE_MILLIS = 100;
 
     /**
      * Create a log file with the given base directory, base file name
@@ -128,7 +133,7 @@ class LogFile {
 		pname = ".";
 	    baseDir = new File(pname);
 	    if (baseFile.charAt(baseFile.length() - 1) != '.')
-		baseFile += ".";
+		baseFile = new StringBuilder(baseFile).append('.').toString();
 	}
     }
 
@@ -188,27 +193,61 @@ class LogFile {
     }
 
     /**
-     * Destroy all log files associated with this stream.
+     * Destroy all log files associated with this stream. A delete that fails
+     * is tried once more after a short wait, for a file that something else
+     * has open for a moment.
+     *
+     * @return the files that are still there
      */
-    void destroy() {
+    List<File> destroy() {
 	if (logger.isLoggable(Level.FINE))
 	    logger.log(Level.FINE, "destroy");
 
-	ArrayList files = new ArrayList();
+	final List<File> files = new ArrayList<File>();
 	existingLogs(files);
-	for (int i = 0; i < files.size(); i++) {
-	    File log = (File) files.get(i);
+	List<File> left = delete(files);
+	if (!left.isEmpty()) {
+	    pause(RETRY_DELETE_MILLIS);
+	    left = delete(left);
+	}
+	for (File file : left) {
+	    logger.log(Level.INFO, "Could not delete {0}", file);
+	}
+	return left;
+    }
+
+    /** Deletes the files and returns those that are still there. */
+    private static List<File> delete(List<File> files) {
+	final List<File> left = new ArrayList<File>();
+	for (File file : files) {
 	    try {
-		if (!log.delete()) {
-		    logger.log(Level.INFO, "Could not delete {0}", log);
-		}
+		if (!file.delete() && file.exists())
+		    left.add(file);
 	    } catch (SecurityException e) {
-		if (!log.delete()) {
-		    logger.log(Level.INFO,
-			       "SecurityException : Could not delete " + log,
-			       e);
-		}
+		logger.log(Level.INFO, new StringBuilder()
+		    .append("SecurityException : Could not delete ")
+		    .append(file)
+		    .toString(), e);
+		left.add(file);
 	    }
 	}
+	return left;
+    }
+
+    /** Waits. An interrupt does not shorten the wait; the thread stays interrupted. */
+    private static void pause(long millis) {
+	final long deadline =
+	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+	boolean interrupted = false;
+	long left;
+	while ((left = deadline - System.nanoTime()) > 0) {
+	    try {
+		TimeUnit.NANOSECONDS.sleep(left);
+	    } catch (InterruptedException e) {
+		interrupted = true;
+	    }
+	}
+	if (interrupted)
+	    Thread.currentThread().interrupt();
     }
 }

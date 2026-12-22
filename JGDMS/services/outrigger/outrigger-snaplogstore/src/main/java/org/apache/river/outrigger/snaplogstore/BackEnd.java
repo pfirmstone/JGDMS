@@ -36,6 +36,7 @@ import java.util.Date;
 import java.util.Enumeration;
 import java.util.Iterator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Observable;
 import java.util.Observer;
@@ -198,8 +199,7 @@ class BackEnd implements Observer {
 	consumeLogs(true);
 
 	if (logger.isLoggable(Level.FINE)) {
-	    logger.log(Level.FINE, "recoverSnapshot: number of entries:{0}, " +
-			"number of pendingTxns:{1}, number of registrations:{2}",
+	    logger.log(Level.FINE, "recoverSnapshot: number of entries:{0}, number of pendingTxns:{1}, number of registrations:{2}",
 			new Object[]{Integer.valueOf(entries.size()),
 			Integer.valueOf(pendingTxns.size()),
 			Integer.valueOf(registrations.size())});
@@ -314,7 +314,8 @@ class BackEnd implements Observer {
 		recoveredEntryFormat = MarshallingFormat.JOSS.getFormat();
 	    } else {
 		logAndThrowRecoveryException(
-		    "Wrong file version:" + version, null);
+		    new StringBuilder().append("Wrong file version:")
+			.append(version).toString(), null);
 	    }
 
 	    sessionId.set(((Long)in.readObject()).longValue());
@@ -414,28 +415,46 @@ class BackEnd implements Observer {
     }
 
     /**
-     * Destroy the consumer thread and database
+     * Stops the consumer and waits for it, at most WAIT_FOR_THREAD, for
+     * destroy(): the consumer reads the log files and writes the snapshot.
+     * <p>
+     * An interrupt does not shorten the wait; the thread stays interrupted.
+     * Returning at once from an interrupted thread reported a consumer that
+     * was only on its way out as still writing (seen 2026-12-23, 2 of 3 runs
+     * of destroyGivesUpOnARecordThatDoesNotFinish).
+     *
+     * @return false if the consumer was still running
      */
-    void destroy() {
+    boolean stopConsumer() {
+	consumer.interrupt();
+	final long deadline =
+	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_FOR_THREAD);
+	boolean interrupted = false;
 	try {
-	    consumer.interrupt();
-
-	    // wait for consumeLogs to finish in order to avoid errors
-	    // once the database and log files are destroyed.
-	    //
-	    consumer.join(WAIT_FOR_THREAD);
-
-	} catch (InterruptedException ignore) {
-	    Thread.currentThread().interrupt();
-	} finally {
-	    try {
-		if (snapshotFile != null)
-		    snapshotFile.destroy();
-	    } catch (Throwable t) {
-		logger.log(Level.INFO, 
-		    "Exception encounter while destroying store", t);
+	    long left;
+	    while (consumer.isAlive()
+		   && (left = deadline - System.nanoTime()) > 0) {
+		try {
+		    TimeUnit.NANOSECONDS.timedJoin(consumer, left);
+		} catch (InterruptedException e) {
+		    interrupted = true;
+		}
 	    }
+	} finally {
+	    if (interrupted) Thread.currentThread().interrupt();
 	}
+	return !consumer.isAlive();
+    }
+
+    /**
+     * Closes and deletes the snapshot files. Call after {@link #stopConsumer}.
+     *
+     * @return the snapshot files that could not be deleted
+     */
+    List<File> destroySnapshot() {
+	if (snapshotFile == null)
+	    return new ArrayList<File>();
+	return snapshotFile.destroy();
     }
 
     /**
@@ -455,16 +474,10 @@ class BackEnd implements Observer {
     }
 
     /**
-     * Stops the consumer and closes the database, for a destroy that has given
-     * up on the log. The wait for the consumer is the one destroy() has
-     * always used. close() waits without limit, and whatever holds up a log
-     * record for longer than its limit, a disk that has stopped for one, holds
-     * up a snapshot too.
-     * <p>
-     * An interrupt does not shorten the wait; the thread stays interrupted.
-     * Returning at once from an interrupted thread reported a consumer that
-     * was only on its way out as still writing (seen 2026-12-23, 2 of 3 runs
-     * of destroyGivesUpOnARecordThatDoesNotFinish).
+     * Stops the consumer and closes the database, for a destroy that keeps the
+     * snapshot. The wait for the consumer is stopConsumer()'s. close() waits
+     * without limit, and whatever holds up a log record for longer than its
+     * limit, a disk that has stopped for one, holds up a snapshot too.
      *
      * @return false if the consumer was still running. The snapshot is then
      *         left open: closing it under the consumer would fail the
@@ -472,24 +485,7 @@ class BackEnd implements Observer {
      *         has finished.
      */
     boolean closeWithinLimit() {
-	consumer.interrupt();
-	final long deadline =
-	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_FOR_THREAD);
-	boolean interrupted = false;
-	try {
-	    long left;
-	    while (consumer.isAlive()
-		   && (left = deadline - System.nanoTime()) > 0) {
-		try {
-		    TimeUnit.NANOSECONDS.timedJoin(consumer, left);
-		} catch (InterruptedException e) {
-		    interrupted = true;
-		}
-	    }
-	} finally {
-	    if (interrupted) Thread.currentThread().interrupt();
-	}
-	if (consumer.isAlive())
+	if (!stopConsumer())
 	    return false;
 	closeSnapshot();
 	return true;

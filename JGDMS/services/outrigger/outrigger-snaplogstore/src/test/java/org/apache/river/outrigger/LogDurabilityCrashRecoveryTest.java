@@ -22,6 +22,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.Serializable;
+import java.lang.management.LockInfo;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -30,7 +33,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -69,8 +71,12 @@ import org.apache.river.outrigger.snaplogstore.LogStore;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.RuleChain;
 import org.junit.rules.TemporaryFolder;
+import org.junit.rules.TestWatcher;
 import org.junit.rules.Timeout;
+import org.junit.runner.Description;
+import org.junit.runners.model.TestTimedOutException;
 
 /**
  * An operation the space has acknowledged must survive the space stopping.
@@ -95,8 +101,10 @@ import org.junit.rules.Timeout;
  * slow to serialise holds up its own caller only, a closed store refuses a
  * record, {@code close} and {@code destroy} wait a limited time for the record
  * being written, a {@code destroy} that gives up leaves a store a space can
- * start on, and a record that cannot be written leaves the log readable. With
- * the default attributes that last is the join-state record of every space.
+ * start on, a {@code destroy} that leaves a file says so, a refused commit
+ * keeps its transaction, and a record that cannot be written leaves the log
+ * readable. With the default attributes that last is the join-state record of
+ * every space. A wait that runs out prints where every thread is.
  */
 public class LogDurabilityCrashRecoveryTest {
 
@@ -115,9 +123,12 @@ public class LogDurabilityCrashRecoveryTest {
     private static final int CONCURRENT_WRITES = 200;
     /** A lease long enough to outlast setting up a stall, short enough to wait out. */
     private static final long BRIEF_LEASE_MILLIS = 5000;
-    /** Quick reaping of expired leases, and a short wait for calls in progress. */
-    private static final String QUICK_TEAR_DOWN =
-            "    reapingInterval = 200L;\n    maxUnexportDelay = 1000L;\n";
+    /**
+     * Quick reaping of expired leases. The wait for calls in progress is left
+     * at its two minutes, so a destroy thread that waited that long for the
+     * lease expiry thread would miss the time limit.
+     */
+    private static final String QUICK_REAPING = "    reapingInterval = 200L;\n";
 
     /** A record held back while it is serialised, so before any byte of it is written. */
     private static final class Stall {
@@ -240,9 +251,19 @@ public class LogDurabilityCrashRecoveryTest {
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
 
-    /** A store that deadlocks fails here rather than hanging the build. */
+    /**
+     * A store that deadlocks fails here rather than hanging the build. Where
+     * every thread is goes to the output then, before the test is torn down.
+     */
     @Rule
-    public Timeout timeout = Timeout.seconds(120);
+    public RuleChain timeout = RuleChain.outerRule(new TestWatcher() {
+        @Override
+        protected void failed(Throwable e, Description test) {
+            if (e instanceof TestTimedOutException) {
+                observed(test.getMethodName(), " timed out; threads:", stacks(null));
+            }
+        }
+    }).around(Timeout.seconds(120));
 
     private final List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
     private final ExecutorService calls = Executors.newFixedThreadPool(CALLERS);
@@ -323,7 +344,7 @@ public class LogDurabilityCrashRecoveryTest {
             return null;
         });
         s.held = calls.submit(() -> lastLog.joinStateOp(slow));
-        assertTrue("the earlier record did not stall", s.entered.await(10, TimeUnit.SECONDS));
+        assertStalls("the earlier record did not stall", s);
         s.behind = calls.submit(() -> lastLog.renewOp(UuidFactory.generate(), 0L));
         assertFalse("premise: a record behind the stalled one did not wait",
                 finishesWithin(s.behind, RETURN_WINDOW_MILLIS));
@@ -337,7 +358,7 @@ public class LogDurabilityCrashRecoveryTest {
                 Lease.FOREVER);
         final Stall s = stall = new Stall();
         calls.submit(() -> server.prepare(slow, OTHER_ID));
-        assertTrue("the earlier record did not stall", s.entered.await(10, TimeUnit.SECONDS));
+        assertStalls("the earlier record did not stall", s);
         return s;
     }
 
@@ -372,16 +393,11 @@ public class LogDurabilityCrashRecoveryTest {
         returnedEarly = finishesWithin(call, RETURN_WINDOW_MILLIS);
         if (!returnedEarly) {
             s.release.countDown();
-            try {
-                call.get(30, TimeUnit.SECONDS);
-            } catch (TimeoutException slow) {
-                /* Seen in 1 of 3 runs at 284ab193d (the write case, 2026-12-23),
-                 * cause not found. Where every thread is tells a wait for the
-                 * disk from a wait for a lock.
-                 */
-                observed("the released call did not return; threads:", stacks(null));
-                throw slow;
-            }
+            /* Timed out in 1 of 3 runs at 284ab193d (the write case,
+             * 2026-12-23), cause not found. Where every thread is tells a wait
+             * for the disk from a wait for a lock.
+             */
+            await(call, 30000);
         }
         final File image = crashImage(dir);
         s.release.countDown();
@@ -406,6 +422,33 @@ public class LogDurabilityCrashRecoveryTest {
         }
     }
 
+    /** Waits for a call that has to finish; if it does not, prints every thread first. */
+    private static <T> T await(Future<T> call, long millis) throws Exception {
+        try {
+            return call.get(millis, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException slow) {
+            observed("a call did not finish within ", millis, " ms; threads:", stacks(null));
+            throw slow;
+        }
+    }
+
+    /** As {@link #await}, failing with the message. */
+    private static void assertFinishes(String message, Future<?> call, long millis)
+            throws Exception {
+        try {
+            await(call, millis);
+        } catch (TimeoutException slow) {
+            fail(message);
+        }
+    }
+
+    /** The stalled record has to be reached; if it is not, prints every thread. */
+    private static void assertStalls(String message, Stall s) throws InterruptedException {
+        final boolean entered = s.entered.await(10, TimeUnit.SECONDS);
+        if (!entered) observed(message, "; threads:", stacks(null));
+        assertTrue(message, entered);
+    }
+
     private static boolean present(PersistentOutriggerImpl server, String item) throws Exception {
         return server.read(new EntryRep(new Item(item)), null, 0, null) instanceof EntryRep;
     }
@@ -425,17 +468,20 @@ public class LogDurabilityCrashRecoveryTest {
         return b.toString();
     }
 
-    /** Where the threads are: all of them, or those with the given name. */
+    /**
+     * Where the threads are: all of them, or those with the given name. Each
+     * with its whole stack, the lock it waits for and who holds that.
+     */
     private static String stacks(String threadName) {
         final StringBuilder b = new StringBuilder();
-        for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
-            final Thread t = e.getKey();
-            if (threadName != null && !threadName.equals(t.getName())) continue;
-            b.append("\n  ").append(t.getName()).append(" (").append(t.getState()).append(")");
-            final StackTraceElement[] frames = e.getValue();
-            for (int i = 0; i < frames.length && i < 24; i++) {
-                b.append("\n    at ").append(frames[i]);
-            }
+        for (ThreadInfo t : ManagementFactory.getThreadMXBean().dumpAllThreads(true, true)) {
+            if (threadName != null && !threadName.equals(t.getThreadName())) continue;
+            b.append("\n  ").append(t.getThreadName())
+                    .append(" (").append(t.getThreadState()).append(")");
+            if (t.getLockName() != null) b.append(" waiting for ").append(t.getLockName());
+            if (t.getLockOwnerName() != null) b.append(" held by ").append(t.getLockOwnerName());
+            for (StackTraceElement frame : t.getStackTrace()) b.append("\n    at ").append(frame);
+            for (LockInfo held : t.getLockedSynchronizers()) b.append("\n    holds ").append(held);
         }
         return b.toString();
     }
@@ -552,6 +598,7 @@ public class LogDurabilityCrashRecoveryTest {
             writes.add(() -> first.write(new EntryRep(new Item(name)), null, Lease.FOREVER));
         }
         for (Future<long[]> written : calls.invokeAll(writes, 60, TimeUnit.SECONDS)) {
+            if (written.isCancelled()) observed("a write timed out; threads:", stacks(null));
             written.get();
         }
         lastStore.close();
@@ -573,6 +620,7 @@ public class LogDurabilityCrashRecoveryTest {
         final Future<?> write = calls.submit(
                 () -> first.write(new EntryRep(new Item("a")), null, Lease.FOREVER));
         final boolean waited = !finishesWithin(write, OTHER_CALLER_MILLIS);
+        if (waited) observed("another caller's write is stuck; threads:", stacks(null));
         s.release.countDown();
         observed("another caller's write waited for a stalled manager=", waited);
         assertFalse("another caller's write waited for a manager that is slow to serialise",
@@ -586,12 +634,13 @@ public class LogDurabilityCrashRecoveryTest {
         final Stall s = stall = new Stall();
         final Future<?> registration = calls.submit(() -> first.notify(
                 new EntryRep(new Item("l")), null, new SlowListener("l"), Lease.FOREVER, null));
-        assertTrue("the registration did not stall", s.entered.await(10, TimeUnit.SECONDS));
+        assertStalls("the registration did not stall", s);
         final Future<?> write = calls.submit(
                 () -> first.write(new EntryRep(new Item("a")), null, Lease.FOREVER));
         final boolean waited = !finishesWithin(write, OTHER_CALLER_MILLIS);
+        if (waited) observed("another caller's write is stuck; threads:", stacks(null));
         s.release.countDown();
-        registration.get(30, TimeUnit.SECONDS);
+        await(registration, 30000);
         observed("another caller's write waited for a stalled listener=", waited);
         assertFalse("another caller's write waited for a listener that is slow to serialise",
                 waited);
@@ -602,6 +651,30 @@ public class LogDurabilityCrashRecoveryTest {
         final PersistentOutriggerImpl first = boot(tmp.newFolder("space"));
         lastStore.close();
         first.write(new EntryRep(new Item("a")), null, Lease.FOREVER);
+    }
+
+    /**
+     * A commit that the log refuses leaves the transaction in the table, for
+     * its manager to ask again. Removed, it would be answered with
+     * UnknownTransactionException, which a manager may take for a commit that
+     * has been done.
+     */
+    @Test
+    public void aCommitRefusedByAClosedLogKeepsTheTransaction() throws Exception {
+        final Manager mgr = new Manager("mgr");
+        final PersistentOutriggerImpl first = boot(tmp.newFolder("space"));
+        first.write(new EntryRep(new Item("a")), new ServerTransaction(mgr, ID), Lease.FOREVER);
+        assertEquals(TransactionConstants.PREPARED, first.prepare(mgr, ID));
+        lastStore.close();
+        try {
+            first.commit(mgr, ID);
+            fail("a commit was accepted by a closed log");
+        } catch (RejectedExecutionException expected) {
+            observed("a commit was refused");
+        }
+        assertEquals("the transaction was forgotten",
+                org.apache.river.constants.TxnConstants.getName(TransactionConstants.PREPARED),
+                vote(first, mgr));
     }
 
     // ---- closing and destroying while a record is being written ----
@@ -666,8 +739,8 @@ public class LogDurabilityCrashRecoveryTest {
         final boolean closedEarly = finishesWithin(close, RETURN_WINDOW_MILLIS);
         s.release.countDown();
         assertFalse("close() returned while a record was being written", closedEarly);
-        write.get(30, TimeUnit.SECONDS);
-        close.get(30, TimeUnit.SECONDS);
+        await(write, 30000);
+        await(close, 30000);
         assertRefused(first);
         assertTrue("the write that close() waited for was lost",
                 present(boot(crashImage(dir)), "a"));
@@ -682,9 +755,9 @@ public class LogDurabilityCrashRecoveryTest {
             PersistentOutriggerImpl server, File dir) throws Exception {
         final long before = bytesLogged(dir);
         s.release.countDown();
-        s.held.get(30, TimeUnit.SECONDS);
+        await(s.held, 30000);
         try {
-            s.behind.get(30, TimeUnit.SECONDS);
+            await(s.behind, 30000);
             fail("a record that was waiting was accepted by a closed log");
         } catch (ExecutionException e) {
             assertTrue(text("the waiting record failed: ", e.getCause()),
@@ -722,15 +795,14 @@ public class LogDurabilityCrashRecoveryTest {
             lastStore.close();
             return null;
         });
-        assertTrue("close() waited without limit", finishesWithin(close, OTHER_CALLER_MILLIS));
-        close.get();
+        assertFinishes("close() waited without limit", close, OTHER_CALLER_MILLIS);
         assertTheStalledRecordIsWrittenAndTheLogClosed(s, first, dir);
     }
 
     /** What the call threw, or null. It has to finish within the time limit. */
     private static Throwable failureOf(Future<?> call) throws Exception {
         try {
-            call.get(OTHER_CALLER_MILLIS, TimeUnit.MILLISECONDS);
+            await(call, OTHER_CALLER_MILLIS);
             return null;
         } catch (ExecutionException e) {
             return e.getCause();
@@ -757,7 +829,7 @@ public class LogDurabilityCrashRecoveryTest {
             return Thread.interrupted();
         });
         assertTrue("the interrupt was lost",
-                destroy.get(OTHER_CALLER_MILLIS, TimeUnit.MILLISECONDS));
+                await(destroy, OTHER_CALLER_MILLIS));
         assertTheStalledRecordIsWrittenAndTheLogClosed(s, first, dir);
     }
 
@@ -821,7 +893,7 @@ public class LogDurabilityCrashRecoveryTest {
         try {
             server.destroy();
             final boolean inTime = gaveUp.await(OTHER_CALLER_MILLIS, TimeUnit.MILLISECONDS);
-            if (!inTime) observed("the destroy thread is at:", stacks("DestroyThread"));
+            if (!inTime) observed("the store did not give up; threads:", stacks(null));
             return inTime;
         } finally {
             storeLogger.removeHandler(handler);
@@ -832,7 +904,7 @@ public class LogDurabilityCrashRecoveryTest {
     @Test
     public void destroyThroughTheServerGivesUpOnARecordThatDoesNotFinish() throws Exception {
         final PersistentOutriggerImpl first =
-                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_TEAR_DOWN);
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING);
         final Stall s = stallAnEarlierRecord(true);
         final boolean gaveUp = storeGivesUpWhenTheServerIsDestroyed(first);
         s.release.countDown();
@@ -847,7 +919,7 @@ public class LogDurabilityCrashRecoveryTest {
     @Test
     public void destroyThroughTheServerGivesUpWhileALeaseExpiryWaitsForTheLog() throws Exception {
         final PersistentOutriggerImpl first =
-                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_TEAR_DOWN);
+                boot(tmp.newFolder("space"), SHORT_CLOSE_DELAY_MILLIS, QUICK_REAPING);
         final long expires = System.currentTimeMillis() + BRIEF_LEASE_MILLIS;
         first.write(new EntryRep(new Item("brief")), null, BRIEF_LEASE_MILLIS);
         final Stall s = stallAnEarlierRecord(true);
@@ -889,6 +961,67 @@ public class LogDurabilityCrashRecoveryTest {
         observed("log files after the restart=", logs, "; after destroy()=", leftNow);
         assertEquals(text("the log read at the start was not deleted: ", logs), 1, logs.size());
         assertTrue(text("destroy() left ", leftNow), left == null);
+    }
+
+    // ---- a destroy that cannot delete a file ----
+
+    /** Puts in the store a directory with a file in it: no delete of it succeeds, anywhere. */
+    private static void addUndeletable(File dir, String name) throws IOException {
+        final File f = new File(dir, name);
+        assertTrue(f.mkdir());
+        assertTrue(new File(f, "held").createNewFile());
+    }
+
+    /** A space started again on its directory, so that its snapshot holds an entry. */
+    private File spaceWithASnapshot() throws Exception {
+        final File dir = tmp.newFolder("space");
+        boot(dir).write(new EntryRep(new Item("old")), null, Lease.FOREVER);
+        lastStore.close();
+        boot(dir);
+        return dir;
+    }
+
+    private static List<String> named(File dir, String prefix) {
+        final List<String> names = new ArrayList<String>();
+        for (String name : dir.list()) {
+            if (name.startsWith(prefix)) names.add(name);
+        }
+        return names;
+    }
+
+    /** What destroy() on the store says when it fails, as it has to here. */
+    private static String refusalOfDestroy() {
+        try {
+            lastStore.destroy();
+        } catch (IOException e) {
+            observed("destroy() threw ", e);
+            return e.getMessage();
+        }
+        throw new AssertionError("destroy() reported success with a file left");
+    }
+
+    /**
+     * Log files without their snapshot would recover as part of the space, so
+     * while one cannot be deleted the snapshot stays, and the caller is told.
+     */
+    @Test
+    public void destroyThatCannotDeleteALogSaysSoAndKeepsTheSnapshot() throws Exception {
+        final File dir = spaceWithASnapshot();
+        addUndeletable(dir, "LogStore.99");
+        final String message = refusalOfDestroy();
+        assertTrue(message, message.contains("LogStore.99"));
+        assertEquals(Collections.singletonList("LogStore.99"), named(dir, "LogStore."));
+        assertFalse("the snapshot was deleted", named(dir, "Snapshot.").isEmpty());
+    }
+
+    @Test
+    public void destroyThatCannotDeleteASnapshotSaysSo() throws Exception {
+        final File dir = spaceWithASnapshot();
+        addUndeletable(dir, "Snapshot.99");
+        final String message = refusalOfDestroy();
+        assertTrue(message, message.contains("Snapshot.99"));
+        assertEquals(Collections.<String>emptyList(), named(dir, "LogStore."));
+        assertEquals(Collections.singletonList("Snapshot.99"), named(dir, "Snapshot."));
     }
 
     // ---- a record that cannot be written ----

@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Observable;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -198,13 +199,14 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
      * Override destroy so we can try to close logFile before calling
      * super tries to delete all the files.
      */
-    void destroy() {
+    @Override
+    List<File> destroy() {
 	try {
 	    close();
 	} catch (Throwable t) {
-	    // Don't let failure keep us from deleting the files we can	    
+	    // Don't let failure keep us from deleting the files we can
 	}
-	super.destroy();
+	return super.destroy();
     }
 
     /**
