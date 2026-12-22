@@ -374,6 +374,8 @@ final class JarAnalyzer {
         // One for the whole jar: it also carries the jar's budget of super type names.
         AtomicSerialComplianceVisitor.JarShapes hierarchy =
                 AtomicSerialComplianceVisitor.shapesOf(rawClasses);
+        ConstrainableProxyComplianceVisitor.Walks proxyWalks =
+                new ConstrainableProxyComplianceVisitor.Walks();
 
         // ---- Phase 2b: Per-class analysis ------------------------------------
         Map<String, ClassAnalysisResult> results =
@@ -461,7 +463,7 @@ final class JarAnalyzer {
             // Constrainable-smart-proxy contract (resolved against the whole JAR)
             ConstrainableProxyVerdict proxyVerdict =
                     ConstrainableProxyComplianceVisitor.verdict(
-                            proxyFacts.get(className), proxyFacts);
+                            proxyFacts.get(className), proxyFacts, proxyWalks);
 
             // Build cycle participant list for CYCLE verdicts
             List<String> cycleParticipants;

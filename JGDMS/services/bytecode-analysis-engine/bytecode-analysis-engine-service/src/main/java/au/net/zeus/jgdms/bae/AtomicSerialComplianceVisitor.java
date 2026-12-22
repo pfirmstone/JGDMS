@@ -341,6 +341,21 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         private final Map<String, ClassShape> shapes;
         /** Internal name to the answer of {@link #supertypeIsSerializable}, for every name asked so far. */
         private final Map<String, Boolean> asked = new HashMap<String, Boolean>();
+        /**
+         * Internal name to whether that type, or anything above it, is
+         * Serializable, for the names {@link #inheritsSerializable} has settled.
+         * Without it every class walked its whole hierarchy again: a chain of
+         * 1,000 classes declaring 1,000 interfaces each held the engine for over
+         * a minute inside every cap (review round 4; measured again in round 5).
+         */
+        private final Map<String, Boolean> reachesSerializable = new HashMap<String, Boolean>();
+
+        /** Records that {@code name}, and each name the walk reached it through, leads to Serializable. */
+        private void foundSerializable(String name, Map<String, String> reachedFrom) {
+            for (String n = name; n != null; n = reachedFrom.get(n)) {
+                reachesSerializable.put(n, Boolean.TRUE);
+            }
+        }
 
         JarShapes(Map<String, ClassShape> shapes) {
             this.shapes = shapes;
@@ -762,38 +777,57 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      */
     private boolean inheritsSerializable() {
         Deque<String> pending = new ArrayDeque<String>();
-        Set<String> seen = new HashSet<String>();
+        // Every name queued, with the name it was reached from (null: this class).
+        Map<String, String> seen = new HashMap<String, String>();
         // ArrayDeque takes no null: java.lang.Object, here or in the jar, has no super class to follow.
         if (superInternal != null) {
-            pending.add(superInternal);
+            queue(superInternal, null, pending, seen);
         }
         for (String iface : interfaceInternals) {
-            pending.add(iface);
+            queue(iface, null, pending, seen);
         }
         while (!pending.isEmpty()) {
             String name = pending.poll();
-            if (OBJECT_INTERNAL.equals(name) || !seen.add(name)) {
+            if (OBJECT_INTERNAL.equals(name)) {
                 continue;
             }
-            if (SERIALIZABLE_INTERNAL.equals(name) || EXTERNALIZABLE_INTERNAL.equals(name)) {
+            // Answered for an earlier class of this jar: see JarShapes.
+            Boolean known = jarShapes.reachesSerializable.get(name);
+            if (Boolean.FALSE.equals(known)) {
+                continue;
+            }
+            if (known != null || SERIALIZABLE_INTERNAL.equals(name) || EXTERNALIZABLE_INTERNAL.equals(name)) {
+                jarShapes.foundSerializable(name, seen);
                 return true;
             }
             ClassShape shape = jarShapes.get(name);
             if (shape != null) {
                 if (shape.superName != null) {
-                    pending.add(shape.superName);
+                    queue(shape.superName, name, pending, seen);
                 }
                 for (String iface : shape.interfaces) {
-                    pending.add(iface);
+                    queue(iface, name, pending, seen);
                 }
             }
             // Not "else": see above, the jar's own class of this name is not the last word.
             // Through jarShapes, so a name is asked once for the whole jar and the names are bounded.
             if (jarShapes.serializableOutsideTheJar(name)) {
+                jarShapes.foundSerializable(name, seen);
                 return true;
             }
         }
+        // The walk ran out: everything above each name it saw was in it, so none leads anywhere.
+        for (String name : seen.keySet()) {
+            jarShapes.reachesSerializable.put(name, Boolean.FALSE);
+        }
         return false;
+    }
+
+    private static void queue(String name, String from, Deque<String> pending, Map<String, String> seen) {
+        if (!seen.containsKey(name)) {
+            seen.put(name, from);
+            pending.add(name);
+        }
     }
 
     /**

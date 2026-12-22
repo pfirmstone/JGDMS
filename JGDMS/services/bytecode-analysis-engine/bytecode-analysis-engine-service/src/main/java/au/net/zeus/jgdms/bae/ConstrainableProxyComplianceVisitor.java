@@ -18,8 +18,11 @@
 package au.net.zeus.jgdms.bae;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.objectweb.asm.AnnotationVisitor;
@@ -191,6 +194,16 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
      */
     static ConstrainableProxyVerdict verdict(ProxyClassFacts self,
                                              Map<String, ProxyClassFacts> all) {
+        return verdict(self, all, new Walks());
+    }
+
+    /**
+     * As {@link #verdict(ProxyClassFacts, Map)}, keeping what each walk of the
+     * hierarchy found in {@code walks}.  Pass the same {@code walks}, with the
+     * same {@code all}, for every class of one jar.
+     */
+    static ConstrainableProxyVerdict verdict(ProxyClassFacts self,
+                                             Map<String, ProxyClassFacts> all, Walks walks) {
         if (self.unreadable) return ConstrainableProxyVerdict.UNREADABLE;
         if (self.isInterface) return ConstrainableProxyVerdict.NA;
         // An abstract class is never the runtime type of a deserialized wire
@@ -207,14 +220,14 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
         }
 
         // GATE 1 — does it cross the wire?
-        boolean atomic = reachesAtomicSerial(self, all);
-        boolean serializable = reaches(self.internalName, SERIALIZABLE, all, null);
+        boolean atomic = reachesAtomicSerial(self, all, walks);
+        boolean serializable = reaches(self.internalName, SERIALIZABLE, all, null, walks);
         if (!atomic && !serializable) return ConstrainableProxyVerdict.NA;
 
         // GATE 2 — does it hold a remote reference (i.e. is it a smart proxy, not a value object)?
-        boolean holdsRemote = hasRemoteInterfaceField(self, all)
-                || reaches(self.internalName, PROXY_ACCESSOR, all, null)
-                || reaches(self.internalName, ABSTRACT_SMART_PROXY, all, single(CONSTRAINABLE_SMART_PROXY));
+        boolean holdsRemote = hasRemoteInterfaceField(self, all, walks)
+                || reaches(self.internalName, PROXY_ACCESSOR, all, null, walks)
+                || reaches(self.internalName, ABSTRACT_SMART_PROXY, all, single(CONSTRAINABLE_SMART_PROXY), walks);
         if (!holdsRemote) return ConstrainableProxyVerdict.NA;
 
         // In scope.  A smart proxy that implements java.io.Serializable AT ALL is
@@ -227,14 +240,14 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
 
         // Constrainability.
         boolean constrainable = reaches(self.internalName, REMOTE_METHOD_CONTROL, all,
-                single(CONSTRAINABLE_SMART_PROXY));
+                single(CONSTRAINABLE_SMART_PROXY), walks);
         if (constrainable) {
-            ProxyClassFacts decl = findSetConstraintsDeclarer(self, all);
+            ProxyClassFacts decl = findSetConstraintsDeclarer(self, all, walks);
             if (decl == null) return ConstrainableProxyVerdict.SETCONSTRAINTS_MISSING;
             if (decl.setConstraintsReturnsThis || decl.setConstraintsReturnsNull) {
                 return ConstrainableProxyVerdict.CONSTRAINTS_NOT_APPLIED; // silent downgrade
             }
-            if (buildsNewProxyInstance(decl, all)) return ConstrainableProxyVerdict.COMPLIANT;
+            if (buildsNewProxyInstance(decl, all, walks)) return ConstrainableProxyVerdict.COMPLIANT;
             return ConstrainableProxyVerdict.CONSTRAINTS_NOT_APPLIED;
         }
         // Concrete, crosses the wire, holds a remote reference, but cannot
@@ -258,66 +271,136 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
     }
 
     /**
+     * What the walks of one jar's hierarchy have found, so that each class is
+     * walked once.  Without it every class walked everything above it again,
+     * and a jar whose classes form a long chain held the engine for minutes
+     * inside every cap (review round 4; measured again in round 5).  For one
+     * {@code all} map only; not thread-safe.
+     */
+    static final class Walks {
+        /** By {@code [target, alsoTrue]}: name to whether it reaches them. */
+        private final Map<List<Object>, Map<String, Boolean>> reaches =
+                new HashMap<List<Object>, Map<String, Boolean>>();
+        private final Map<String, Boolean> atomicSerial = new HashMap<String, Boolean>();
+        private final Map<String, Boolean> remoteField = new HashMap<String, Boolean>();
+        private final Map<String, ProxyClassFacts> setConstraints = new HashMap<String, ProxyClassFacts>();
+    }
+
+    /**
      * Reachability over the super + interface graph from {@code start}: true if
      * {@code target} (or any name in {@code alsoTrue}) is {@code start} itself or
      * an ancestor.  Nodes absent from {@code all} (types in other JARs) still
      * match by name but cannot be traversed further.
      */
     private static boolean reaches(String start, String target,
-                                   Map<String, ProxyClassFacts> all, Set<String> alsoTrue) {
+                                   Map<String, ProxyClassFacts> all, Set<String> alsoTrue, Walks walks) {
         if (start == null) return false;
-        Set<String> seen = new HashSet<String>();
+        List<Object> question = Arrays.<Object>asList(target, alsoTrue);
+        Map<String, Boolean> answers = walks.reaches.get(question);
+        if (answers == null) {
+            answers = new HashMap<String, Boolean>();
+            walks.reaches.put(question, answers);
+        }
+        // Every name pushed, with the name it was reached from (null: start).
+        Map<String, String> seen = new HashMap<String, String>();
         Deque<String> stack = new ArrayDeque<String>();
+        seen.put(start, null);
         stack.push(start);
         while (!stack.isEmpty()) {
             String n = stack.pop();
-            if (n == null || !seen.add(n)) continue;
-            if (target.equals(n) || (alsoTrue != null && alsoTrue.contains(n))) return true;
+            Boolean known = answers.get(n);
+            if (Boolean.FALSE.equals(known)) continue;
+            if (known != null || target.equals(n) || (alsoTrue != null && alsoTrue.contains(n))) {
+                for (String path = n; path != null; path = seen.get(path)) {
+                    answers.put(path, Boolean.TRUE);
+                }
+                return true;
+            }
             ProxyClassFacts f = all.get(n);
             if (f != null) {
-                if (f.superName != null) stack.push(f.superName);
-                for (String i : f.interfaces) stack.push(i);
+                if (f.superName != null) push(f.superName, n, stack, seen);
+                for (String i : f.interfaces) push(i, n, stack, seen);
             }
         }
+        // The walk ran out: everything above each name it saw was in it.
+        for (String n : seen.keySet()) {
+            answers.put(n, Boolean.FALSE);
+        }
         return false;
+    }
+
+    private static void push(String name, String from, Deque<String> stack, Map<String, String> seen) {
+        if (name != null && !seen.containsKey(name)) {
+            seen.put(name, from);
+            stack.push(name);
+        }
+    }
+
+    /** Something a class says for itself, or else its in-JAR super class says, and so on up. */
+    private interface ChainQuestion<T> {
+        /** @return this class's own answer, or {@code null} to ask its super class */
+        T ask(ProxyClassFacts facts);
+    }
+
+    /**
+     * The first answer from {@code self} up its in-JAR super chain, or
+     * {@code null}; kept in {@code answers} for every class passed on the way.
+     */
+    private static <T> T upChain(ProxyClassFacts self, Map<String, ProxyClassFacts> all,
+                                 Map<String, T> answers, ChainQuestion<T> question) {
+        Set<String> passed = new HashSet<String>();
+        ProxyClassFacts cur = self;
+        T answer = null;
+        while (cur != null) {
+            if (answers.containsKey(cur.internalName)) {
+                answer = answers.get(cur.internalName);
+                break;
+            }
+            if (!passed.add(cur.internalName)) break;
+            answer = question.ask(cur);
+            if (answer != null) break;
+            cur = all.get(cur.superName);
+        }
+        for (String name : passed) {
+            answers.put(name, answer);
+        }
+        return answer;
     }
 
     /** {@code @AtomicSerial}/{@code @Stateless} on the class or any in-JAR superclass. */
     private static boolean reachesAtomicSerial(ProxyClassFacts self,
-                                               Map<String, ProxyClassFacts> all) {
-        Set<String> seen = new HashSet<String>();
-        ProxyClassFacts cur = self;
-        while (cur != null && seen.add(cur.internalName)) {
-            if (cur.atomicSerial) return true;
-            cur = all.get(cur.superName);
-        }
-        return false;
+                                               Map<String, ProxyClassFacts> all, Walks walks) {
+        return upChain(self, all, walks.atomicSerial, new ChainQuestion<Boolean>() {
+            @Override
+            public Boolean ask(ProxyClassFacts facts) {
+                return facts.atomicSerial ? Boolean.TRUE : null;
+            }
+        }) != null;
     }
 
     /** A field (own or inherited within the JAR) whose type is {@code Remote} or extends it. */
     private static boolean hasRemoteInterfaceField(ProxyClassFacts self,
-                                                   Map<String, ProxyClassFacts> all) {
-        Set<String> seen = new HashSet<String>();
-        ProxyClassFacts cur = self;
-        while (cur != null && seen.add(cur.internalName)) {
-            for (String ft : cur.objectFieldTypes) {
-                if (reaches(ft, REMOTE, all, null)) return true;
+                                                   final Map<String, ProxyClassFacts> all, final Walks walks) {
+        return upChain(self, all, walks.remoteField, new ChainQuestion<Boolean>() {
+            @Override
+            public Boolean ask(ProxyClassFacts facts) {
+                for (String ft : facts.objectFieldTypes) {
+                    if (reaches(ft, REMOTE, all, null, walks)) return Boolean.TRUE;
+                }
+                return null;
             }
-            cur = all.get(cur.superName);
-        }
-        return false;
+        }) != null;
     }
 
     /** Walks the in-JAR super chain to the nearest class that concretely declares setConstraints. */
     private static ProxyClassFacts findSetConstraintsDeclarer(ProxyClassFacts self,
-                                                              Map<String, ProxyClassFacts> all) {
-        Set<String> seen = new HashSet<String>();
-        ProxyClassFacts cur = self;
-        while (cur != null && seen.add(cur.internalName)) {
-            if (cur.declaresSetConstraints) return cur;
-            cur = all.get(cur.superName);
-        }
-        return null;
+                                                              Map<String, ProxyClassFacts> all, Walks walks) {
+        return upChain(self, all, walks.setConstraints, new ChainQuestion<ProxyClassFacts>() {
+            @Override
+            public ProxyClassFacts ask(ProxyClassFacts facts) {
+                return facts.declaresSetConstraints ? facts : null;
+            }
+        });
     }
 
     /**
@@ -328,9 +411,9 @@ final class ConstrainableProxyComplianceVisitor extends ClassVisitor {
      * ConstrainableFooProxy(...)}.
      */
     private static boolean buildsNewProxyInstance(ProxyClassFacts decl,
-                                                  Map<String, ProxyClassFacts> all) {
+                                                  Map<String, ProxyClassFacts> all, Walks walks) {
         for (String t : decl.setConstraintsNewedTypes) {
-            if (reaches(t, REMOTE_METHOD_CONTROL, all, single(CONSTRAINABLE_SMART_PROXY))) {
+            if (reaches(t, REMOTE_METHOD_CONTROL, all, single(CONSTRAINABLE_SMART_PROXY), walks)) {
                 return true;
             }
         }
