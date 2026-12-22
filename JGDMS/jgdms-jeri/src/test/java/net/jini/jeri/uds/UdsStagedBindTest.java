@@ -130,13 +130,8 @@ public class UdsStagedBindTest {
     @Test
     public void pathTooLongToStageIsBoundInPlace() throws Exception {
 	// Target fits in sun_path but target + "/.uds-<hex>/s" does not.
-	Path d = dir;
-	while (d.resolve("s.sock").toString().length() < 95) {
-	    int room = 95 - d.resolve("s.sock").toString().length() - 1;
-	    d = d.resolve("x".repeat(Math.max(1, Math.min(room, 20))));
-	    Files.createDirectory(d);
-	}
-	Path sock = d.resolve("s.sock");
+	Path sock = DeepSocketPath.tooLongToStage(dir);
+	Path d = sock.getParent();
 	Assert.assertTrue(sock.toString(), sock.toString().length() <= 100);
 	Exporter e = exporter(sock);
 	e.export(new UdsEndpointRoundTripTest.EchoImpl());
@@ -177,7 +172,9 @@ public class UdsStagedBindTest {
 				LinkOption.NOFOLLOW_LINKS).permissions();
 			    if (!OWNER_ONLY.equals(m)) {
 				synchronized (wide) {
-				    wide.add("staging " + PosixFilePermissions.toString(m));
+				    wide.add(new StringBuilder("staging ")
+					.append(PosixFilePermissions.toString(m))
+					.toString());
 				}
 			    }
 			}
@@ -199,7 +196,8 @@ public class UdsStagedBindTest {
 	    watcher.join();
 	}
 	synchronized (wide) {
-	    Assert.assertTrue("modes seen at the public path: " + wide,
+	    Assert.assertTrue(new StringBuilder(
+		"modes seen at the public path: ").append(wide).toString(),
 		wide.isEmpty());
 	}
     }

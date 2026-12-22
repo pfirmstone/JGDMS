@@ -100,24 +100,32 @@ public class UdsListenBacklogTest {
         }
     }
 
+    private static String report(String label, int completed) {
+        return new StringBuilder(label).append(completed).append(" of ")
+            .append(ListenBacklogProbe.CONNECTORS)
+            .append(" connects completed").toString();
+    }
+
+    private static String completedText(int n) {
+        return new StringBuilder("completed ").append(n).toString();
+    }
+
     @Test
     public void defaultBacklogHoldsTheWholeBurst() throws Exception {
         Assume.assumeTrue("kernel caps the backlog below the burst",
             ListenBacklogProbe.kernelCap() > ListenBacklogProbe.CONNECTORS + 8);
         int completed = burstAgainstHeldListener(null);
-        System.out.println("uds default backlog: " + completed + " of "
-            + ListenBacklogProbe.CONNECTORS + " connects completed");
+        System.out.println(report("uds default backlog: ", completed));
         Assert.assertEquals(ListenBacklogProbe.CONNECTORS, completed);
     }
 
     @Test
     public void smallBacklogLimitsTheBurst() throws Exception {
         int completed = burstAgainstHeldListener("4");
-        System.out.println("uds backlog 4: " + completed + " of "
-            + ListenBacklogProbe.CONNECTORS + " connects completed");
+        System.out.println(report("uds backlog 4: ", completed));
         // the queue holds backlog + 1, and one connection is already accepted
-        Assert.assertTrue("completed " + completed, completed >= 1);
-        Assert.assertTrue("completed " + completed, completed <= 20);
+        Assert.assertTrue(completedText(completed), completed >= 1);
+        Assert.assertTrue(completedText(completed), completed <= 20);
     }
 
     /**
@@ -126,16 +134,10 @@ public class UdsListenBacklogTest {
      */
     @Test
     public void smallBacklogAlsoAppliesWhenBoundInPlace() throws Exception {
-        Path d = dir;
-        while (d.resolve("s.sock").toString().length() < 95) {
-            int room = 95 - d.resolve("s.sock").toString().length() - 1;
-            d = d.resolve("x".repeat(Math.max(1, Math.min(room, 20))));
-            Files.createDirectory(d);
-        }
-        int completed = burstAgainstHeldListener("4", d.resolve("s.sock"));
-        System.out.println("uds backlog 4, bound in place: " + completed
-            + " of " + ListenBacklogProbe.CONNECTORS + " connects completed");
-        Assert.assertTrue("completed " + completed, completed >= 1);
-        Assert.assertTrue("completed " + completed, completed <= 20);
+        int completed = burstAgainstHeldListener("4",
+            DeepSocketPath.tooLongToStage(dir));
+        System.out.println(report("uds backlog 4, bound in place: ", completed));
+        Assert.assertTrue(completedText(completed), completed >= 1);
+        Assert.assertTrue(completedText(completed), completed <= 20);
     }
 }
