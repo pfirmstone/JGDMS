@@ -20,6 +20,8 @@ package org.apache.river.mercury;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.ObjectInputStream;
+import net.jini.core.constraint.MarshallingFormat;
 import net.jini.core.event.RemoteEvent;
 import net.jini.io.MarshalledInstance;
 import org.apache.river.api.io.AtomicMarshalledInstance;
@@ -66,6 +68,18 @@ public class EventWriterDerFormatTest {
             writer.write(event, out);
         }
 
+        // The stored record must be DER. EventReader also reads the older JOSS form, so reading
+        // the event back says nothing about what was written.
+        try (ObjectInputStream stored = new ObjectInputStream(new FileInputStream(logFile)) {
+                @Override
+                protected void readStreamHeader() {
+                    // EventWriter writes no stream header
+                }
+            }) {
+            assertEquals(MarshallingFormat.ATOMIC_DER.getFormat(),
+                    ((MarshalledInstance) stored.readObject()).getPayloadFormat());
+        }
+
         EventReader reader = new EventReader();
         RemoteEvent decoded;
         try (FileInputStream in = new FileInputStream(logFile)) {
@@ -75,6 +89,7 @@ public class EventWriterDerFormatTest {
         assertEquals(source, decoded.getSource());
         assertEquals(1L, decoded.getID());
         assertEquals(100L, decoded.getSequenceNumber());
+        assertEquals(new DerFixtures.Payload("handback"), decoded.getRegistrationInstance().get(false));
     }
 
     // ── dual-read: EventReader still decodes pre-migration JOSS data ────────
