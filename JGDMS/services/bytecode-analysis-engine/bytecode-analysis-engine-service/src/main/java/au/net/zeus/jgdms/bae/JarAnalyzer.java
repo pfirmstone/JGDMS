@@ -276,8 +276,14 @@ final class JarAnalyzer {
                             }
                             byte[] classBytes = readEntry(in, entryName, counters);
                             String[] clinitOwner = new String[1];
+                            // Indexed apart, and merged into the jar's graph
+                            // only when the class is accepted below, so no
+                            // entry can replace or remove what another class
+                            // put there.
+                            Map<String, Set<String>> ownCalls = new HashMap<String, Set<String>>();
+                            Map<String, Boolean> ownNatives = new HashMap<String, Boolean>();
                             boolean indexed = ClinitBlockingVisitor.indexClass(
-                                    classBytes, callGraph, isNativeMap, clinitOwner);
+                                    classBytes, ownCalls, ownNatives, clinitOwner);
                             String className = clinitOwner[0];
                             if (!indexed || className == null || className.isEmpty()) {
                                 // ASM could not fully index the class — either it
@@ -299,7 +305,19 @@ final class JarAnalyzer {
                                 // lands here too.
                                 rawClasses.remove(className);
                                 parseFailures.add(className);
+                            } else if (!Collections.disjoint(callGraph.keySet(), ownCalls.keySet())) {
+                                // A method is keyed owner/name/descriptor, so
+                                // two classes of different names share a key
+                                // only if a name holds a slash, which a JVM
+                                // refuses and ASM reads.  Such a class file
+                                // replaced another class's blocking <clinit>
+                                // with its own empty one, and the jar derived
+                                // COMPLIANT (measured, round 5, 2026-12-23,
+                                // JarAnalyzerTest).
+                                parseFailures.add(className);
                             } else {
+                                callGraph.putAll(ownCalls);
+                                isNativeMap.putAll(ownNatives);
                                 rawClasses.put(className, classBytes);
                             }
                         } finally {
@@ -366,6 +384,17 @@ final class JarAnalyzer {
         for (Map.Entry<String, byte[]> e : rawClasses.entrySet()) {
             String className  = e.getKey();
             byte[] classBytes = e.getValue();
+
+            // A failure recorded under this name stands.  Failures are named
+            // from the entry's path or from a class file's own claim, so a
+            // second, benign class file declaring the name of a class that
+            // could not be indexed put its clean result over the failure, and
+            // the jar derived COMPLIANT while the client's loader defined the
+            // class that was never analysed (measured, round 5, 2026-12-23,
+            // JarAnalyzerTest).
+            if (results.containsKey(className)) {
+                continue;
+            }
 
             // Clinit analysis
             ClinitBlockingVisitor.ClinitAnalysisResult clinitResult;

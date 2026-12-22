@@ -21,13 +21,20 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.util.HashMap;
+import java.util.Set;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.jar.JarFile;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
+import org.apache.river.api.net.RFC3986URLClassLoader;
 import java.util.zip.ZipInputStream;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -46,6 +53,8 @@ import au.net.zeus.jgdms.api.codebase.ClinitVerdict;
 import au.net.zeus.jgdms.api.codebase.ConstrainableProxyVerdict;
 import au.net.zeus.jgdms.api.codebase.JarAnalysisReport;
 import au.net.zeus.jgdms.api.codebase.VerdictType;
+import org.objectweb.asm.Attribute;
+import org.objectweb.asm.ByteVector;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -54,6 +63,8 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.fail;
 
@@ -851,6 +862,331 @@ public class JarAnalyzerTest {
     }
 
     /** A jar of the given class files, each at the path of the entry name given. */
+    // =========================================================================
+    // Round 5 V0: a parse failure replaced in the results by a class that only
+    // declares its name
+    // =========================================================================
+
+    /**
+     * A Serializable class the JVM defines and the analysis cannot index: a
+     * {@code RuntimeVisibleAnnotations} attribute that claims more annotations
+     * than it holds.  The JVM does not read annotations when it defines a class;
+     * ASM does.
+     */
+    private static byte[] unindexableSerializableClass(String internalName) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, internalName,
+                 null, "java/lang/Object", new String[]{ "java/io/Serializable" });
+        cw.visitAttribute(new Attribute("RuntimeVisibleAnnotations") {
+            @Override
+            protected ByteVector write(ClassWriter writer, byte[] code, int codeLength,
+                                       int maxStack, int maxLocals) {
+                return new ByteVector().putShort(0xFFFF);
+            }
+        });
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /** Whether a class loader over {@code jarBytes} defines {@code binaryName} as a Serializable class. */
+    private static boolean aLoaderDefinesItAsSerializable(byte[] jarBytes, String binaryName) throws Exception {
+        File file = Files.createTempFile("jgdms-bae-test-", ".jar").toFile();
+        try {
+            Files.write(file.toPath(), jarBytes);
+            try (URLClassLoader loader = new URLClassLoader(new URL[]{ file.toURI().toURL() }, null)) {
+                return java.io.Serializable.class.isAssignableFrom(
+                        Class.forName(binaryName, false, loader));
+            }
+        } finally {
+            file.delete();
+        }
+    }
+
+    /**
+     * The analysis fails a class it cannot index under the name of its entry,
+     * and each indexed class is reported under the name its own bytes declare.
+     * A second, benign entry that declares the failed class's name replaced the
+     * failure, so the jar derived COMPLIANT while the client's loader defines
+     * the class that was never analysed.  Both names here are legal: the
+     * default package.  Runtime tier: fast.
+     */
+    @Test
+    public void testUnindexableClass_isNotReplacedByAClassDeclaringItsName() throws Exception {
+        assertDecoyDoesNotHide("Hidden.class", "Hidden", "Hidden");
+    }
+
+    /**
+     * The same in a package, where the failure is recorded under the dotted
+     * name, which a class file may declare although no loader could define it.
+     * Runtime tier: fast.
+     */
+    @Test
+    public void testUnindexableClassInAPackage_isNotReplacedByADottedName() throws Exception {
+        assertDecoyDoesNotHide("au/net/zeus/jgdms/bae/test/Hidden.class",
+                "au/net/zeus/jgdms/bae/test/Hidden", "au.net.zeus.jgdms.bae.test.Hidden");
+    }
+
+    private void assertDecoyDoesNotHide(String hiddenEntry, String hiddenName, String decoyName) throws Exception {
+        byte[] hidden = unindexableSerializableClass(hiddenName);
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put(hiddenEntry, hidden);
+        entries.put("x/Decoy.class", bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, decoyName,
+                "java/lang/Object", false));
+        byte[] jar = jarOfClasses(entries);
+
+        assertFalse("control: the analysis cannot index the class", ClinitBlockingVisitor.indexClass(
+                hidden, new HashMap<String, Set<String>>(), new HashMap<String, Boolean>(), new String[1]));
+        assertTrue("control: a class loader defines it", aLoaderDefinesItAsSerializable(
+                jar, hiddenName.replace('/', '.')));
+        assertEquals("control: alone, the class is refused", VerdictType.NON_COMPLIANT,
+                analyzer.analyze(new AnalysisRequest(jarOfClasses(Collections.singletonMap(hiddenEntry, hidden)),
+                        HASH, null)).deriveVerdictType());
+
+        JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jar, HASH, null));
+        assertEquals("a class the loader defines was never analysed: " + report.getResults().keySet(),
+                VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+    }
+
+    /**
+     * The call graph is keyed by {@code owner/name/descriptor}.  A class file
+     * whose method name holds a slash, which a JVM refuses and ASM reads, forges
+     * another class's key: indexed after it, it replaced that class's blocking
+     * {@code <clinit>} with an empty one and the jar derived COMPLIANT.  Runtime
+     * tier: fast.
+     */
+    @Test
+    public void testForgedMethodName_doesNotReplaceAnotherClassesInitialiser() throws Exception {
+        String victim = "v/Victim";
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, victim, null, "java/lang/Object", null);
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+        mv.visitCode();
+        mv.visitLdcInsn(Long.valueOf(1000L));
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Thread", "sleep", "(J)V", false);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(2, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        byte[] blocking = cw.toByteArray();
+
+        ClassWriter forged = new ClassWriter(0);
+        forged.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "v", null, "java/lang/Object", null);
+        mv = forged.visitMethod(Opcodes.ACC_STATIC, "Victim/<clinit>", "()V", null, null);
+        mv.visitCode();
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+        forged.visitEnd();
+
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("v/Victim.class", blocking);
+        entries.put("x/Forged.class", forged.toByteArray());
+        assertEquals("control: alone the class is refused", VerdictType.NON_COMPLIANT,
+                analyzer.analyze(new AnalysisRequest(jarOfClasses(Collections.singletonMap("v/Victim.class",
+                        blocking)), HASH, null)).deriveVerdictType());
+
+        for (int order = 0; order < 2; order++) {
+            JarAnalysisReport report = analyzer.analyze(new AnalysisRequest(jarOfClasses(entries), HASH, null));
+            assertEquals("another entry replaced the analysis of the blocking initialiser, order " + order,
+                    VerdictType.NON_COMPLIANT, report.deriveVerdictType());
+            byte[] first = entries.remove("v/Victim.class");
+            entries.put("v/Victim.class", first);
+        }
+    }
+
+    // =========================================================================
+    // Round 5 V0: whatever a loader can define from a jar, the verdict covers
+    // =========================================================================
+
+    /** One entry of a zip written field by field, so that its headers can disagree. */
+    private static final class RawEntry {
+        final String centralName;
+        final String localName;
+        final byte[] data;
+        final boolean deflated;
+        /** The uncompressed size the headers claim. */
+        final long claimedSize;
+
+        RawEntry(String centralName, String localName, byte[] data, boolean deflated, long claimedSize) {
+            this.centralName = centralName;
+            this.localName = localName;
+            this.data = data;
+            this.deflated = deflated;
+            this.claimedSize = claimedSize;
+        }
+
+        RawEntry(String name, byte[] data) {
+            this(name, name, data, false, data.length);
+        }
+    }
+
+    private static void le(ByteArrayOutputStream out, long value, int bytes) {
+        for (int i = 0; i < bytes; i++) {
+            out.write((int) (value >>> (8 * i)) & 0xff);
+        }
+    }
+
+    /** A zip holding exactly {@code entries}, duplicate names included. */
+    private static byte[] rawZip(RawEntry... entries) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream central = new ByteArrayOutputStream();
+        for (RawEntry entry : entries) {
+            byte[] stored = entry.data;
+            if (entry.deflated) {
+                Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+                deflater.setInput(entry.data);
+                deflater.finish();
+                ByteArrayOutputStream packed = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                while (!deflater.finished()) {
+                    packed.write(buf, 0, deflater.deflate(buf));
+                }
+                deflater.end();
+                stored = packed.toByteArray();
+            }
+            CRC32 crc = new CRC32();
+            crc.update(entry.data);
+            byte[] local = entry.localName.getBytes(StandardCharsets.UTF_8);
+            byte[] name = entry.centralName.getBytes(StandardCharsets.UTF_8);
+            long offset = out.size();
+            le(out, 0x04034b50L, 4);
+            le(out, 20, 2);
+            le(out, 0x800, 2);
+            le(out, entry.deflated ? 8 : 0, 2);
+            le(out, 0, 4);
+            le(out, crc.getValue(), 4);
+            le(out, stored.length, 4);
+            le(out, entry.claimedSize, 4);
+            le(out, local.length, 2);
+            le(out, 0, 2);
+            out.write(local);
+            out.write(stored);
+            le(central, 0x02014b50L, 4);
+            le(central, 20, 2);
+            le(central, 20, 2);
+            le(central, 0x800, 2);
+            le(central, entry.deflated ? 8 : 0, 2);
+            le(central, 0, 4);
+            le(central, crc.getValue(), 4);
+            le(central, stored.length, 4);
+            le(central, entry.claimedSize, 4);
+            le(central, name.length, 2);
+            le(central, 0, 12);
+            le(central, offset, 4);
+            central.write(name);
+        }
+        long directoryAt = out.size();
+        out.write(central.toByteArray());
+        le(out, 0x06054b50L, 4);
+        le(out, 0, 4);
+        le(out, entries.length, 2);
+        le(out, entries.length, 2);
+        le(out, central.size(), 4);
+        le(out, directoryAt, 4);
+        le(out, 0, 2);
+        return out.toByteArray();
+    }
+
+    /**
+     * Whether the loader the client builds its verified codebases on
+     * ({@code RFC3986URLClassLoader}, over a jar file) defines
+     * {@code binaryName} as a Serializable class.
+     */
+    private static boolean theJgdmsLoaderDefines(byte[] jarBytes, String binaryName) throws Exception {
+        File file = Files.createTempFile("jgdms-bae-test-", ".jar").toFile();
+        file.deleteOnExit();
+        Files.write(file.toPath(), jarBytes);
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ file.toURI().toURL() }, null)) {
+            return java.io.Serializable.class.isAssignableFrom(Class.forName(binaryName, false, loader));
+        } catch (ClassNotFoundException | LinkageError notDefined) {
+            return false;
+        } finally {
+            file.delete();
+        }
+    }
+
+    /** Asserts that {@code jar} is not COMPLIANT if the loader defines any of {@code names}; returns whether it did. */
+    private boolean assertCoveredIfDefined(String what, byte[] jar, String... names) throws Exception {
+        boolean defined = false;
+        for (String name : names) {
+            defined |= theJgdmsLoaderDefines(jar, name);
+        }
+        if (defined) {
+            VerdictType verdict;
+            try {
+                verdict = analyzer.analyze(new AnalysisRequest(jar, HASH, null)).deriveVerdictType();
+            } catch (AnalysisException noVerdict) {
+                return true;
+            }
+            assertEquals(what, VerdictType.NON_COMPLIANT, verdict);
+        }
+        return defined;
+    }
+
+    /**
+     * Entry names that are not the plain path of a class: separators, relative
+     * and absolute forms, case, versioned paths, a directory name.  For each, a
+     * Serializable class that the analysis refuses at its own path.  Runtime
+     * tier: fast.
+     */
+    @Test
+    public void testNoEntryNameHidesAClassTheLoaderDefines() throws Exception {
+        String[] entryNames = {
+            "p/Evil.class", "p\\Evil.class", "/p/Evil.class", "./p/Evil.class", "p//Evil.class",
+            "q/../p/Evil.class", "p/evil.class", "p/Evil.CLASS", "META-INF/versions/9/p/Evil.class",
+            "p/Evil.class/"
+        };
+        int definable = 0;
+        for (String entryName : entryNames) {
+            String derived = entryName.endsWith("/") ? entryName.substring(0, entryName.length() - 1) : entryName;
+            derived = derived.toLowerCase(java.util.Locale.ROOT).endsWith(".class")
+                    ? derived.substring(0, derived.length() - ".class".length()) : derived;
+            for (String declared : new String[]{ "p/Evil", derived }) {
+                byte[] jar = rawZip(new RawEntry("ok/Benign.class", bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
+                                "ok/Benign", "java/lang/Object", false)),
+                        new RawEntry(entryName, plainSerializableClassBytes(declared)));
+                if (assertCoveredIfDefined(entryName, jar, declared.replace('/', '.'))) {
+                    definable++;
+                }
+            }
+        }
+        assertTrue("control: some of these names the loader does define", definable >= 3);
+    }
+
+    /**
+     * Zip structures that two readers could take differently: two entries of
+     * one name, a local header naming another file than the central directory,
+     * a claimed size that is not the size of the data.  Runtime tier: fast.
+     */
+    @Test
+    public void testNoZipStructureHidesAClassTheLoaderDefines() throws Exception {
+        byte[] evil = plainSerializableClassBytes("p/Evil");
+        byte[] benign = bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "p/Evil", "java/lang/Object", false);
+        byte[] other = bare(Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "ok/Benign", "java/lang/Object", false);
+        String path = "p/Evil.class";
+        Map<String, byte[]> jars = new LinkedHashMap<String, byte[]>();
+        jars.put("control", rawZip(new RawEntry(path, evil)));
+        jars.put("duplicate name, benign first", rawZip(new RawEntry(path, benign), new RawEntry(path, evil)));
+        jars.put("duplicate name, benign last", rawZip(new RawEntry(path, evil), new RawEntry(path, benign)));
+        jars.put("duplicate name, first declares another class",
+                rawZip(new RawEntry(path, other), new RawEntry(path, evil)));
+        jars.put("local header names another file",
+                rawZip(new RawEntry("ok/B.class", other), new RawEntry(path, "r.txt", evil, false, evil.length)));
+        jars.put("central directory names another file",
+                rawZip(new RawEntry("ok/B.class", other), new RawEntry("r.txt", path, evil, false, evil.length)));
+        jars.put("deflated directory entry claiming no data", rawZip(new RawEntry("ok/B.class", other),
+                new RawEntry("p/Evil.class/", "p/Evil.class/", evil, true, 0)));
+        jars.put("class claiming no data", rawZip(new RawEntry("ok/B.class", other),
+                new RawEntry(path, path, evil, true, 0)));
+        for (Map.Entry<String, byte[]> jar : jars.entrySet()) {
+            boolean defined = assertCoveredIfDefined(jar.getKey(), jar.getValue(), "p.Evil");
+            if ("control".equals(jar.getKey())) {
+                assertTrue("control: the loader defines from a zip written here", defined);
+            }
+        }
+    }
+
     private static byte[] jarOfClasses(Map<String, byte[]> entries) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (JarOutputStream jos = new JarOutputStream(baos)) {
