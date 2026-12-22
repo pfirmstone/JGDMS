@@ -1764,7 +1764,7 @@ final class StreamSchemaDedup {
 
     /**
      * One {@code AnyElement} TLV: scalars {@code [0..9]} and NULL verbatim;
-     * {@code [20]} unwraps to a nested site; {@code [30]}/{@code [31]} unwrap to an
+     * {@code [20]} unwraps to a nested site, which a verifying instance requires not to be NULL; {@code [30]}/{@code [31]} unwrap to an
      * inner SET/SEQUENCE of Any elements (map entries are bare inner SEQUENCEs of two
      * Any elements). Depth: a collection arm costs a level here, as it does in
      * {@code AnyCodec.encodeTo} and {@code AnyCodec.decode}; the object arm costs
@@ -1799,6 +1799,11 @@ final class StreamSchemaDedup {
         }
         if (n == ANY_TAG_ATOMIC && t.isConstructed()) {
             Range inner = readExplicitInner(in, r);
+            // STD-006 sec.3.12: a null Any value is the bare NULL, never wrapped. AnyCodec refuses the wrapped form in a field
+            // that is read; admission is the only check of one that is not.
+            if (verify && isNullTlv(in, inner.start, inner.end)) {
+                throw new DerException("StreamSchemaDedup: atomicSerialObject Any tag [20] must not wrap NULL");
+            }
             out.begin(t);
             transformNestedSite(in, inner.start, inner.end, depth, out);
             out.end();

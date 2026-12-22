@@ -17,19 +17,26 @@
 
 package au.net.zeus.jgdms.der.object;
 
+import au.net.zeus.jgdms.der.DerReader;
 import au.net.zeus.jgdms.der.DerWriter;
+import au.net.zeus.jgdms.der.Tag;
 import au.net.zeus.jgdms.der.object.fixtures.AnyFieldRecord;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
+import au.net.zeus.jgdms.der.schema.SchemaGenerator;
+import org.apache.river.api.io.AtomicSerial;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,6 +51,47 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * none of the refused forms. Each refusal has a control beside it that decodes.
  */
 class AnyNullHasOneEncodingTest {
+
+    /** A record with no serial fields. */
+    @AtomicSerial
+    public static final class Stateless {
+        public static AtomicSerial.SerialForm[] serialForm() {
+            return new AtomicSerial.SerialForm[0];
+        }
+
+        public static void serialize(AtomicSerial.PutArg arg, Stateless s) throws IOException {
+            arg.writeArgs();
+        }
+
+        Stateless() {
+        }
+
+        public Stateless(AtomicSerial.GetArg arg) {
+        }
+    }
+
+    /** Holds a {@link Stateless} in a field of that type. */
+    @AtomicSerial
+    public static final class Typed {
+        public static AtomicSerial.SerialForm[] serialForm() {
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("value", Stateless.class) };
+        }
+
+        public static void serialize(AtomicSerial.PutArg arg, Typed t) throws IOException {
+            arg.put("value", t.value);
+            arg.writeArgs();
+        }
+
+        private final Stateless value;
+
+        Typed(Stateless value) {
+            this.value = value;
+        }
+
+        public Typed(AtomicSerial.GetArg arg) throws IOException, ClassNotFoundException {
+            value = arg.get("value", null, Stateless.class);
+        }
+    }
 
     private static byte[] hex(String octets) {
         return HexFormat.ofDelimiter(" ").parseHex(octets);
@@ -64,6 +112,34 @@ class AnyNullHasOneEncodingTest {
             named = c.getMessage() != null && c.getMessage().contains("must not wrap NULL");
         }
         assertTrue(named, e::toString);
+    }
+
+    /** The {@code [20]} wrapper never holds NULL for want of state: a record with no fields is still a SEQUENCE. */
+    @Test
+    void aStatelessRecordIsASequenceUnderAnyAndInATypedField() throws Exception {
+        AtomicSerialSchemaRecord typedSchema = SchemaGenerator.generate(Typed.class);
+        byte[] typed = ObjectCodec.encode(new Typed(new Stateless()), Typed.class, typedSchema);
+        DerReader fields = new DerReader(typed).readSequence();
+        int start = fields.position();
+        byte[] record = Arrays.copyOfRange(typed, start, fields.skipTlv());
+        assertEquals(0x30, record[0]);
+
+        AtomicSerialSchemaRecord anySchema = SchemaGenerator.generate(AnyFieldRecord.class);
+        byte[] any = ObjectCodec.encode(new AnyFieldRecord(new Stateless()), AnyFieldRecord.class, anySchema);
+        assertArrayEquals(DerWriter.writeSequence(List.of(
+                DerWriter.writeTlv(new Tag(Tag.CLASS_CONTEXT, true, 20), record))), any);
+
+        assertInstanceOf(Stateless.class, ObjectCodec.decode(Typed.class, typedSchema, typed).value);
+        assertInstanceOf(Stateless.class, ObjectCodec.decode(AnyFieldRecord.class, anySchema, any).getValue());
+    }
+
+    /** NULL in a field typed as a record class still means a null field. */
+    @Test
+    void aNullInATypedRecordFieldReadsNull() throws Exception {
+        AtomicSerialSchemaRecord schema = SchemaGenerator.generate(Typed.class);
+        byte[] encoded = ObjectCodec.encode(new Typed((Stateless) null), Typed.class, schema);
+        assertArrayEquals(hex("30 02 05 00"), encoded);
+        assertNull(ObjectCodec.decode(Typed.class, schema, encoded).value);
     }
 
     @Test

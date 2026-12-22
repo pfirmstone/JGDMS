@@ -30,7 +30,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -135,6 +137,10 @@ class AnyFieldStreamAdmissionTest {
     private static final byte[] RESERVED_TAG = { (byte) 0x8F, 0x03, 0x5A, 0x5A, 0x5A };
     /** The same length with a leading zero octet: an INTEGER that is not minimal. */
     private static final byte[] NOT_MINIMAL = { (byte) 0x83, 0x03, 0x00, 0x5A, 0x5A };
+    /** The {@code any} encoding of the Integer 0x5A5A: tag {@code [3]}, two content octets. */
+    private static final byte[] SHORT_MARKER = { (byte) 0x83, 0x02, 0x5A, 0x5A };
+    /** {@code [20] EXPLICIT { NULL }}, the same length as {@link #SHORT_MARKER}. */
+    private static final byte[] WRAPPED_NULL = { (byte) 0xB4, 0x02, 0x05, 0x00 };
 
     @BeforeEach
     void reset() {
@@ -172,12 +178,12 @@ class AnyFieldStreamAdmissionTest {
         }
     }
 
-    /** A copy of {@code stream} whose single {@link #MARKER} is overwritten by {@code replacement}. */
-    private static byte[] withMarkerReplaced(byte[] stream, byte[] replacement) {
-        assertEquals(MARKER.length, replacement.length, "the replacement keeps every length");
+    /** A copy of {@code stream} whose single {@code marker} is overwritten by {@code replacement}. */
+    private static byte[] withMarkerReplaced(byte[] stream, byte[] marker, byte[] replacement) {
+        assertEquals(marker.length, replacement.length, "the replacement keeps every length");
         int at = -1;
-        for (int i = 0; i + MARKER.length <= stream.length; i++) {
-            if (java.util.Arrays.equals(stream, i, i + MARKER.length, MARKER, 0, MARKER.length)) {
+        for (int i = 0; i + marker.length <= stream.length; i++) {
+            if (java.util.Arrays.equals(stream, i, i + marker.length, marker, 0, marker.length)) {
                 assertEquals(-1, at, "the marker occurs once");
                 at = i;
             }
@@ -238,7 +244,7 @@ class AnyFieldStreamAdmissionTest {
     void aValueInAnAnyFieldNobodyReadsIsCheckedByAdmissionAlone() throws Exception {
         byte[] good = streamOf(new Idle(1, MARKER_VALUE));
         open(good).close();
-        byte[] bad = withMarkerReplaced(good, NOT_MINIMAL);
+        byte[] bad = withMarkerReplaced(good, MARKER, NOT_MINIMAL);
 
         assertNull(deliveryFailure(bad), "delivery never decodes the field: it accepts the encoding");
         assertEquals(1, BUILT.get());
@@ -252,7 +258,7 @@ class AnyFieldStreamAdmissionTest {
 
     @Test
     void aTagOutsideTheRegistryIsRefusedEvenInAFieldNobodyReads() throws Exception {
-        byte[] bad = withMarkerReplaced(streamOf(new Idle(1, MARKER_VALUE)), RESERVED_TAG);
+        byte[] bad = withMarkerReplaced(streamOf(new Idle(1, MARKER_VALUE)), MARKER, RESERVED_TAG);
 
         Throwable delivery = deliveryFailure(bad);
         assertNotNull(delivery, "the dedup walk reads the shape of every any value");
@@ -266,11 +272,32 @@ class AnyFieldStreamAdmissionTest {
         assertEquals(0, BUILT.get(), "admission builds nothing");
     }
 
+    /**
+     * Each value puts the replaced element on a different branch of the walk: the field itself, an element of an ordered and of a
+     * canonical collection, a map value, a map key, and the {@code Object} field of a nested record.
+     */
+    @Test
+    void aWrappedNullIsRefusedByAdmissionEvenInAFieldNobodyReads() throws Exception {
+        Integer n = 0x5A5A;
+        for (Object spare : new Object[] { n, List.of(n), Set.of(n), Map.of("k", n), Map.of(n, "v"), new Carrier(2, n) }) {
+            byte[] good = streamOf(new Idle(1, spare));
+            open(good).close();
+            byte[] bad = withMarkerReplaced(good, SHORT_MARKER, WRAPPED_NULL);
+            assertNull(deliveryFailure(bad), "delivery never decodes the field: it accepts the form");
+
+            BUILT.set(0);
+            IOException refused = assertThrows(IOException.class, () -> open(bad), spare::toString);
+            assertTrue(DerStreamAdmissionCharacterisationTest.chain(refused).contains("must not wrap NULL"),
+                    () -> DerStreamAdmissionCharacterisationTest.chain(refused));
+            assertEquals(0, BUILT.get(), "admission builds nothing");
+        }
+    }
+
     @Test
     void aValueInAnAnyFieldThatIsReadIsRefusedByDeliveryToo() throws Exception {
         byte[] good = streamOf(new Carrier(1, MARKER_VALUE));
         open(good).close();
-        byte[] bad = withMarkerReplaced(good, NOT_MINIMAL);
+        byte[] bad = withMarkerReplaced(good, MARKER, NOT_MINIMAL);
 
         assertNotNull(deliveryFailure(bad), "delivery decodes the field and refuses the encoding");
 
