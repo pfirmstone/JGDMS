@@ -862,6 +862,15 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 		    realClass = CodebaseProvider.loadClass(codebase, className,
                                                    null, integrity, null);
 		}
+		/* The class name was chosen by whoever wrote the entry, and
+		 * so was the hash checked next. Nothing of the class is run
+		 * (entryForm(), a constructor, and with either its static
+		 * initializer) until it is known to be an entry class.
+		 */
+		if (!Entry.class.isAssignableFrom(realClass))
+		    throw throwNewUnusableEntryException(
+			new IncompatibleClassChangeError(
+			    message(realClass, " is not an Entry")));
                 if (findHash(realClass, false).longValue() != hash)
                     throw throwNewUnusableEntryException(
                         new IncompatibleClassChangeError(message(realClass, " changed")));

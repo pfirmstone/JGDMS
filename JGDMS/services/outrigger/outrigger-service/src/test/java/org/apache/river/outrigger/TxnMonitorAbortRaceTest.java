@@ -111,6 +111,9 @@ public class TxnMonitorAbortRaceTest {
                         case "toString": return "manager";
                         case "getState":
                             rig.whenAsked.call();
+                            if (rig.answer != null) {
+                                return rig.answer;
+                            }
                             throw rig.failure;
                         default: throw new UnsupportedOperationException(method.getName());
                     }
@@ -125,6 +128,8 @@ public class TxnMonitorAbortRaceTest {
         final OutriggerServerImpl space;
         final TransactionManager mgr = failing(this);
         volatile RemoteException failure = new RemoteException("unreachable");
+        /** When not null, the state the manager reports instead of failing. */
+        volatile Integer answer;
         volatile Callable<?> whenAsked = () -> null;
         final TxnTable txns = new TxnTable(null);
         final Txn txn;
@@ -283,6 +288,26 @@ public class TxnMonitorAbortRaceTest {
         assertEquals(TransactionConstants.PREPARED, rig.txn.getState());
         rig.space.commit(rig.mgr, ID);
         assertTrue(rig.participant.committed);
+    }
+
+    /**
+     * A manager that says COMMITTED for a transaction this space never voted
+     * PREPARED for is refused by commit(). That refusal must not end the task:
+     * it would leave the transaction unmonitored, holding its locks until the
+     * manager called.
+     */
+    @Test
+    public void aManagerSayingCommittedForAnActiveTransactionDoesNotEndTheTask()
+            throws Exception {
+        Rig rig = new Rig(TransactionConstants.PREPARED);
+        rig.txn.allowStateChange();
+        rig.answer = Integer.valueOf(TransactionConstants.COMMITTED);
+        assertFalse("the task has nothing more to do for a transaction it cannot move",
+                rig.task.tryOnce());
+        assertEquals(TransactionConstants.ACTIVE, rig.txn.getState());
+        assertFalse(rig.participant.committed);
+        assertFalse(rig.participant.aborted);
+        assertTrue("the transaction was forgotten", rig.filed() != null);
     }
 
     /** The control: an active transaction whose manager is gone is aborted. */

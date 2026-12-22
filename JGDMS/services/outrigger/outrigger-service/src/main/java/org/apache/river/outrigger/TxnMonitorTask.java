@@ -554,6 +554,18 @@ class TxnMonitorTask extends RetryTask
 		return true;
 	    } catch (UnmarshalException ume) {
 		throw new AssertionError(ume);
+	    } catch (IllegalStateException e) {
+		/* The manager reports a state this space cannot move to: a
+		 * commit of a transaction that never voted PREPARED is
+		 * refused. An uncaught runtime exception would end this
+		 * task and leave the transaction unmonitored. Fall through
+		 * to "can't fake anything else".
+		 */
+		logger.log(Level.INFO, "{0} manager state [{1}] cannot be "
+		    + "applied to local state [{2}]: {3}",
+		    new Object[]{this, TxnConstants.getName(trState),
+				 TxnConstants.getName(txnState),
+				 e.getMessage()});
 	    }
 
 	    // we can't fake anything else -- the manager will have to call
