@@ -32,6 +32,7 @@ import java.util.logging.Logger;
 import net.jini.id.Uuid;
 import org.apache.river.outrigger.LogOps;
 import org.apache.river.outrigger.OutriggerServerImpl;
+import org.apache.river.outrigger.Teardown;
 import org.apache.river.outrigger.proxy.StorableObject;
 import org.apache.river.outrigger.proxy.StorableResource;
 
@@ -316,7 +317,7 @@ public class LogOutputFile implements LogOps {
      */
     boolean stopRecords() {
 	if (!lockWithinLimit()) {
-	    OutriggerServerImpl.logStillRunning(logger, lockWaitMillis,
+	    Teardown.logStillRunning(logger, lockWaitMillis,
 						lock.holder());
 	    closed = true;
 	    closeFileIfFree();

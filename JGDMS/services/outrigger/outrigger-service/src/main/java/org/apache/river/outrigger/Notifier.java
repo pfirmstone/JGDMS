@@ -284,8 +284,10 @@ class Notifier implements org.apache.river.constants.TimeConstants {
 			       e);
 		    successful = false;	
 		} else {
-		    logger.log(Level.WARNING, "ThrowableConstants.retryable " +
-			"returned out of range value, " + cat,
+		    logger.log(Level.WARNING, new StringBuilder()
+			.append("ThrowableConstants.retryable ")
+			.append("returned out of range value, ").append(cat)
+			.toString(),
 			new AssertionError(e));
 		    successful = false;			    
 		}
@@ -321,9 +323,11 @@ class Notifier implements org.apache.river.constants.TimeConstants {
 				boolean terminal, Throwable t) 
 	{
 	    if (logger.isLoggable(level)) {
-		logger.log(level, "Encountered " + exceptionDescription +
-		     "while preparing to send/sending event, " +
-		     (terminal?"dropping":"keeping") +  " registration", t);
+		logger.log(level, new StringBuilder()
+		    .append("Encountered ").append(exceptionDescription)
+		    .append(" while preparing to send/sending event, ")
+		    .append(terminal ? "dropping" : "keeping")
+		    .append(" registration").toString(), t);
 	    }
 	}
     }

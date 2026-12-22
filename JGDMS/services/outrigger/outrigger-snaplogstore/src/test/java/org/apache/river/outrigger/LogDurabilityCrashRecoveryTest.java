@@ -1135,6 +1135,25 @@ public class LogDurabilityCrashRecoveryTest {
     }
 
     /**
+     * With a delay of zero the destroy thread still waits for the reapers, so
+     * that a record that finishes late does not make it leave the store.
+     */
+    @Test
+    public void destroyWithAZeroDelayWaitsForAReaperBehindALateRecord() throws Exception {
+        final File dir = tmp.newFolder("space");
+        final PersistentOutriggerImpl first = boot(dir, 0L, QUICK_REAPING);
+        final Stall s = renewalAndReaperBehindAStalledRecord(first);
+
+        first.destroy();
+        assertFalse("the destroy thread did not wait for the reaper",
+                destroyThreadEndsWithin(RETURN_WINDOW_MILLIS));
+        s.release.countDown();
+        assertDestroyEnds(OTHER_CALLER_MILLIS, "destroy did not end once the record had:");
+        assertFalse(text("destroy() left the store: ", Arrays.toString(dir.list())),
+                dir.exists());
+    }
+
+    /**
      * An I/O failure exits the JVM with the log held, and the shutdown hook
      * waits for the reapers. The child JVM here does the same.
      */
@@ -1148,7 +1167,13 @@ public class LogDurabilityCrashRecoveryTest {
         final File childTmp = tmp.newFolder("child");
         final List<String> command = new ArrayList<String>();
         command.add(new File(new File(System.getProperty("java.home"), "bin"), "java").getPath());
-        command.addAll(ManagementFactory.getRuntimeMXBean().getInputArguments());
+        for (String argument : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+            // The child could not listen on a debugger's port a second time.
+            if (!argument.startsWith("-agentlib:jdwp") && !argument.startsWith("-Xrunjdwp")
+                    && !argument.equals("-Xdebug")) {
+                command.add(argument);
+            }
+        }
         command.add("-Djava.rmi.server.RMIClassLoaderSpi=default");
         command.add(text("-Djava.io.tmpdir=", childTmp.getAbsolutePath()));
         command.add("-cp");
@@ -1159,7 +1184,7 @@ public class LogDurabilityCrashRecoveryTest {
         final Process child = new ProcessBuilder(command)
                 .redirectErrorStream(true).redirectOutput(output).start();
         final boolean exited = child.waitFor(90, TimeUnit.SECONDS);
-        if (!exited) child.destroyForcibly();
+        if (!exited) child.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
         final String said = new String(Files.readAllBytes(output.toPath()),
                 StandardCharsets.ISO_8859_1);
         assertTrue(text("the child JVM did not end:\n", said), exited);

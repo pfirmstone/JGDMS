@@ -22,6 +22,7 @@ import org.apache.river.outrigger.LogOps;
 import org.apache.river.outrigger.Recover;
 import org.apache.river.outrigger.OutriggerServerImpl;
 import org.apache.river.outrigger.Store;
+import org.apache.river.outrigger.Teardown;
 import org.apache.river.system.FileSystem;
 
 import java.io.File;
@@ -149,8 +150,7 @@ public class LogStore implements Store {
 	 * space. A zero delay cannot apply here. The consumer has only now been
 	 * told to stop, and not waiting for it would leave every store.
 	 */
-	if (!be.stopConsumer(maxLogCloseDelay > 0
-		? maxLogCloseDelay : BackEnd.WAIT_FOR_THREAD)) {
+	if (!be.stopConsumer(Teardown.destroyWait(maxLogCloseDelay))) {
 	    logger.log(Level.WARNING,
 		"A snapshot is still being written; the store is left intact in {0}",
 		path);

@@ -17,10 +17,10 @@
  */
 package org.apache.river.outrigger.snaplogstore;
 
-import org.apache.river.constants.TimeConstants;
 import org.apache.river.logging.Levels;
 import org.apache.river.outrigger.Recover;
 import org.apache.river.outrigger.StoredObject;
+import org.apache.river.outrigger.Teardown;
 import org.apache.river.outrigger.OutriggerServerImpl;
 
 import java.io.File;
@@ -137,9 +137,6 @@ class BackEnd implements Observer {
      * Log file consumer thread.
      */
     private final ConsumerThread	consumer;
-
-    /** How long destroy() waits for the consumer if maxLogCloseDelay is zero */
-    static final long WAIT_FOR_THREAD = 1 * TimeConstants.MINUTES;
 
     /** Logger for logging persistent store related information */
     private static final Logger logger = 
@@ -431,13 +428,13 @@ class BackEnd implements Observer {
      * destroyGivesUpOnARecordThatDoesNotFinish).
      *
      * @param maxWaitMillis how long to wait, see
-     *        {@link OutriggerServerImpl#joinWithinLimit}
+     *        {@link Teardown#joinWithinLimit}
      * @return false if the consumer was still running
      */
     boolean stopConsumer(long maxWaitMillis) {
 	consumer.interrupt();
-	return OutriggerServerImpl.joinWithinLimit(logger, maxWaitMillis,
-						   consumer);
+	return Teardown.joinWithinLimit(logger, maxWaitMillis,
+					  consumer);
     }
 
     /**

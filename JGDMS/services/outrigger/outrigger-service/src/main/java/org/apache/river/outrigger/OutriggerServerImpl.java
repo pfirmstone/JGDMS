@@ -101,7 +101,6 @@ import java.util.Set;
 import java.util.Stack;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -269,76 +268,6 @@ public class OutriggerServerImpl
 	 */
 	return Config.getLongEntry(config, COMPONENT_NAME, "maxLogCloseDelay",
 				   30 * SECONDS, 0, Long.MAX_VALUE);
-    }
-
-    /**
-     * Waits for threads to finish, for at most <code>millis</code> for all of
-     * them together, not at all if that is zero. This is for a thread that has
-     * been told to stop but may be waiting for the log, or for a monitor held
-     * by a thread that is, which lasts as long as a record does not finish.
-     * Each thread still running when the time is up is logged at WARNING with
-     * its stack. An interrupt does not shorten the wait; the calling thread
-     * stays interrupted.
-     *
-     * @param logger where to report a thread that did not finish
-     * @param millis the limit, zero or more
-     * @param threads the threads; a null element is ignored
-     * @return false if one of the threads is still running
-     */
-    public static boolean joinWithinLimit(Logger logger, long millis,
-					  Thread... threads)
-    {
-	/* Only ever compared by subtraction, so a huge limit is safe. */
-	final long deadline =
-	    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
-	boolean interrupted = false;
-	boolean finished = true;
-	for (Thread t : threads) {
-	    if (t == null)
-		continue;
-	    long left;
-	    while (t.isAlive() && (left = deadline - System.nanoTime()) > 0) {
-		try {
-		    TimeUnit.NANOSECONDS.timedJoin(t, left);
-		} catch (InterruptedException e) {
-		    interrupted = true;
-		}
-	    }
-	    if (t.isAlive()) {
-		finished = false;
-		logStillRunning(logger, millis, t);
-	    }
-	}
-	if (interrupted)
-	    Thread.currentThread().interrupt();
-	return finished;
-    }
-
-    /**
-     * Logs at WARNING, with its stack, a thread that was waited for for
-     * <code>millis</code> and is still running. Logs nothing if that is zero,
-     * when nothing was waited for, or if <code>t</code> is null.
-     *
-     * @param logger where to report it
-     * @param millis how long it was waited for
-     * @param t the thread
-     */
-    public static void logStillRunning(Logger logger, long millis, Thread t) {
-	if (t == null || millis <= 0)
-	    return;
-	final Throwable stack = new Throwable(new StringBuilder()
-	    .append("stack of ").append(t.getName()).toString());
-	try {
-	    stack.setStackTrace(t.getStackTrace());
-	} catch (SecurityException e) {
-	    stack.setStackTrace(new StackTraceElement[0]);
-	}
-	logger.log(Level.WARNING, new StringBuilder()
-	    .append(t.getName())
-	    .append(" is still running after ")
-	    .append(millis)
-	    .append(" ms; not waiting for it any longer")
-	    .toString(), stack);
     }
 
     /**
@@ -1568,7 +1497,7 @@ public class OutriggerServerImpl
 		if (r != null)
 		    r.kill();
 	    }
-	    joinWithinLimit(lifecycleLogger, maxLogCloseDelay, reapers);
+	    Teardown.joinWithinLimit(lifecycleLogger, maxLogCloseDelay, reapers);
 	} catch (Throwable t) {
 	    // Ignore and go on
 	}
@@ -4074,9 +4003,11 @@ public class OutriggerServerImpl
 	    //
 	    // Attempt to stop all running threads
 	    //
+	    /* Not zero even if maxLogCloseDelay is: see destroyWait. */
+	    final long threadWait = Teardown.destroyWait(maxLogCloseDelay);
 	    try {
 		logDestroyPhase("destroying txnMonitor");
-	        txnMonitor.destroy(maxLogCloseDelay);
+	        txnMonitor.destroy(threadWait);
 	    } catch (Exception t) {
 		logDestroyProblem("destroying txnMonitor", t);
     	    }
@@ -4111,7 +4042,7 @@ public class OutriggerServerImpl
 	     * that of other stores.
 	     */
 	    logDestroyPhase("joining operation journal, reapers and expiration op queue");
-	    joinWithinLimit(lifecycleLogger, maxLogCloseDelay, operationJournal,
+	    Teardown.joinWithinLimit(lifecycleLogger, threadWait, operationJournal,
 		templateReaperThread, entryReaperThread,
 		contentsQueryReaperThread, expirationOpQueue);
 

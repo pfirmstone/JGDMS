@@ -586,17 +586,20 @@ new {@link net.jini.discovery.LookupDiscoveryManager}(
       </ul>
       The first two apply to a space that is not persistent as well: its
       threads can be held without a log, by a lock that a remote call keeps.
-      A thread still running after its wait is logged with its stack. The last
+      A thread still running after its wait is logged at WARNING with its
+      stack. When the JVM is exiting, <code>java.util.logging</code> closes
+      its handlers at the same time, so that message may be lost. The last
       two are waits of {@link
       org.apache.river.outrigger.snaplogstore.LogStore
       org.apache.river.outrigger.snaplogstore.LogStore}, if it is the <a
       href="#store">store</a> configuration entry. If the last one runs out, the
       log takes no further record. Destroying a space then deletes nothing from
       the store and logs the failure, and it does the same if the thread that
-      writes snapshots is still running. Must not be negative. Zero waits for
-      none of these, except that destroying the store then waits up to a minute
-      for the thread that writes snapshots, because it deletes nothing while
-      that thread runs. The waits follow one another, so closing and destroying
+      writes snapshots is still running. Must not be negative. Zero does not
+      wait when a space is closed or shut down. Destroying a space still waits
+      for the threads in the first three items, up to a minute for each item,
+      because a thread left writing would make it leave the store; it does not
+      wait for log records. The waits follow one another, so closing and destroying
       can take several times this value. Destroying a space also waits, up to
       <a href="#maxUnexportDelay"><code>maxUnexportDelay</code></a>, for remote
       calls in progress, which may be waiting for the log. There is no upper
