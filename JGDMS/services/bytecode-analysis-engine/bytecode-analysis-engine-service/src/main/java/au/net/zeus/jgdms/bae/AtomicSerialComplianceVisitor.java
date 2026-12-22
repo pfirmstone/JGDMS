@@ -622,13 +622,13 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     // -------------------------------------------------------------------------
 
     private AtomicSerialVerdict computeVerdict() {
-        // Only a module descriptor and java.lang.Object have no super class.  A
-        // descriptor is not a type (a loader will not define a class file with
-        // the module flag), so nothing in it can be deserialized.  The answer is
-        // taken from the whole shape, not from the name "module-info": a class
-        // of that name without the flag can be defined and is analysed below.
-        // Anything else with the flag, or with no super class, is malformed and
-        // is treated as a class that cannot be parsed.
+        // Only a module descriptor and java.lang.Object have no super class, and
+        // the JVM defines no class file of the descriptor's form: NA is safe for
+        // it.  The module flag alone proves nothing.  Below class file version 53
+        // the JVM ignores the flag and DEFINES a flagged class that has a super
+        // class (measured 2026-12-23, DirtyChai 27 and JDK 21), as it defines a
+        // class merely named "module-info".  So whatever has the flag or no super
+        // class and is not the whole descriptor form is refused as unparsable.
         if (hasModuleFlag || (superInternal == null && !OBJECT_INTERNAL.equals(classInternalName))) {
             return isModuleDescriptor()
                     ? AtomicSerialVerdict.NA : AtomicSerialVerdict.MISSING_CONSTRUCTOR;
