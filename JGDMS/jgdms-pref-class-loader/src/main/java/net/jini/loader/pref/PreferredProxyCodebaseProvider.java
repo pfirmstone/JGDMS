@@ -29,6 +29,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.net.HttpURLConnection;
 import java.net.JarURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -1044,7 +1045,21 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                     URLConnection conn = url.openConnection();
                     conn.setConnectTimeout(jarReadTimeoutMs);
                     conn.setReadTimeout(jarReadTimeoutMs);
-                    return conn.getInputStream();
+                    InputStream stream = conn.getInputStream();
+                    if (conn instanceof HttpURLConnection) {
+                        // Only 200 is the file that was asked for.  Another 2xx
+                        // is a partial or transformed one, and the JDK's cache
+                        // does not keep it, so a later read of the same URL was
+                        // a new download that could differ (measured
+                        // 2026-12-23).
+                        int status = ((HttpURLConnection) conn).getResponseCode();
+                        if (status != HttpURLConnection.HTTP_OK) {
+                            stream.close();
+                            throw new IOException(new StringBuilder("HTTP status ").append(status)
+                                    .append(" for ").append(url).append("; only 200 is accepted").toString());
+                        }
+                    }
+                    return stream;
                 } catch (IOException ex) {
                     throw new RuntimeException(ex);
                 }

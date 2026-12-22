@@ -31,6 +31,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.JarURLConnection;
 import java.net.ResponseCache;
 import java.net.Socket;
 import java.net.URL;
@@ -72,6 +73,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -389,6 +391,110 @@ public class CodebaseVerificationResolveTest {
         assertNotNull("resolve() built a loader", loader);
         assertEquals("the loader serves the verified bytes, not a second download",
                 "A", origin(loader));
+    }
+
+    // ------------------------------------------------------------------
+    // Round 5 V2: resources come from the verified copy too
+    // ------------------------------------------------------------------
+
+    private static String text(InputStream in) throws IOException {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            for (int n = in.read(buf); n > 0; n = in.read(buf)) {
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            in.close();
+        }
+    }
+
+    private static byte[] jarWithResources(String variant, String first, String second) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        JarOutputStream jos = new JarOutputStream(bytes);
+        File root = new File(classesDir, variant);
+        addClasses(jos, root, root);
+        String[][] entries = {{ "r.txt", first }, { "d/r 2.txt", second }};
+        for (String[] entry : entries) {
+            jos.putNextEntry(new JarEntry(entry[0]));
+            jos.write(entry[1].getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+        }
+        jos.close();
+        return bytes.toByteArray();
+    }
+
+    private static void assertNotOpened(URL url) {
+        try {
+            url.openStream().close();
+            fail(new StringBuilder("opened: ").append(url).toString());
+        } catch (IOException expected) {
+        }
+    }
+
+    /**
+     * The server answers the first download with the verified jar and every
+     * later one with another.  Each way of reading a resource gives the
+     * verified bytes, under the URL the remote jar would have, with one
+     * download.  Before round 5 the JDK's {@code jar:} handler downloaded the
+     * jar again and the second answer was served.
+     */
+    @Test
+    public void resourcesAreServedFromTheVerifiedCopy() throws Exception {
+        byte[] app = jarWithResources("a", "verified", "second");
+        byte[] swapped = jarWithResources("b", "SWAPPED", "SWAPPED");
+        server.serve("/app.jar", app, swapped);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String url = server.url("/app.jar");
+        resolve(url);
+        ClassLoader loader = loaderFor(url);
+
+        URL resource = loader.getResource("r.txt");
+        assertEquals(new StringBuilder("jar:").append(url).append("!/r.txt").toString(), resource.toString());
+        assertEquals("verified", text(resource.openStream()));
+        assertEquals("verified", text(loader.getResourceAsStream("r.txt")));
+        List<URL> all = Collections.list(loader.getResources("r.txt"));
+        assertEquals(1, all.size());
+        assertEquals("verified", text(all.get(0).openStream()));
+        assertEquals("a name that needs quoting", "second", text(loader.getResourceAsStream("d/r 2.txt")));
+        assertEquals("a relative reference", "second", text(new URL(resource, "d/r%202.txt").openStream()));
+        assertEquals("a reference from the jar's root", "second",
+                text(new URL(resource, "/d/r%202.txt").openStream()));
+        assertNotOpened(new URL(resource, "../other.jar!/r.txt"));
+        assertNotOpened(new URL(resource, "no-such-entry"));
+
+        JarURLConnection connection = (JarURLConnection) resource.openConnection();
+        assertEquals(url, connection.getJarFileURL().toString());
+        assertEquals("r.txt", connection.getEntryName());
+        assertEquals("verified".length(), connection.getContentLength());
+        connection.getJarFile().close();
+        assertEquals("one download for all of it", 1, server.gets("/app.jar"));
+        assertEquals("a caller closing the jar it was given does not close it for the loader",
+                "A", origin(loader));
+        assertEquals("verified", text(resource.openStream()));
+
+        ((PreferredClassLoader) loader).close();
+        assertNotOpened(resource);
+    }
+
+    /** A 203 or any other answer than 200 is not a download of the codebase. */
+    @Test
+    public void aCodebaseAnsweredWithAStatusOtherThan200IsRefused() throws Exception {
+        byte[] app = jar("a", null, null);
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        for (String status : new String[]{ "203 Non-Authoritative Information", "206 Partial Content" }) {
+            String path = new StringBuilder("/").append(status.substring(0, 3)).append(".jar").toString();
+            server.serve(path, app);
+            server.status = status;
+            try {
+                resolve(server.url(path));
+                fail(new StringBuilder("accepted a jar answered ").append(status).toString());
+            } catch (IOException expected) {
+                assertTrue(expected.getMessage(), expected.getMessage().contains(status.substring(0, 3)));
+            }
+            assertNull("no loader", loaderFor(server.url(path)));
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1196,6 +1302,8 @@ public class CodebaseVerificationResolveTest {
         private final ServerSocket socket;
         private final Map<String, List<byte[]>> bodies = new ConcurrentHashMap<String, List<byte[]>>();
         private final Map<String, AtomicInteger> gets = new ConcurrentHashMap<String, AtomicInteger>();
+        /** The status line of every answer that has a body. */
+        volatile String status = "200 OK";
 
         JarServer() throws IOException {
             socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
@@ -1255,7 +1363,8 @@ public class CodebaseVerificationResolveTest {
                 } else {
                     int n = "GET".equals(method) ? gets.get(key).getAndIncrement() : 0;
                     byte[] body = list.get(Math.min(n, list.size() - 1));
-                    out.write(new StringBuilder("HTTP/1.1 200 OK\r\nContent-Type: application/java-archive\r\n")
+                    out.write(new StringBuilder("HTTP/1.1 ").append(status)
+                            .append("\r\nContent-Type: application/java-archive\r\n")
                             .append("Content-Length: ").append(body.length)
                             .append("\r\nConnection: close\r\n\r\n").toString()
                             .getBytes(StandardCharsets.US_ASCII));

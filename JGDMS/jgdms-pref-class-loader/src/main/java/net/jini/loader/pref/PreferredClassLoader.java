@@ -30,6 +30,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.JarURLConnection;
 import java.net.MalformedURLException;
+import java.net.NetPermission;
 import java.net.SocketPermission;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -52,6 +53,7 @@ import java.security.PrivilegedExceptionAction;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Enumeration;
@@ -275,6 +277,15 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      * own jars.  See the package-private constructor.
      */
     private final Map<String, PrivateJarCopy> verifiedJars;
+
+    /**
+     * For a loader built on verified jars, the root {@code jar:} URL of each
+     * jar with the handler that reads its copy, keyed as {@code verifiedJars};
+     * {@code null} for an ordinary loader.  Resource URLs are resolved against
+     * these, which gives them the handler without the loader needing the
+     * permission to specify one again.
+     */
+    private final Map<String, URL> resourceRoots;
 
     /** Upper bound on one preferred-list or permission-list entry read from a verified jar. */
     private static final int MAX_LIST_ENTRY_BYTES = 4 * 1024 * 1024;
@@ -594,6 +605,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	super(urls, parent, factory, context, serverPrincipals);
 	this.verifiedJars = (verifiedJars == null)
 		? null : new HashMap<String, PrivateJarCopy>(verifiedJars);
+	resourceRoots = this.verifiedJars == null ? null : resourceRoots(this.verifiedJars);
 	if (this.verifiedJars != null) {
 	    /* A loader that is discarded without close() still gives its copies up. */
 	    for (PrivateJarCopy copy : this.verifiedJars.values()) {
@@ -1128,6 +1140,87 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
     protected final void addURL(URL url) {
 	throw new UnsupportedOperationException(
 		"PreferredClassLoader codebase annotation is immutable");
+    }
+
+    /**
+     * The root URL of each verified jar, with its handler.  A module without
+     * {@code NetPermission("specifyStreamHandler")} cannot make them, and the
+     * loader is then not made: the alternative is resources from a download
+     * nobody verified.
+     */
+    private static Map<String, URL> resourceRoots(Map<String, PrivateJarCopy> jars) {
+	Map<String, URL> roots = new HashMap<String, URL>(jars.size() * 2);
+	for (Map.Entry<String, PrivateJarCopy> jar : jars.entrySet()) {
+	    final String root = new StringBuilder(jar.getKey()).append("!/").toString();
+	    final URLStreamHandler handler = new VerifiedResourceHandler(jar.getKey(), jar.getValue());
+	    try {
+		roots.put(jar.getKey(), AccessController.doPrivileged(new PrivilegedExceptionAction<URL>() {
+		    @Override
+		    public URL run() throws MalformedURLException {
+			return new URL("jar", "", -1, root, handler);
+		    }
+		}, null, new NetPermission("specifyStreamHandler")));
+	    } catch (PrivilegedActionException e) {
+		throw new IllegalArgumentException(new StringBuilder("not a jar URL: ")
+			.append(root).toString(), e.getException());
+	    } catch (SecurityException e) {
+		Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.SEVERE,
+			new StringBuilder("Codebase refused: its resources cannot be served from the verified copy")
+				.append(" without NetPermission \"specifyStreamHandler\": ").append(root).toString(), e);
+		throw e;
+	    }
+	}
+	return roots;
+    }
+
+    /**
+     * The URL under which a resource the search path found is served from the
+     * verified copy: the same string, with the handler of that jar.  A URL of
+     * no verified jar is not given out.
+     */
+    private URL verifiedResource(URL found) {
+	String file = found.getFile();
+	for (Map.Entry<String, URL> root : resourceRoots.entrySet()) {
+	    String prefix = root.getValue().getFile();
+	    if (file.startsWith(prefix)) {
+		try {
+		    return new URL(root.getValue(),
+			    new StringBuilder("/").append(file, prefix.length(), file.length()).toString());
+		} catch (MalformedURLException e) {
+		    break;
+		}
+	    }
+	}
+	Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.WARNING,
+		"Resource is not in a verified jar and is not served: {0}", found);
+	return null;
+    }
+
+    /**
+     * As the superclass; a loader built on verified jars gives a URL that reads
+     * the verified copy, never one that downloads the jar again.
+     */
+    @Override
+    public URL findResource(String name) {
+	URL found = super.findResource(name);
+	return resourceRoots == null || found == null ? found : verifiedResource(found);
+    }
+
+    /** As {@link #findResource}, for every URL of the name. */
+    @Override
+    public Enumeration<URL> findResources(String name) throws IOException {
+	Enumeration<URL> found = super.findResources(name);
+	if (resourceRoots == null) {
+	    return found;
+	}
+	List<URL> own = new LinkedList<URL>();
+	while (found.hasMoreElements()) {
+	    URL url = verifiedResource(found.nextElement());
+	    if (url != null) {
+		own.add(url);
+	    }
+	}
+	return Collections.enumeration(own);
     }
 
     /**

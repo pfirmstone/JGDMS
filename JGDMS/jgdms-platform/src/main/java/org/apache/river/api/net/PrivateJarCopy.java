@@ -196,7 +196,8 @@ public final class PrivateJarCopy implements Closeable {
     }
 
     /**
-     * The held, open jar.
+     * The held, open jar.  Its {@link JarFile#close()} does nothing;
+     * {@link #close()} of this copy closes it.
      *
      * @throws IllegalStateException if this copy has been closed
      */
@@ -386,6 +387,28 @@ public final class PrivateJarCopy implements Closeable {
     }
 
     /**
+     * The held jar.  It is handed to whoever reads a resource of a verified
+     * codebase through a {@code JarURLConnection}, and such a caller may close
+     * the jar it was given; that must not close it for the class loader, so
+     * only the copy releases it.
+     */
+    private static final class HeldJarFile extends JarFile {
+
+        HeldJarFile(File file, boolean verifySignatures) throws IOException {
+            super(file, verifySignatures);
+        }
+
+        @Override
+        public void close() {
+            // see release()
+        }
+
+        void release() throws IOException {
+            super.close();
+        }
+    }
+
+    /**
      * What there is to clean up: held apart from {@link PrivateJarCopy} so the
      * cleaner's reference to it never reaches the owner of the copy.
      */
@@ -393,7 +416,7 @@ public final class PrivateJarCopy implements Closeable {
         final File dir;
         final File file;
         final AtomicBoolean done = new AtomicBoolean();
-        volatile JarFile jar;
+        volatile HeldJarFile jar;
         /** Set once this copy made the directory: nothing is deleted from a directory somebody else made. */
         volatile boolean dirCreated;
 
@@ -420,7 +443,7 @@ public final class PrivateJarCopy implements Closeable {
                 restrictToOwner(Files.getFileAttributeView(directory, AclFileAttributeView.class));
             }
             writeNew(file.toPath(), writtenBytes);
-            jar = new JarFile(file, verifySignatures);
+            jar = new HeldJarFile(file, verifySignatures);
             // A second open of the path, not the JarFile's handle (see the class description).
             byte[] actual = sha256(file.toPath());
             if (!Arrays.equals(expected, actual)) {
@@ -458,10 +481,10 @@ public final class PrivateJarCopy implements Closeable {
                 return;
             }
             LIVE.remove(this);
-            JarFile held = jar;
+            HeldJarFile held = jar;
             if (held != null) {
                 try {
-                    held.close();
+                    held.release();
                 } catch (IOException e) {
                     logger.log(Level.FINE, "Cannot close the private jar copy", e);
                 }
