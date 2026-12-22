@@ -156,7 +156,7 @@ public class RemoteEventSourceNarrowingTest {
             expirationCheckMethod().invoke(null, arg);
             fail("expected InvalidObjectException");
         } catch (java.lang.reflect.InvocationTargetException e) {
-            assertTrue("expected InvalidObjectException, got " + e.getCause(),
+            assertTrue(new StringBuilder("expected InvalidObjectException, got ").append(e.getCause()).toString(),
                     e.getCause() instanceof InvalidObjectException);
         }
     }
@@ -213,7 +213,7 @@ public class RemoteEventSourceNarrowingTest {
             renewalFailureCheckMethod().invoke(null, arg);
             fail("expected InvalidObjectException");
         } catch (java.lang.reflect.InvocationTargetException e) {
-            assertTrue("expected InvalidObjectException, got " + e.getCause(),
+            assertTrue(new StringBuilder("expected InvalidObjectException, got ").append(e.getCause()).toString(),
                     e.getCause() instanceof InvalidObjectException);
         }
     }
@@ -234,7 +234,7 @@ public class RemoteEventSourceNarrowingTest {
             renewalFailureCheckMethod().invoke(null, arg);
             fail("expected NullPointerException (the pre-existing 'at least one field' invariant)");
         } catch (java.lang.reflect.InvocationTargetException e) {
-            assertTrue("expected NullPointerException, got " + e.getCause(),
+            assertTrue(new StringBuilder("expected NullPointerException, got ").append(e.getCause()).toString(),
                     e.getCause() instanceof NullPointerException);
         }
     }

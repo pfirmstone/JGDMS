@@ -103,10 +103,11 @@ class ObjectTypedSerialFieldReachTest {
         removed.removeAll(foundSet);
 
         assertTrue(added.isEmpty() && removed.isEmpty(),
-                "Object.class serial-field site set changed -- this is the reach-widening forcing "
-                + "function (SOW item 5): review each NEW site's check(GetArg) per memo §8.2 before "
-                + "updating ALLOWLIST. Added (unreviewed): " + added
-                + "; Removed (no longer present -- update ALLOWLIST if intentional): " + removed);
+                new StringBuilder("Object.class serial-field site set changed -- this is the reach-widening forcing ")
+                .append("function (SOW item 5): review each NEW site's check(GetArg) per memo §8.2 before ")
+                .append("updating ALLOWLIST. Added (unreviewed): ").append(added)
+                .append("; Removed (no longer present -- update ALLOWLIST if intentional): ").append(removed)
+                .toString());
     }
 
     /**
@@ -121,7 +122,8 @@ class ObjectTypedSerialFieldReachTest {
         assumeReachable(reactorRoot);
         List<String> found = scanForObjectTypedSerialFields(reactorRoot);
         assertTrue(found.contains("RemoteEvent.source"),
-                "the scan must find RemoteEvent.source -- this SOW's own primary target; found: " + found);
+                new StringBuilder("the scan must find RemoteEvent.source -- this SOW's own primary target; found: ")
+                .append(found).toString());
     }
 
     // -------------------------------------------------------------------------
@@ -173,7 +175,7 @@ class ObjectTypedSerialFieldReachTest {
         List<String> classLabels = enclosingClassLabelsAt(stripped, matchStarts, file);
         for (int i = 0; i < matchStarts.size(); i++) {
             String fieldName = resolveFieldName(fieldExprs.get(i), stripped);
-            hits.add(classLabels.get(i) + "." + fieldName);
+            hits.add(new StringBuilder().append(classLabels.get(i)).append(".").append(fieldName).toString());
         }
     }
 
@@ -189,7 +191,8 @@ class ObjectTypedSerialFieldReachTest {
             return fieldExpr.substring(1, fieldExpr.length() - 1);
         }
         Pattern constDecl = Pattern.compile(
-                "\\b" + Pattern.quote(fieldExpr) + "\\s*=\\s*\"([^\"]*)\"");
+                new StringBuilder("\\b").append(Pattern.quote(fieldExpr))
+                .append("\\s*=\\s*\"([^\"]*)\"").toString());
         Matcher cm = constDecl.matcher(strippedSource);
         if (cm.find()) {
             return cm.group(1);
@@ -282,7 +285,8 @@ class ObjectTypedSerialFieldReachTest {
         if (ordered.size() == 1) {
             return ordered.get(0);
         }
-        return ordered.get(0) + "$" + ordered.get(ordered.size() - 1);
+        return new StringBuilder().append(ordered.get(0)).append("$")
+                .append(ordered.get(ordered.size() - 1)).toString();
     }
 
     /**
@@ -349,7 +353,7 @@ class ObjectTypedSerialFieldReachTest {
 
     private static void assumeReachable(Path reactorRoot) {
         org.junit.jupiter.api.Assumptions.assumeTrue(reactorRoot != null,
-                "reactor root not found on the working-directory ancestor chain (build layout "
-                + "without source on the working directory) -- skipping, not failing");
+                new StringBuilder("reactor root not found on the working-directory ancestor chain (build layout ")
+                .append("without source on the working directory) -- skipping, not failing").toString());
     }
 }

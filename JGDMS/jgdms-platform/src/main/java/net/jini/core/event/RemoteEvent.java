@@ -366,8 +366,8 @@ public class RemoteEvent extends java.util.EventObject {
 	throws java.io.IOException, ClassNotFoundException
     {
 	throw new NotSerializableException(
-	    "java.io deserialization is disabled for " + getClass().getName()
-	    + "; use @AtomicSerial (GetArg)");
+	    new StringBuilder("java.io deserialization is disabled for ").append(getClass().getName())
+	    .append("; use @AtomicSerial (GetArg)").toString());
     }
 
     /**
@@ -375,8 +375,8 @@ public class RemoteEvent extends java.util.EventObject {
      */
     private void readObjectNoData() throws java.io.ObjectStreamException {
 	throw new NotSerializableException(
-	    "java.io deserialization is disabled for " + getClass().getName()
-	    + "; use @AtomicSerial (GetArg)");
+	    new StringBuilder("java.io deserialization is disabled for ").append(getClass().getName())
+	    .append("; use @AtomicSerial (GetArg)").toString());
     }
 
     /**
@@ -388,7 +388,7 @@ public class RemoteEvent extends java.util.EventObject {
     private void writeObject(java.io.ObjectOutputStream out) throws java.io.IOException
     {
 	throw new NotSerializableException(
-	    "java.io serialization is disabled for " + getClass().getName()
-	    + "; use @AtomicSerial (PutArg)");
+	    new StringBuilder("java.io serialization is disabled for ").append(getClass().getName())
+	    .append("; use @AtomicSerial (PutArg)").toString());
     }
 }

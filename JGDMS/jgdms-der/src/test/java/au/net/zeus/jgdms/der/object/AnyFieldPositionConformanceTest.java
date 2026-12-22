@@ -167,7 +167,7 @@ class AnyFieldPositionConformanceTest {
 
     private static void assertRejected(byte[] anyElementTlv, String what) {
         assertThrows(IOException.class, () -> decodeCrafted(anyElementTlv),
-                "field-position fence: " + what + " must be hard-rejected");
+                new StringBuilder("field-position fence: ").append(what).append(" must be hard-rejected").toString());
     }
 
     // =========================================================================
@@ -252,10 +252,9 @@ class AnyFieldPositionConformanceTest {
         // element this time -- the field itself carries the deeply nested Any chain).
         byte[] deepNode = node;
         IOException ex = assertThrows(IOException.class, () -> decodeCrafted(deepNode),
-                "a deeply-nested Any FIELD must be rejected by the MAX_NESTING guard, "
-                + "not by StackOverflow");
+                "a deeply-nested Any FIELD must be rejected by the MAX_NESTING guard, not by StackOverflow");
         assertTrue(messageChainContains(ex, "nesting"),
-                "rejection must be the depth-bound guard, got: " + ex);
+                new StringBuilder("rejection must be the depth-bound guard, got: ").append(ex).toString());
     }
 
     // =========================================================================

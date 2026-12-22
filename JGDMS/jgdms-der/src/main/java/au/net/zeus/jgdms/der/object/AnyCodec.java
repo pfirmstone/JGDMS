@@ -367,8 +367,8 @@ final class AnyCodec {
         // Fence (c): every AnyElement MUST carry a CONTEXT-class tag. A UNIVERSAL/APPLICATION/
         // PRIVATE tag here is not an AnyElement -- hard reject, no fallback.
         if (tag.tagClass() != Tag.CLASS_CONTEXT) {
-            throw new DerException("AnyCodec.decode: expected a CONTEXT-class Any tag, got " + tag
-                    + " (fail-secure: an AnyElement is always context-tagged)");
+            throw new DerException(new StringBuilder("AnyCodec.decode: expected a CONTEXT-class Any tag, got ")
+                    .append(tag).append(" (fail-secure: an AnyElement is always context-tagged)").toString());
         }
 
         int n = tag.tagNumber();
@@ -378,8 +378,8 @@ final class AnyCodec {
         if (n <= TAG_BYTES) {
             // Fence (c): a scalar arm MUST be primitive. A constructed [0..9] is a mismatch.
             if (constructed) {
-                throw new DerException("AnyCodec.decode: scalar Any tag [" + n
-                        + "] must be primitive, got constructed (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: scalar Any tag [").append(n)
+                        .append("] must be primitive, got constructed (fail-secure)").toString());
             }
             DerReader.TlvHeader hdr = reader.readTlvHeader();
             byte[] content = reader.readRawContent(hdr.contentLength());
@@ -389,8 +389,8 @@ final class AnyCodec {
         // --- [20] EXPLICIT @AtomicSerial object ---
         if (n == TAG_ATOMIC) {
             if (!constructed) {
-                throw new DerException("AnyCodec.decode: atomicSerialObject Any tag [20] must be "
-                        + "constructed (EXPLICIT), got primitive (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: atomicSerialObject Any tag [20] must be ")
+                        .append("constructed (EXPLICIT), got primitive (fail-secure)").toString());
             }
             byte[] innerTlv = readExplicitInner(reader);
             // Fence (a): EVERY Any->atomicSerialObject step counts as one nesting level and is
@@ -408,8 +408,8 @@ final class AnyCodec {
         // --- [30]/[31] EXPLICIT collections ---
         if (n == TAG_CANONICAL_COLL || n == TAG_ORDERED_COLL) {
             if (!constructed) {
-                throw new DerException("AnyCodec.decode: collection Any tag [" + n + "] must be "
-                        + "constructed (EXPLICIT), got primitive (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: collection Any tag [").append(n)
+                        .append("] must be constructed (EXPLICIT), got primitive (fail-secure)").toString());
             }
             byte[] innerTlv = readExplicitInner(reader);
             // The inner SET OF (0x31) / SEQUENCE OF (0x30) outer tag survived the EXPLICIT wrap and
@@ -420,12 +420,12 @@ final class AnyCodec {
             boolean innerCanonical = Tag.SET.equals(innerTag);
             boolean innerOrdered   = Tag.SEQUENCE.equals(innerTag);
             if (n == TAG_CANONICAL_COLL && !innerCanonical) {
-                throw new DerException("AnyCodec.decode: canonicalCollection [30] inner tag must be "
-                        + "SET OF (0x31), got " + innerTag + " (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: canonicalCollection [30] inner tag must be ")
+                        .append("SET OF (0x31), got ").append(innerTag).append(" (fail-secure)").toString());
             }
             if (n == TAG_ORDERED_COLL && !innerOrdered) {
-                throw new DerException("AnyCodec.decode: orderedCollection [31] inner tag must be "
-                        + "SEQUENCE OF (0x30), got " + innerTag + " (fail-secure)");
+                throw new DerException(new StringBuilder("AnyCodec.decode: orderedCollection [31] inner tag must be ")
+                        .append("SEQUENCE OF (0x30), got ").append(innerTag).append(" (fail-secure)").toString());
             }
             // Fence (a): EVERY Any->collection step counts as one nesting level and is bounded
             // BEFORE recursing -- an Any-of-collection-of-Any-of-... chain is attacker-controlled
@@ -440,9 +440,11 @@ final class AnyCodec {
         }
 
         // Fence (c): reserved gap ([10..19]/[21..29]) or any tag > [31] -> HARD REJECT.
-        throw new DerException("AnyCodec.decode: unregistered/reserved Any context tag [" + n
-                + "] (registry: [0..9] scalars, [20] object, [30]/[31] collections; "
-                + "[10..19]/[21..29] reserved, > [31] unassigned) -- fail-secure hard reject");
+        throw new DerException(new StringBuilder("AnyCodec.decode: unregistered/reserved Any context tag [")
+                .append(n)
+                .append("] (registry: [0..9] scalars, [20] object, [30]/[31] collections; ")
+                .append("[10..19]/[21..29] reserved, > [31] unassigned) -- fail-secure hard reject")
+                .toString());
     }
 
     /**
@@ -455,8 +457,9 @@ final class AnyCodec {
     private static int requireDepth(int depth, String what) throws DerException {
         int next = depth + 1;
         if (next > ObjectCodec.MAX_NESTING) {
-            throw new DerException("AnyCodec.decode: Any " + what + " nesting depth " + next
-                    + " exceeds MAX_NESTING (" + ObjectCodec.MAX_NESTING + ") -- fail-secure");
+            throw new DerException(new StringBuilder("AnyCodec.decode: Any ").append(what)
+                    .append(" nesting depth ").append(next).append(" exceeds MAX_NESTING (")
+                    .append(ObjectCodec.MAX_NESTING).append(") -- fail-secure").toString());
         }
         return next;
     }
@@ -483,7 +486,8 @@ final class AnyCodec {
             case TAG_CHAR    -> { universalTag = Tag.INTEGER;      scalarWireType = "char"; }
             case TAG_STRING  -> { universalTag = Tag.UTF8STRING;   scalarWireType = "java.lang.String"; }
             case TAG_BYTES   -> { universalTag = Tag.OCTET_STRING; scalarWireType = "byte[]"; }
-            default -> throw new DerException("AnyCodec: not a scalar Any tag: [" + ctxTag + "]");
+            default -> throw new DerException(
+                    new StringBuilder("AnyCodec: not a scalar Any tag: [").append(ctxTag).append("]").toString());
         }
         // Rebuild the value's ordinary universal-tagged TLV and decode it with the SAME strict
         // scalar decoder used for declared-type scalar elements. ResolutionContext.NONE is fine:
@@ -494,7 +498,8 @@ final class AnyCodec {
         Object v = au.net.zeus.jgdms.der.getarg.DerFieldStore
                 .decodeScalarElement(r, scalarWireType, ResolutionContext.NONE);
         if (r.hasMore()) {
-            throw new DerException("AnyCodec: trailing bytes in scalar Any [" + ctxTag + "] content");
+            throw new DerException(new StringBuilder("AnyCodec: trailing bytes in scalar Any [")
+                    .append(ctxTag).append("] content").toString());
         }
         return v;
     }
@@ -513,8 +518,8 @@ final class AnyCodec {
         DerReader.TlvHeader innerHdr = ir.readTlvHeader();
         ir.readRawContent(innerHdr.contentLength());
         if (ir.hasMore()) {
-            throw new DerException("AnyCodec.decode: EXPLICIT Any wrapper has trailing bytes after "
-                    + "its single inner TLV (fail-secure)");
+            throw new DerException(new StringBuilder("AnyCodec.decode: EXPLICIT Any wrapper has trailing bytes after ")
+                    .append("its single inner TLV (fail-secure)").toString());
         }
         return inner;
     }

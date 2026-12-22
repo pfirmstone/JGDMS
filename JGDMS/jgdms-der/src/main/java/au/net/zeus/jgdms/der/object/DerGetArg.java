@@ -276,8 +276,9 @@ public final class DerGetArg extends AtomicSerial.GetArg {
         DerFieldStore store = storeMap.get(callerClass);
         if (store == null) {
             throw new InvalidObjectException(
-                    "DerGetArg: no field store for caller class " + callerClass.getName()
-                    + "; registered classes: " + storeMap.keySet());
+                    new StringBuilder("DerGetArg: no field store for caller class ")
+                    .append(callerClass.getName())
+                    .append("; registered classes: ").append(storeMap.keySet()).toString());
         }
         return store;
     }
@@ -417,7 +418,8 @@ public final class DerGetArg extends AtomicSerial.GetArg {
 
     private static InvalidObjectException nested(String what, String name, Throwable cause) {
         InvalidObjectException ioe = new InvalidObjectException(
-                "DerGetArg: " + what + " '" + name + "': " + cause.getMessage());
+                new StringBuilder("DerGetArg: ").append(what).append(" '").append(name)
+                .append("': ").append(cause.getMessage()).toString());
         ioe.initCause(cause);
         return ioe;
     }

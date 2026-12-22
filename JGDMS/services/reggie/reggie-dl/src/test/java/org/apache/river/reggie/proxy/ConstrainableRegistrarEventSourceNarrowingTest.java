@@ -136,8 +136,9 @@ public class ConstrainableRegistrarEventSourceNarrowingTest {
         FakeGetArg arg = new FakeGetArg(source);
 
         Object constraints = checkMethod().invoke(null, arg);
-        assertNotNull("check(GetArg) must succeed and return the source's constraints "
-                + "(the real source, not a stale null default)", constraints);
+        assertNotNull(new StringBuilder("check(GetArg) must succeed and return the source's constraints ")
+                .append("(the real source, not a stale null default)").toString(),
+                constraints);
         assertSame("must be the exact constraints the fake source's getConstraints() returns",
                 source.constraints, constraints);
     }
@@ -151,7 +152,7 @@ public class ConstrainableRegistrarEventSourceNarrowingTest {
             checkMethod().invoke(null, arg);
             fail("expected InvalidObjectException (wrapped in InvocationTargetException)");
         } catch (InvocationTargetException e) {
-            assertTrue("expected InvalidObjectException, got " + e.getCause(),
+            assertTrue(new StringBuilder("expected InvalidObjectException, got ").append(e.getCause()).toString(),
                     e.getCause() instanceof InvalidObjectException);
         }
     }
@@ -166,7 +167,7 @@ public class ConstrainableRegistrarEventSourceNarrowingTest {
             checkMethod().invoke(null, arg);
             fail("expected InvalidObjectException from RemoteEvent's own null-source check");
         } catch (InvocationTargetException e) {
-            assertTrue("expected InvalidObjectException, got " + e.getCause(),
+            assertTrue(new StringBuilder("expected InvalidObjectException, got ").append(e.getCause()).toString(),
                     e.getCause() instanceof InvalidObjectException);
         }
     }

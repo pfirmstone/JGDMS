@@ -405,13 +405,17 @@ public final class DerFieldStore {
         while (schemaIdx < fieldDefs.size()) {
             if (!seq.hasMore()) {
                 throw new DerException(
-                        "DerFieldStore: payload SEQUENCE for class '" + schema.className()
-                        + "' has fewer TLVs than its schema declares (missing field '"
-                        + fieldDefs.get(schemaIdx).wireName() + "', " + (fieldDefs.size() - schemaIdx)
-                        + " of " + fieldDefs.size() + " schema field(s) unfulfilled); per STD-006 "
-                        + "S3.9/S11.8 a TLV-count mismatch against the transmitted schema is "
-                        + "corruption or tampering, not schema evolution -- evolution is "
-                        + "@AtomicSerial's responsibility via GetArg, never the wire decoder's");
+                        new StringBuilder("DerFieldStore: payload SEQUENCE for class '")
+                        .append(schema.className())
+                        .append("' has fewer TLVs than its schema declares (missing field '")
+                        .append(fieldDefs.get(schemaIdx).wireName()).append("', ")
+                        .append(fieldDefs.size() - schemaIdx)
+                        .append(" of ").append(fieldDefs.size())
+                        .append(" schema field(s) unfulfilled); per STD-006 ")
+                        .append("S3.9/S11.8 a TLV-count mismatch against the transmitted schema is ")
+                        .append("corruption or tampering, not schema evolution -- evolution is ")
+                        .append("@AtomicSerial's responsibility via GetArg, never the wire decoder's")
+                        .toString());
             }
             AtomicSerialFieldDef def = fieldDefs.get(schemaIdx);
             final Object value;
@@ -467,12 +471,14 @@ public final class DerFieldStore {
         // tampering), not a legitimate "new data, old schema" evolution case.
         if (seq.hasMore()) {
             throw new DerException(
-                    "DerFieldStore: payload SEQUENCE for class '" + schema.className()
-                    + "' has more TLVs than its schema declares (" + fieldDefs.size()
-                    + " schema field(s) exhausted with payload TLVs remaining); per STD-006 "
-                    + "S3.9/S11.8 a TLV-count mismatch against the transmitted schema is "
-                    + "corruption or tampering, not schema evolution -- evolution is "
-                    + "@AtomicSerial's responsibility via GetArg, never the wire decoder's");
+                    new StringBuilder("DerFieldStore: payload SEQUENCE for class '")
+                    .append(schema.className())
+                    .append("' has more TLVs than its schema declares (").append(fieldDefs.size())
+                    .append(" schema field(s) exhausted with payload TLVs remaining); per STD-006 ")
+                    .append("S3.9/S11.8 a TLV-count mismatch against the transmitted schema is ")
+                    .append("corruption or tampering, not schema evolution -- evolution is ")
+                    .append("@AtomicSerial's responsibility via GetArg, never the wire decoder's")
+                    .toString());
         }
 
         return new DecodeResult(Collections.unmodifiableMap(map), 0);
@@ -749,7 +755,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof NestedRaw nr)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a nested raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a nested raw field").toString());
         }
         return nr.rawBytes(); // NestedRaw.rawBytes() already returns a defensive copy
     }
@@ -883,7 +890,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof AnyRaw ar)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not an Any raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not an Any raw field").toString());
         }
         return ar.rawBytes(); // AnyRaw.rawBytes() already returns a defensive copy
     }
@@ -923,7 +931,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof CollectionRaw cr)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a collection raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a collection raw field").toString());
         }
         return cr.rawBytes(); // CollectionRaw.rawBytes() already returns a defensive copy
     }
@@ -941,7 +950,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof CollectionRaw cr)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a collection raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a collection raw field").toString());
         }
         return cr.wireType();
     }
@@ -980,7 +990,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof NestedArrayRaw nar)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a nested array raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a nested array raw field").toString());
         }
         return nar.rawBytes(); // NestedArrayRaw.rawBytes() already returns a defensive copy
     }
@@ -998,7 +1009,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof NestedArrayRaw nar)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a nested array raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a nested array raw field").toString());
         }
         return nar.componentClassName();
     }
@@ -1009,9 +1021,9 @@ public final class DerFieldStore {
 
     @Override
     public String toString() {
-        return "DerFieldStore{className='" + schema.className()
-                + "', presentFields=" + presentFieldNames()
-                + ", trailingDiscarded=" + trailingDiscarded + '}';
+        return new StringBuilder("DerFieldStore{className='").append(schema.className())
+                .append("', presentFields=").append(presentFieldNames())
+                .append(", trailingDiscarded=").append(trailingDiscarded).append('}').toString();
     }
 
     // =========================================================================
@@ -1124,13 +1136,14 @@ public final class DerFieldStore {
     public static Object decodeScalarArrayClassFree(byte[] elementSequence, String wireType,
                                                     int maxElements) throws DerException {
         if (!isScalarArrayWireType(wireType)) {
-            throw new DerException("DerFieldStore: '" + wireType + "' is not a scalar array type");
+            throw new DerException(new StringBuilder("DerFieldStore: '").append(wireType)
+                    .append("' is not a scalar array type").toString());
         }
         DerReader elements = new DerReader(elementSequence).readSequence();
         for (int n = 1; elements.hasMore(); n++) {
             if (n > maxElements) {
-                throw new DerException("DerFieldStore: '" + wireType + "' has more than "
-                        + maxElements + " elements");
+                throw new DerException(new StringBuilder("DerFieldStore: '").append(wireType)
+                        .append("' has more than ").append(maxElements).append(" elements").toString());
             }
             elements.skip(elements.readTlvHeader().contentLength());
         }

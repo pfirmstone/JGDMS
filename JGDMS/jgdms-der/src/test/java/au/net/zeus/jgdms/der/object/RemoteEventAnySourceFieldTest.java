@@ -97,8 +97,8 @@ class RemoteEventAnySourceFieldTest {
         // removing handback from serialForm()/serialize() (see class Javadoc). Both together mean
         // the real production schema-generation path now succeeds unconditionally.
         assertDoesNotThrow(() -> SchemaGenerator.generateChain(RemoteEvent.class),
-                "RemoteEvent's schema must now generate without error via the real, "
-                + "fully-automatic generateChain path");
+                new StringBuilder("RemoteEvent's schema must now generate without error via the real, ")
+                .append("fully-automatic generateChain path").toString());
     }
 
     @Test
@@ -112,8 +112,8 @@ class RemoteEventAnySourceFieldTest {
         // this file) sees the new rule.
         assertThrows(au.net.zeus.jgdms.der.DerException.class,
                 () -> SchemaGenerator.toWireType(Object.class, RemoteEvent.class),
-                "toWireType(Class,...) must still reject raw Object.class directly; only "
-                + "deriveFieldWireType's non-collection branch intercepts it");
+                new StringBuilder("toWireType(Class,...) must still reject raw Object.class directly; only ")
+                .append("deriveFieldWireType's non-collection branch intercepts it").toString());
         assertEquals("any", SchemaGenerator.ANY);
     }
 
@@ -191,8 +191,8 @@ class RemoteEventAnySourceFieldTest {
         RemoteEvent b = new RemoteEvent(Integer.valueOf(7), 1L, 1L, (MarshalledInstance) null);
         byte[] ea = encode(a);
         byte[] eb = encode(b);
-        assertArrayEquals(ea, eb, "two independent encodes of equal Integer-source RemoteEvents "
-                + "must be byte-identical (fence (d) at field position)");
+        assertArrayEquals(ea, eb, new StringBuilder("two independent encodes of equal Integer-source RemoteEvents ")
+                .append("must be byte-identical (fence (d) at field position)").toString());
     }
 
     @Test
@@ -201,8 +201,8 @@ class RemoteEventAnySourceFieldTest {
         RemoteEvent b = new RemoteEvent(new String("same-source"), 1L, 1L, (MarshalledInstance) null);
         byte[] ea = encode(a);
         byte[] eb = encode(b);
-        assertArrayEquals(ea, eb, "two independent encodes of equal String-source RemoteEvents "
-                + "must be byte-identical");
+        assertArrayEquals(ea, eb,
+                "two independent encodes of equal String-source RemoteEvents must be byte-identical");
     }
 
     // =========================================================================
@@ -220,8 +220,8 @@ class RemoteEventAnySourceFieldTest {
         // Must NOT be RemoteEvent.check()'s "source cannot be null" message -- that would mean the
         // decode failure was masked into a generic null-check rather than surfacing the real cause.
         assertFalse(messageChainContains(ex, "source cannot be null"),
-                "the decode failure must not be masked as a null-source invariant violation; "
-                + "got: " + ex);
+                new StringBuilder("the decode failure must not be masked as a null-source invariant violation; ")
+                .append("got: ").append(ex).toString());
     }
 
     @Test
@@ -247,9 +247,8 @@ class RemoteEventAnySourceFieldTest {
         byte[] deepNode = node;
         byte[] corrupted = replaceSourceFieldTlv(validEncoding(), deepNode);
         IOException ex = assertThrows(IOException.class, () -> decode(corrupted),
-                "a deeply-nested Any RemoteEvent.source must be rejected by the depth guard, "
-                + "not by StackOverflow");
-        assertTrue(messageChainContains(ex, "nesting"), "got: " + ex);
+                "a deeply-nested Any RemoteEvent.source must be rejected by the depth guard, not by StackOverflow");
+        assertTrue(messageChainContains(ex, "nesting"), new StringBuilder("got: ").append(ex).toString());
     }
 
     @Test
@@ -264,9 +263,10 @@ class RemoteEventAnySourceFieldTest {
         byte[] anyNull = new byte[]{0x05, 0x00}; // DER NULL: the Any "no value" sentinel
         byte[] corrupted = replaceSourceFieldTlv(validEncoding(), anyNull);
         InvalidObjectException ex = assertThrows(InvalidObjectException.class, () -> decode(corrupted),
-                "a wire-NULL source must still be rejected by RemoteEvent.check()'s own "
-                + "Valid.notNull, unchanged by this SOW");
-        assertTrue(messageChainContains(ex, "source cannot be null"), "got: " + ex);
+                new StringBuilder("a wire-NULL source must still be rejected by RemoteEvent.check()'s own ")
+                .append("Valid.notNull, unchanged by this SOW").toString());
+        assertTrue(messageChainContains(ex, "source cannot be null"),
+                new StringBuilder("got: ").append(ex).toString());
     }
 
     // -------------------------------------------------------------------------

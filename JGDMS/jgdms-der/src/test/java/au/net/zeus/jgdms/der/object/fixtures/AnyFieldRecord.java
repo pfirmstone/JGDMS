@@ -71,6 +71,6 @@ public final class AnyFieldRecord {
 
     @Override
     public String toString() {
-        return "AnyFieldRecord{value=" + value + '}';
+        return new StringBuilder("AnyFieldRecord{value=").append(value).append('}').toString();
     }
 }

@@ -186,8 +186,8 @@ public class EventWriterReaderDerRoundTripTest {
         String realName = LocalFixture.class.getName();
         // A same-byte-length name of a class that does not exist anywhere on the classpath.
         String bogusName = sameLengthNonExistentClassName(realName);
-        assertEquals("test precondition: names must be byte-length-identical for an in-place "
-                + "UTF8 substitution to preserve DER TLV lengths",
+        assertEquals(new StringBuilder("test precondition: names must be byte-length-identical for an in-place ")
+                .append("UTF8 substitution to preserve DER TLV lengths").toString(),
                 realName.getBytes(StandardCharsets.UTF_8).length,
                 bogusName.getBytes(StandardCharsets.UTF_8).length);
 
@@ -195,8 +195,8 @@ public class EventWriterReaderDerRoundTripTest {
 
         try {
             readOneEvent();
-            fail("expected a ClassNotFoundException-rooted failure reading an unresolvable "
-                    + "@AtomicSerial source, got none");
+            fail(new StringBuilder("expected a ClassNotFoundException-rooted failure reading an unresolvable ")
+                    .append("@AtomicSerial source, got none").toString());
         } catch (ClassNotFoundException expected) {
             // EventReader.read() propagates ClassNotFoundException directly -- this is the
             // loud, clean failure mode the test plan requires.
@@ -206,8 +206,8 @@ public class EventWriterReaderDerRoundTripTest {
             // Also acceptable per the test plan ("a ClassNotFoundException-rooted IOException"):
             // some decode paths wrap CNFE in an IOException/InvalidObjectException. Must NOT be
             // masked as a generic null-source invariant violation.
-            assertFalse("the decode failure must not be masked as a null-source invariant "
-                    + "violation; got: " + ioe,
+            assertFalse(new StringBuilder("the decode failure must not be masked as a null-source invariant ")
+                    .append("violation; got: ").append(ioe).toString(),
                     ioe.getMessage() != null && ioe.getMessage().contains("source cannot be null"));
             Throwable cause = ioe;
             boolean foundCnfe = false;
@@ -215,7 +215,8 @@ public class EventWriterReaderDerRoundTripTest {
                 if (cause instanceof ClassNotFoundException) { foundCnfe = true; break; }
                 cause = cause.getCause() == cause ? null : cause.getCause();
             }
-            assertTrue("expected a ClassNotFoundException somewhere in the cause chain of: " + ioe,
+            assertTrue(new StringBuilder("expected a ClassNotFoundException somewhere in the cause chain of: ")
+                    .append(ioe).toString(),
                     foundCnfe);
         }
     }
@@ -231,7 +232,7 @@ public class EventWriterReaderDerRoundTripTest {
         String bogusSimple = bogus.substring(0, simpleLen);
         // Ensure it doesn't accidentally collide with the real name.
         assertNotEquals(realName.substring(lastDot + 1), bogusSimple);
-        return pkg + bogusSimple;
+        return new StringBuilder().append(pkg).append(bogusSimple).toString();
     }
 
     /** In-place byte substitution of a UTF8-encoded class name within the persisted log file. */
@@ -241,8 +242,9 @@ public class EventWriterReaderDerRoundTripTest {
         byte[] toBytes = to.getBytes(StandardCharsets.UTF_8);
         assertEquals(fromBytes.length, toBytes.length);
         int idx = indexOf(content, fromBytes);
-        assertTrue("embedded class name '" + from + "' not found in persisted log bytes "
-                + "(schema-embedding format may have changed)", idx >= 0);
+        assertTrue(new StringBuilder("embedded class name '").append(from)
+                .append("' not found in persisted log bytes (schema-embedding format may have changed)")
+                .toString(), idx >= 0);
         System.arraycopy(toBytes, 0, content, idx, toBytes.length);
         Files.write(file.toPath(), content);
     }
