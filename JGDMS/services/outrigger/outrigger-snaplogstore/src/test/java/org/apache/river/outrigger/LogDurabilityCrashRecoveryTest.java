@@ -18,8 +18,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.Serializable;
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -27,9 +27,14 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -57,6 +62,7 @@ import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.junit.rules.Timeout;
 
 /**
  * An operation the space has acknowledged must survive the space stopping.
@@ -65,19 +71,49 @@ import org.junit.rules.TemporaryFolder;
  *
  * <p>Real parts: {@link PersistentOutriggerImpl}, the snaplogstore and its
  * recovery. Stand-ins: the exporter, the transaction manager, and the crash.
- * For the crash the log thread is held by a task queued ahead of the
- * operation's record (a delay the scheduler or a slow disk can produce), the
- * store directory is copied as soon as the call returns, and a second space is
- * booted from the copy. Each case has a control that differs only in letting
- * the log thread run before the copy is taken.
+ * For the crash the store directory is copied as soon as the call returns, and
+ * a second space is booted from the copy. While the call runs, a record ahead
+ * of its own is stalled (the prepare record of another transaction, whose
+ * manager is slow to serialise, as a slow disk would be slow to write). A space
+ * that returns without waiting for its record is copied without it. Nothing
+ * here depends on how the store orders or writes its records. Each case has a
+ * control that stalls nothing and closes the store before the copy is taken.
+ * The copy holds what the operating system has buffered, so these cases do not
+ * see a missing sync.
  *
- * <p>The last two cases cover a record that cannot be written: it must leave
- * the log readable. With the default attributes that is the join-state record
- * of every space.
+ * <p>The other cases: records from many threads stay whole, a closed store
+ * refuses a record, and a record that cannot be written leaves the log
+ * readable. With the default attributes that last is the join-state record of
+ * every space.
  */
 public class LogDurabilityCrashRecoveryTest {
 
     private static final long ID = 1L;
+    private static final long OTHER_ID = 2L;
+    private static final String STALLED = "stalled";
+    /** How long a call is given to return ahead of the stalled record. */
+    private static final long RETURN_WINDOW_MILLIS = 2000;
+    private static final int CALLERS = 8;
+    private static final int CONCURRENT_WRITES = 200;
+
+    /** A record held back while it is serialised, so before any byte of it is written. */
+    private static final class Stall {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+
+        void await() throws IOException {
+            entered.countDown();
+            try {
+                if (!release.await(60, TimeUnit.SECONDS)) {
+                    throw new IOException("the stalled record was never released");
+                }
+            } catch (InterruptedException e) {
+                throw new InterruptedIOException("interrupted while stalled");
+            }
+        }
+    }
+
+    private static volatile Stall stall;
 
     public static class Item implements Entry {
         private static final long serialVersionUID = 1L;
@@ -97,6 +133,8 @@ public class LogDurabilityCrashRecoveryTest {
         }
 
         public static void serialize(PutArg arg, Manager m) throws IOException {
+            final Stall s = stall;
+            if (s != null && STALLED.equals(m.name)) s.await();
             arg.put(NAME, m.name);
             arg.writeArgs();
         }
@@ -148,12 +186,19 @@ public class LogDurabilityCrashRecoveryTest {
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
 
+    /** A store that deadlocks fails here rather than hanging the build. */
+    @Rule
+    public Timeout timeout = Timeout.seconds(120);
+
     private final List<PersistentOutriggerImpl> started = new ArrayList<PersistentOutriggerImpl>();
-    private CountDownLatch release;
+    private final ExecutorService calls = Executors.newFixedThreadPool(CALLERS);
 
     @After
-    public void stopServers() {
-        if (release != null) release.countDown();
+    public void stopServers() throws InterruptedException {
+        if (stall != null) stall.release.countDown();
+        stall = null;
+        calls.shutdown();
+        calls.awaitTermination(30, TimeUnit.SECONDS);
         for (int i = started.size() - 1; i >= 0; i--) {
             try {
                 started.get(i).destroy();
@@ -181,33 +226,18 @@ public class LogDurabilityCrashRecoveryTest {
         return server;
     }
 
-    private static ExecutorService logThread() throws Exception {
-        final Object log = field(lastStore, "log");
-        return (ExecutorService) field(log, "executor");
-    }
-
-    private static Object field(Object target, String name) throws Exception {
-        final Field f = target.getClass().getDeclaredField(name);
-        f.setAccessible(true);
-        return f.get(target);
-    }
-
-    /** Waits until every record submitted so far has been written and synced. */
-    private static void drain() throws Exception {
-        logThread().submit(() -> { }).get(10, TimeUnit.SECONDS);
-    }
-
-    /** Parks the log thread: records submitted from now on stay in its queue. */
-    private void holdLogThread() throws Exception {
-        drain();
-        final CountDownLatch parked = new CountDownLatch(1);
-        final CountDownLatch go = release = new CountDownLatch(1);
-        logThread().submit(() -> {
-            parked.countDown();
-            go.await();
-            return null;
-        });
-        assertTrue("log thread did not park", parked.await(10, TimeUnit.SECONDS));
+    /**
+     * Leaves a record ahead of the next operation's unwritten: another
+     * transaction is being prepared and its record is stalled.
+     */
+    private Stall stallAPrepareRecord(PersistentOutriggerImpl server) throws Exception {
+        final Manager slow = new Manager(STALLED);
+        server.write(new EntryRep(new Item("slow")), new ServerTransaction(slow, OTHER_ID),
+                Lease.FOREVER);
+        final Stall s = stall = new Stall();
+        calls.submit(() -> server.prepare(slow, OTHER_ID));
+        assertTrue("the earlier record did not stall", s.entered.await(10, TimeUnit.SECONDS));
+        return s;
     }
 
     /** The store directory as a crash at this instant would leave it. */
@@ -222,11 +252,33 @@ public class LogDurabilityCrashRecoveryTest {
         return to.toFile();
     }
 
-    /** Takes the crash image, either at once (log thread held) or after it has caught up. */
-    private PersistentOutriggerImpl restart(File dir, boolean held) throws Exception {
-        if (!held) drain();
+    /**
+     * Runs the operation and boots a second space from the store directory as a
+     * crash just after its return would leave it. With <code>held</code> an
+     * earlier record is stalled meanwhile: a call that returns without waiting
+     * is copied at once, one that waits is let through after the window.
+     * Without it the store is closed first, which writes whatever is pending.
+     */
+    private PersistentOutriggerImpl crashAfter(PersistentOutriggerImpl first, File dir,
+            boolean held, Callable<?> operation) throws Exception {
+        if (!held) {
+            operation.call();
+            lastStore.close();
+            return boot(crashImage(dir));
+        }
+        final Stall s = stallAPrepareRecord(first);
+        final Future<?> call = calls.submit(operation);
+        boolean early = true;
+        try {
+            call.get(RETURN_WINDOW_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException waiting) {
+            early = false;
+            s.release.countDown();
+            call.get(30, TimeUnit.SECONDS);
+        }
         final File image = crashImage(dir);
-        if (release != null) release.countDown();
+        s.release.countDown();
+        observed("returned while an earlier record was unwritten=", early);
         return boot(image);
     }
 
@@ -243,8 +295,14 @@ public class LogDurabilityCrashRecoveryTest {
         }
     }
 
-    private static void observed(String text) {
-        System.out.println("DURABILITY OBSERVED: " + text);
+    private static String text(Object... parts) {
+        final StringBuilder b = new StringBuilder();
+        for (Object part : parts) b.append(part);
+        return b.toString();
+    }
+
+    private static void observed(Object... parts) {
+        System.out.println(text("DURABILITY OBSERVED: ", text(parts)));
     }
 
     // ---- write ----
@@ -252,10 +310,10 @@ public class LogDurabilityCrashRecoveryTest {
     private void write(boolean held) throws Exception {
         final File dir = tmp.newFolder("space");
         final PersistentOutriggerImpl first = boot(dir);
-        if (held) holdLogThread();
-        first.write(new EntryRep(new Item("a")), null, Lease.FOREVER);
-        final boolean recovered = present(restart(dir, held), "a");
-        observed("write held=" + held + ": entry present after restart=" + recovered);
+        final PersistentOutriggerImpl second = crashAfter(first, dir, held,
+                () -> first.write(new EntryRep(new Item("a")), null, Lease.FOREVER));
+        final boolean recovered = present(second, "a");
+        observed("write held=", held, ": entry present after restart=", recovered);
         assertTrue("an acknowledged write was lost", recovered);
     }
 
@@ -263,7 +321,7 @@ public class LogDurabilityCrashRecoveryTest {
     public void acknowledgedWriteSurvivesACrash() throws Exception { write(true); }
 
     @Test
-    public void controlWriteSurvivesACrashOnceTheLogThreadHasRun() throws Exception { write(false); }
+    public void controlWriteSurvivesACrashOnceTheStoreIsClosed() throws Exception { write(false); }
 
     // ---- take ----
 
@@ -271,10 +329,12 @@ public class LogDurabilityCrashRecoveryTest {
         final File dir = tmp.newFolder("space");
         final PersistentOutriggerImpl first = boot(dir);
         first.write(new EntryRep(new Item("a")), null, Lease.FOREVER);
-        if (held) holdLogThread();
-        assertTrue(first.take(new EntryRep(new Item("a")), null, 0, null) instanceof EntryRep);
-        final boolean back = present(restart(dir, held), "a");
-        observed("take held=" + held + ": taken entry back after restart=" + back);
+        final PersistentOutriggerImpl second = crashAfter(first, dir, held, () -> {
+            assertTrue(first.take(new EntryRep(new Item("a")), null, 0, null) instanceof EntryRep);
+            return null;
+        });
+        final boolean back = present(second, "a");
+        observed("take held=", held, ": taken entry back after restart=", back);
         assertTrue("an acknowledged take was undone: the entry can be taken twice", !back);
     }
 
@@ -282,7 +342,7 @@ public class LogDurabilityCrashRecoveryTest {
     public void acknowledgedTakeSurvivesACrash() throws Exception { take(true); }
 
     @Test
-    public void controlTakeSurvivesACrashOnceTheLogThreadHasRun() throws Exception { take(false); }
+    public void controlTakeSurvivesACrashOnceTheStoreIsClosed() throws Exception { take(false); }
 
     // ---- prepare ----
 
@@ -291,19 +351,22 @@ public class LogDurabilityCrashRecoveryTest {
         final Manager mgr = new Manager("mgr");
         final PersistentOutriggerImpl first = boot(dir);
         first.write(new EntryRep(new Item("a")), new ServerTransaction(mgr, ID), Lease.FOREVER);
-        if (held) holdLogThread();
-        assertTrue(first.prepare(mgr, ID) == TransactionConstants.PREPARED);
-        final String after = vote(restart(dir, held), mgr);
-        observed("prepare held=" + held + ": voted PREPARED; after restart=" + after);
-        assertTrue("a PREPARED vote was forgotten: " + after, after.equals(
-                org.apache.river.constants.TxnConstants.getName(TransactionConstants.PREPARED)));
+        final PersistentOutriggerImpl second = crashAfter(first, dir, held, () -> {
+            assertEquals(TransactionConstants.PREPARED, first.prepare(mgr, ID));
+            return null;
+        });
+        final String after = vote(second, mgr);
+        observed("prepare held=", held, ": voted PREPARED; after restart=", after);
+        assertEquals("a PREPARED vote was forgotten",
+                org.apache.river.constants.TxnConstants.getName(TransactionConstants.PREPARED),
+                after);
     }
 
     @Test
     public void preparedVoteSurvivesACrash() throws Exception { prepare(true); }
 
     @Test
-    public void controlPreparedVoteSurvivesACrashOnceTheLogThreadHasRun() throws Exception {
+    public void controlPreparedVoteSurvivesACrashOnceTheStoreIsClosed() throws Exception {
         prepare(false);
     }
 
@@ -314,13 +377,14 @@ public class LogDurabilityCrashRecoveryTest {
         final Manager mgr = new Manager("mgr");
         final PersistentOutriggerImpl first = boot(dir);
         first.write(new EntryRep(new Item("a")), new ServerTransaction(mgr, ID), Lease.FOREVER);
-        assertTrue(first.prepare(mgr, ID) == TransactionConstants.PREPARED);
-        if (held) holdLogThread();
-        first.commit(mgr, ID);
-        final PersistentOutriggerImpl second = restart(dir, held);
+        assertEquals(TransactionConstants.PREPARED, first.prepare(mgr, ID));
+        final PersistentOutriggerImpl second = crashAfter(first, dir, held, () -> {
+            first.commit(mgr, ID);
+            return null;
+        });
         final boolean visible = present(second, "a");
-        observed("commit held=" + held + ": committed entry visible after restart=" + visible
-                + (visible ? "" : "; vote=" + vote(second, mgr)));
+        observed("commit held=", held, ": committed entry visible after restart=", visible,
+                visible ? "" : text("; vote=", vote(second, mgr)));
         assertTrue("an acknowledged commit was lost", visible);
     }
 
@@ -328,8 +392,37 @@ public class LogDurabilityCrashRecoveryTest {
     public void acknowledgedCommitSurvivesACrash() throws Exception { commit(true); }
 
     @Test
-    public void controlCommitSurvivesACrashOnceTheLogThreadHasRun() throws Exception {
+    public void controlCommitSurvivesACrashOnceTheStoreIsClosed() throws Exception {
         commit(false);
+    }
+
+    // ---- many callers, and a closed store ----
+
+    /** Records are written by their callers, so this fails if they are not kept apart. */
+    @Test
+    public void writesFromManyThreadsAreAllRecovered() throws Exception {
+        final File dir = tmp.newFolder("space");
+        final PersistentOutriggerImpl first = boot(dir);
+        final List<Callable<long[]>> writes = new ArrayList<Callable<long[]>>();
+        for (int i = 0; i < CONCURRENT_WRITES; i++) {
+            final String name = Integer.toString(i);
+            writes.add(() -> first.write(new EntryRep(new Item(name)), null, Lease.FOREVER));
+        }
+        for (Future<long[]> written : calls.invokeAll(writes, 60, TimeUnit.SECONDS)) {
+            written.get();
+        }
+        lastStore.close();
+        final PersistentOutriggerImpl second = boot(crashImage(dir));
+        for (int i = 0; i < CONCURRENT_WRITES; i++) {
+            assertTrue(text("write lost: ", i), present(second, Integer.toString(i)));
+        }
+    }
+
+    @Test(expected = RejectedExecutionException.class)
+    public void aWriteAfterTheStoreIsClosedIsRefused() throws Exception {
+        final PersistentOutriggerImpl first = boot(tmp.newFolder("space"));
+        lastStore.close();
+        first.write(new EntryRep(new Item("a")), null, Lease.FOREVER);
     }
 
     // ---- a record that cannot be written ----
@@ -338,7 +431,6 @@ public class LogDurabilityCrashRecoveryTest {
     private void cleanRestart(PersistentOutriggerImpl first, File dir, String label)
             throws Exception {
         first.write(new EntryRep(new Item("a")), null, Lease.FOREVER);
-        drain();
         lastStore.close();
 
         Throwable failure = null;
@@ -350,9 +442,9 @@ public class LogDurabilityCrashRecoveryTest {
         }
         Throwable root = failure;
         while (root != null && root.getCause() != null) root = root.getCause();
-        observed(label + ": restart failure root cause=" + root
-                + "; entry recovered=" + recovered);
-        assertTrue("the space did not restart with its entry: " + failure, recovered);
+        observed(label, ": restart failure root cause=", root, "; entry recovered=", recovered);
+        assertTrue(text("the space did not restart with its entry: ", failure), recovered);
+
     }
 
     private static final String UNSTORABLE = "cannot be stored";

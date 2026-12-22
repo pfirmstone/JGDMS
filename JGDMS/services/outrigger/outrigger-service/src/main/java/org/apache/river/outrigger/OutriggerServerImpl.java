@@ -4768,8 +4768,11 @@ public class OutriggerServerImpl
 	 * after an abort record would be recovered as a prepared transaction
 	 * without its writes and takes.
 	 *
-	 * Nothing may wait for the log under this monitor: Txn.store takes
-	 * it on the log thread.
+	 * The store writes the record on this thread and returns when it is
+	 * synced, so the monitor is held for that long. Txn.store takes the
+	 * monitor again while the record is serialised, which is safe only
+	 * because this thread holds it. A store's own lock is taken after
+	 * this monitor, never before it.
 	 */
 	final int result;
 	synchronized (txn) {
@@ -4822,8 +4825,8 @@ public class OutriggerServerImpl
 	 * would end the transaction's operations for good, and leaves the
 	 * transaction in the table for its manager to prepare or abort.
 	 *
-	 * Nothing may wait for the log under this monitor: Txn.store takes
-	 * it on the log thread.
+	 * The commit record is written and synced on this thread under the
+	 * monitor, as the prepare record is (see prepare()).
 	 */
 	synchronized (txn) {
 	    requirePreparedToCommit(txn, mgr, id);
@@ -4913,9 +4916,8 @@ public class OutriggerServerImpl
 
 	/* The vote and the commit record are made under the txn's monitor,
 	 * as in commit(), so an abort comes wholly before this, and no
-	 * commit record follows an abort record, or wholly after. Nothing
-	 * may wait for the log under this monitor: Txn.store takes it on the
-	 * log thread.
+	 * commit record follows an abort record, or wholly after. The record
+	 * is written and synced under the monitor, as in prepare().
 	 */
 	synchronized (txn) {
 	    /* Make all state changes (in memory and on disk) atomic wrt.
