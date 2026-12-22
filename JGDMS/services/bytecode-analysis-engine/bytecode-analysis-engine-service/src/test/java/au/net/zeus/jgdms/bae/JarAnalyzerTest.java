@@ -26,7 +26,11 @@ import java.net.URLClassLoader;
 import java.util.HashMap;
 import java.util.Set;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -216,7 +220,7 @@ public class JarAnalyzerTest {
     public void testDeclaredPermissions_DoesNotAffectVerdict()
             throws IOException, AnalysisException {
         String content =
-                "permission java.awt.AWTPermission \"showWindowWithoutWarningBanner\";\n";
+                "(java.awt.AWTPermission \"showWindowWithoutWarningBanner\")\n";
         byte[] jarBytes = buildJar(minimalClassBytes(), content);
         JarAnalysisReport report = analyzer.analyze(
                 new AnalysisRequest(jarBytes, HASH, null));
@@ -240,7 +244,7 @@ public class JarAnalyzerTest {
     public void testSocketPermission_NoConstrainableProxy_isInconclusive()
             throws IOException, AnalysisException {
         String content =
-                "permission java.net.SocketPermission \"host:1234\", \"connect\";\n";
+                "(java.net.SocketPermission \"host:1234\" \"connect\")\n";
         byte[] jarBytes = buildJar(minimalClassBytes(), content);
         JarAnalysisReport report = analyzer.analyze(
                 new AnalysisRequest(jarBytes, HASH, null));
@@ -269,7 +273,7 @@ public class JarAnalyzerTest {
                 Collections.<String>emptyList()));
         JarAnalysisReport report = new JarAnalysisReport(
                 HASH, results, new byte[]{ 0 },
-                new String[]{ "permission java.net.SocketPermission \"*\", \"connect\";" },
+                new String[]{ "(java.net.SocketPermission \"*\" \"connect\")" },
                 new String[0]);
         assertEquals(VerdictType.INCONCLUSIVE, report.deriveVerdictType());
     }
@@ -532,7 +536,7 @@ public class JarAnalyzerTest {
      */
     @Test
     public void testPermissionsListStoredUnderADirectoryName_jarIsNotCompliant() throws Exception {
-        String list = "permission java.net.SocketPermission \"*\", \"connect\";\n";
+        String list = "(java.net.SocketPermission \"*\" \"connect\")\n";
         byte[] listBytes = list.getBytes(StandardCharsets.UTF_8);
         Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
         entries.put("au/net/zeus/jgdms/bae/test/MinimalClass.class", minimalClassBytes());
@@ -773,7 +777,7 @@ public class JarAnalyzerTest {
                 "(Ljava/net/SocketAddress;)V",
                 Opcodes.INVOKEVIRTUAL);
         String permContent =
-                "permission java.net.SocketPermission \"*\", \"connect\";\n";
+                "(java.net.SocketPermission \"*\" \"connect\")\n";
         byte[] jarBytes = buildJar(classBytes,
                 "au/net/zeus/jgdms/bae/test/Synthetic.class", permContent);
         JarAnalysisReport report = analyzer.analyze(
@@ -828,7 +832,7 @@ public class JarAnalyzerTest {
                 "java/lang/Thread", "sleep", "(J)V",
                 Opcodes.INVOKESTATIC);
         String permContent =
-                "permission java.lang.RuntimePermission \"modifyThread\";\n";
+                "(java.lang.RuntimePermission \"modifyThread\")\n";
         byte[] jarBytes = buildJar(classBytes,
                 "au/net/zeus/jgdms/bae/test/Synthetic.class", permContent);
         JarAnalysisReport report = analyzer.analyze(
@@ -1184,6 +1188,98 @@ public class JarAnalyzerTest {
             if ("control".equals(jar.getKey())) {
                 assertTrue("control: the loader defines from a zip written here", defined);
             }
+        }
+    }
+
+    // =========================================================================
+    // Round 5 V1: the list is read as the class loader reads it
+    // =========================================================================
+
+    private VerdictType verdictWithList(String list) throws IOException, AnalysisException {
+        return analyzer.analyze(new AnalysisRequest(buildJar(minimalClassBytes(), list), HASH, null))
+                .deriveVerdictType();
+    }
+
+    /**
+     * Each request for network access in the form the class loader parses, which
+     * the checks did not match before round 5 (they wanted policy file syntax,
+     * which the loader cannot read).  Runtime tier: fast.
+     */
+    @Test
+    public void testNetworkRequestsInTheLoadersSyntax_areInconclusive() throws Exception {
+        String[] lists = {
+            "(java.net.SocketPermission \"*\" \"connect,resolve\")\n",
+            "  ( java.net.SocketPermission \"*\" \"connect\" )  \n",
+            "(java.net.SocketPermission \"*\" \"no-such-action\")\n",
+            "(java.net.URLPermission \"http://example.org/-\" \"GET:\")\n",
+            "(java.security.AllPermission)\n",
+            "(net.jini.security.GrantPermission \"java.net.SocketPermission \\\"*\\\", \\\"connect\\\"\")\n",
+            "(java.awt.AWTPermission \"x\")\n(java.net.SocketPermission \"h:1\" \"connect\")\n"
+        };
+        for (String list : lists) {
+            assertEquals(list, VerdictType.INCONCLUSIVE, verdictWithList(list));
+        }
+    }
+
+    /**
+     * A line the loader's parser cannot read: what it asks for is unknown.
+     * Policy file syntax and a byte order mark are two such lines.  Runtime
+     * tier: fast.
+     */
+    @Test
+    public void testAListLineTheLoaderCannotRead_isInconclusive() throws Exception {
+        String[] lists = {
+            "permission java.net.SocketPermission \"*\", \"connect\";\n",
+            "permission java.awt.AWTPermission \"x\";\n",
+            "(java.awt.AWTPermission \"x\"\n",
+            "\uFEFF(java.awt.AWTPermission \"x\")\n",
+            "(java.awt.AWTPermission \"x\") // trailing words\n"
+        };
+        for (String list : lists) {
+            assertEquals(list, VerdictType.INCONCLUSIVE, verdictWithList(list));
+        }
+    }
+
+    /** Comments of both kinds the loader skips, and permissions with no network access.  Runtime tier: fast. */
+    @Test
+    public void testCommentsAndPermissionsWithoutNetworkAccess_areCompliant() throws Exception {
+        assertEquals(VerdictType.COMPLIANT, verdictWithList(
+                "// (java.net.SocketPermission \"*\" \"connect\")\n"
+                + "  # permission java.security.AllPermission;\n\n"
+                + "(java.lang.RuntimePermission \"accessClassInPackage.com.sun.proxy\" \"\")\n"
+                + "(org.apache.river.api.io.DeSerializationPermission \"ATOMIC\")\n"));
+    }
+
+    /**
+     * Every {@code META-INF/PERMISSIONS.LIST} of this source tree, in a jar with
+     * one clean class, is COMPLIANT, as it was before round 5.  Runtime tier:
+     * fast (a walk of the tree).
+     */
+    @Test
+    public void testThePermissionListsOfThisSourceTree_areCompliant() throws Exception {
+        File root = new File("../../../..").getCanonicalFile();
+        assertTrue("the root of the source tree: " + root, new File(root, "qa").isDirectory());
+        final List<Path> lists = new ArrayList<Path>();
+        Files.walkFileTree(root.toPath(), new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) {
+                String name = dir.getFileName() == null ? "" : dir.getFileName().toString();
+                return "target".equals(name) || "dist".equals(name) || ".git".equals(name)
+                        ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                if (file.endsWith("META-INF/PERMISSIONS.LIST")) {
+                    lists.add(file);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        assertTrue("lists found: " + lists, lists.size() >= 18);
+        for (Path list : lists) {
+            String content = new String(Files.readAllBytes(list), StandardCharsets.UTF_8);
+            assertEquals(list.toString(), VerdictType.COMPLIANT, verdictWithList(content));
         }
     }
 

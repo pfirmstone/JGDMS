@@ -320,8 +320,7 @@ public final class VerdictPermissionMapper {
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(permissionsList, StandardCharsets.UTF_8));
         for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-            String trim = line.trim();
-            if (trim.isEmpty() || trim.startsWith("#") || trim.startsWith("//")) {
+            if (!AdvisoryPermissionParser.isPermissionLine(line)) {
                 continue;
             }
             perms.add(AdvisoryPermissionParser.parse(line, loader));

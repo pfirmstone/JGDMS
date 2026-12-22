@@ -338,6 +338,16 @@ final class JarAnalyzer {
         }
 
         String[] declaredPermissions = permissionLines.toArray(new String[0]);
+        // A jar that is not confirmed is refused by a client in strict mode, so
+        // the engine says which line of the list is the reason.
+        for (String line : declaredPermissions) {
+            String reason = JarAnalysisReport.whyNotCompliant(line);
+            if (reason != null) {
+                logger.log(Level.WARNING,
+                        "JAR {0} is not COMPLIANT: a PERMISSIONS.LIST line is {1}: {2}",
+                        new Object[]{contentHash, reason, printable(line)});
+            }
+        }
 
         if (rawClasses.isEmpty() && parseFailures.isEmpty()) {
             throw new AnalysisException("JAR contains no class entries");
@@ -424,7 +434,7 @@ final class JarAnalyzer {
                             BlockingSinkRegistry.getRequiredPermissionClasses(sinkKey);
                     if (requiredPermClasses != null) {
                         for (String permEntry : requiredPermClasses) {
-                            if (declaresPermissionClass(declaredPermissions, permEntry)) {
+                            if (JarAnalysisReport.declaresPermission(declaredPermissions, permEntry)) {
                                 clinitResult = new ClinitBlockingVisitor.ClinitAnalysisResult(
                                         ClinitVerdict.BLOCKING_DECLARED, path);
                                 break;
@@ -517,6 +527,16 @@ final class JarAnalyzer {
         } catch (PrivilegedActionException e) {
             throw (IOException) e.getException();
         }
+    }
+
+    /** At most 200 characters of a line the jar's author wrote, without control characters. */
+    private static String printable(String line) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0, l = Math.min(line.length(), 200); i < l; i++) {
+            char c = line.charAt(i);
+            out.append(Character.isISOControl(c) ? '?' : c);
+        }
+        return out.toString();
     }
 
     /**
@@ -663,75 +683,6 @@ final class JarAnalyzer {
         signer.initSign(enginePrivateKey);
         signer.update(canonicalBytes);
         return signer.sign();
-    }
-
-    /**
-     * Returns {@code true} if any line in {@code declaredPermissions}
-     * declares the given permission entry.
-     *
-     * <p>The {@code permEntry} parameter uses one of two encodings:
-     * <ul>
-     *   <li><em>{@code "className"}</em> — a line is considered a match if
-     *       it starts with {@code "permission <className>"} followed by a
-     *       non-identifier character (space, tab, {@code "}, or
-     *       end-of-line).  This prevents a class name that is a prefix of
-     *       another (e.g. {@code java.net.Socket} matching
-     *       {@code java.net.SocketPermission}) from producing a false
-     *       positive.</li>
-     *   <li><em>{@code "className#action"}</em> — a line must both start
-     *       with {@code "permission <className>"} (same prefix rule as above)
-     *       <em>and</em> contain the quoted action string
-     *       ({@code '"' + action + '"'}).  Used for broad permission classes
-     *       such as {@code java.lang.RuntimePermission} where different action
-     *       names have unrelated security semantics, preventing false
-     *       positives from unrelated grants of the same class.</li>
-     * </ul>
-     *
-     * @param declaredPermissions lines from {@code META-INF/PERMISSIONS.LIST}
-     *                            (already trimmed, non-blank, non-comment)
-     * @param permEntry           either a fully qualified permission class name
-     *                            (e.g. {@code "java.net.SocketPermission"}) or
-     *                            a {@code "className#action"} pair (e.g.
-     *                            {@code "java.lang.RuntimePermission#createVirtualThread"})
-     * @return {@code true} if at least one line satisfies the match criteria
-     */
-    private static boolean declaresPermissionClass(String[] declaredPermissions,
-                                                   String permEntry) {
-        int hashIdx = permEntry.indexOf('#');
-        if (hashIdx < 0) {
-            // class-only match (original behaviour)
-            String prefix = new StringBuilder("permission ").append(permEntry).toString();
-            for (String line : declaredPermissions) {
-                if (line.startsWith(prefix)) {
-                    int len = prefix.length();
-                    if (len >= line.length()) return true;
-                    char next = line.charAt(len);
-                    if (next == ' ' || next == '\t' || next == '"' || next == ';') {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-        // class#action match: the class name AND the quoted action must both
-        // appear on the same PERMISSIONS.LIST line.
-        String className    = permEntry.substring(0, hashIdx);
-        String action       = permEntry.substring(hashIdx + 1);
-        String classPrefix  = new StringBuilder("permission ").append(className).toString();
-        String quotedAction = new StringBuilder("\"").append(action).append("\"").toString();
-        for (String line : declaredPermissions) {
-            if (line.startsWith(classPrefix)) {
-                int len = classPrefix.length();
-                if (len < line.length()) {
-                    char next = line.charAt(len);
-                    if ((next == ' ' || next == '\t' || next == '"' || next == ';')
-                            && line.contains(quotedAction)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
     }
 
     /**

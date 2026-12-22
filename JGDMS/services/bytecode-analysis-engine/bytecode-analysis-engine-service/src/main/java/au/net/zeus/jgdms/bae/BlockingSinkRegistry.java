@@ -105,12 +105,14 @@ final class BlockingSinkRegistry {
      *       permission class in {@code META-INF/PERMISSIONS.LIST} qualifies.
      *       Used for permissions with a single meaning (e.g.
      *       {@code "java.net.SocketPermission"}).</li>
-     *   <li><em>{@code "className#action"}</em> — both the class name
-     *       <em>and</em> the quoted action string must appear on the same
-     *       {@code PERMISSIONS.LIST} line.  Used for broad permission classes
-     *       (such as {@code java.lang.RuntimePermission}) where different
-     *       action names have unrelated security semantics.</li>
+     *   <li><em>{@code "className#action"}</em> — one line of the list must
+     *       declare the class with that action (a
+     *       {@code java.io.FilePermission}) or target name.  Used for broad
+     *       permission classes (such as {@code java.lang.RuntimePermission})
+     *       where different names have unrelated security semantics.</li>
      * </ul>
+     * <p>The lines are read as the class loader reads them; see
+     * {@link au.net.zeus.jgdms.api.codebase.JarAnalysisReport#declaresPermission}.
      *
      * <p>This map is used by {@link JarAnalyzer} to detect the
      * {@link au.net.zeus.jgdms.api.codebase.ClinitVerdict#BLOCKING_DECLARED}
@@ -466,8 +468,8 @@ final class BlockingSinkRegistry {
                 singleton("java.net.SocketPermission"));
 
         // --- Process spawn: SM.checkExec(cmd) → FilePermission(cmd, "execute") ---
-        // "className#action" encoding: both "java.io.FilePermission" and the
-        // quoted action "execute" must appear on the same PERMISSIONS.LIST line.
+        // "className#action" encoding: a java.io.FilePermission line of
+        // PERMISSIONS.LIST must list the action "execute".
         // This prevents false promotion from JARs that declare FilePermission
         // with only "read" or "write" actions (unrelated to process execution).
         sinkPerms.put("java/lang/ProcessBuilder/start/()Ljava/lang/Process;",
@@ -517,10 +519,9 @@ final class BlockingSinkRegistry {
                 singleton("au.zeus.jdk.authorization.guards.NativeMemoryPermission"));
 
         // --- DirtyChai ThreadBuilders: RuntimePermission (class#action format) ---
-        // "className#action" encoding: declaresPermissionClass() requires both
-        // "java.lang.RuntimePermission" AND the quoted action to appear on the
-        // same PERMISSIONS.LIST line, preventing false positives from unrelated
-        // RuntimePermission grants (e.g. "getenv", "shutdownHooks").
+        // "className#action" encoding: a java.lang.RuntimePermission line of
+        // PERMISSIONS.LIST must name this target, so that unrelated
+        // RuntimePermission declarations (e.g. "getenv") do not promote.
         sinkPerms.put(
                 "jdk/internal/misc/ThreadBuilders$PlatformThreadBuilder/unstarted/(Ljava/lang/Runnable;)Ljava/lang/Thread;",
                 singleton("java.lang.RuntimePermission#createPlatformThread"));
@@ -579,9 +580,8 @@ final class BlockingSinkRegistry {
      *   <li><em>{@code "className"}</em> — any declaration of that permission
      *       class in {@code META-INF/PERMISSIONS.LIST} qualifies (e.g.
      *       {@code "java.net.SocketPermission"}).</li>
-     *   <li><em>{@code "className#action"}</em> — both the class name
-     *       <em>and</em> the quoted action string must appear on the same
-     *       {@code PERMISSIONS.LIST} line (e.g.
+     *   <li><em>{@code "className#action"}</em> — one {@code PERMISSIONS.LIST}
+     *       line must declare the class with that action or target name (e.g.
      *       {@code "java.lang.RuntimePermission#createVirtualThread"}).
      *       This prevents false positives from unrelated grants of the same
      *       broad permission class.</li>

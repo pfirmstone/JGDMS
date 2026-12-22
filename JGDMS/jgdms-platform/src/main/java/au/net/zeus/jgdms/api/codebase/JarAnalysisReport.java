@@ -31,6 +31,7 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.api.security.AdvisoryPermissionParser;
 
 /**
  * Immutable, analysis report produced by a
@@ -62,7 +63,8 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
  *   <li>otherwise a {@link ClinitVerdict#NATIVE_OPACITY},
  *       {@link ClinitVerdict#BLOCKING_GUARDED} or
  *       {@link AtomicSerialVerdict#NOT_ANNOTATED} class, or a
- *       {@link java.net.SocketPermission} in {@code META-INF/PERMISSIONS.LIST}
+ *       request for network access, or an unreadable line, in
+ *       {@code META-INF/PERMISSIONS.LIST}
  *       → {@link VerdictType#INCONCLUSIVE};</li>
  *   <li>otherwise, every class on the allow-list → {@link VerdictType#COMPLIANT}.</li>
  * </ul>
@@ -550,8 +552,11 @@ public final class JarAnalysisReport {
      *       the blocking path is only reachable when the caller holds the
      *       guarding permission; a policy that denies that permission prevents
      *       the block.</li>
-     *   <li>The JAR's {@code META-INF/PERMISSIONS.LIST} requests a raw network
-     *       connection ({@link java.net.SocketPermission})
+     *   <li>The JAR's {@code META-INF/PERMISSIONS.LIST} requests network access
+     *       of its own ({@link java.net.SocketPermission},
+     *       {@link java.net.URLPermission}, {@link java.security.AllPermission}
+     *       or {@code net.jini.security.GrantPermission}), or holds a line the
+     *       class loader cannot read
      *       → {@link VerdictType#INCONCLUSIVE} (unless a NON_COMPLIANT signal was
      *       already found).  All JGDMS remote communication goes through JERI,
      *       whose endpoint (platform code) holds the {@code SocketPermission}
@@ -658,18 +663,114 @@ public final class JarAnalysisReport {
     }
 
     /**
-     * Returns {@code true} if any {@code META-INF/PERMISSIONS.LIST} line requests
-     * a {@link java.net.SocketPermission} — i.e. the JAR asks to open a raw
-     * network connection of its own.
+     * The permission types whose grant lets a proxy reach the network by
+     * itself: a socket, an HTTP connection ({@code URLPermission}), everything,
+     * or the right to grant permissions, which includes granting itself one of
+     * the others.  All are final classes, so no subclass goes by another name.
+     */
+    private static final Set<String> NETWORK_PERMISSIONS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList(
+                    "java.net.SocketPermission",
+                    "java.net.URLPermission",
+                    "java.security.AllPermission",
+                    "net.jini.security.GrantPermission")));
+
+    /**
+     * Why one {@code META-INF/PERMISSIONS.LIST} line keeps its JAR from being
+     * {@link VerdictType#COMPLIANT}, or {@code null} if it does not.  The line
+     * is read with {@link AdvisoryPermissionParser}, the parser of the class
+     * loader that requests these permissions.  Before round 5 the two checks
+     * here and in the engine matched policy file syntax, which that parser does
+     * not read, so no list a loader could use ever matched (measured,
+     * 2026-12-23).
+     *
+     * <p>A line the parser cannot read is a reason: what it asks for is unknown,
+     * and the loader drops the rest of that list when it reaches it.
+     *
+     * @param line one line of the list, as the engine recorded it
+     * @return the reason, or {@code null}
+     */
+    public static String whyNotCompliant(String line) {
+        if (!AdvisoryPermissionParser.isPermissionLine(line)) {
+            return null;
+        }
+        final AdvisoryPermissionParser.Entry entry;
+        try {
+            entry = AdvisoryPermissionParser.parseEntry(line);
+        } catch (IllegalArgumentException unreadable) {
+            return "not a permission the class loader can read";
+        }
+        return NETWORK_PERMISSIONS.contains(entry.getType())
+                ? "requests network access of its own" : null;
+    }
+
+    /**
+     * Whether any line of a {@code META-INF/PERMISSIONS.LIST} declares a
+     * permission, or {@code java.security.AllPermission}, which includes it.
+     *
+     * @param lines     the recorded lines of the list
+     * @param permEntry a permission class name, or {@code "className#value"} to
+     *                  require one value of it: an action of a
+     *                  {@code java.io.FilePermission}, otherwise the target name
+     *                  (a {@code *} wildcard that covers it counts)
+     * @return {@code true} if one does; a line that cannot be read declares
+     *         nothing here (see {@link #whyNotCompliant})
+     */
+    public static boolean declaresPermission(String[] lines, String permEntry) {
+        int hash = permEntry.indexOf('#');
+        String type = hash < 0 ? permEntry : permEntry.substring(0, hash);
+        String value = hash < 0 ? null : permEntry.substring(hash + 1);
+        for (String line : lines) {
+            if (!AdvisoryPermissionParser.isPermissionLine(line)) {
+                continue;
+            }
+            final AdvisoryPermissionParser.Entry entry;
+            try {
+                entry = AdvisoryPermissionParser.parseEntry(line);
+            } catch (IllegalArgumentException unreadable) {
+                continue;
+            }
+            if ("java.security.AllPermission".equals(entry.getType())) {
+                return true;
+            }
+            if (type.equals(entry.getType())
+                    && (value == null || ("java.io.FilePermission".equals(type)
+                            ? hasAction(entry.getActions(), value)
+                            : covers(entry.getName(), value)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasAction(String actions, String wanted) {
+        if (actions == null) {
+            return false;
+        }
+        for (String action : actions.split(",")) {
+            if (wanted.equalsIgnoreCase(action.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** As {@code java.security.BasicPermission} matches names: exactly, or by a trailing wildcard. */
+    private static boolean covers(String name, String wanted) {
+        if (name == null) {
+            return false;
+        }
+        return name.equals(wanted) || "*".equals(name)
+                || (name.endsWith(".*") && wanted.startsWith(name.substring(0, name.length() - 1)));
+    }
+
+    /**
+     * Returns {@code true} if any {@code META-INF/PERMISSIONS.LIST} line asks
+     * for network access of the JAR's own, or cannot be read.
      */
     private boolean requestsRawNetworkConnection() {
-        final String prefix = "permission java.net.SocketPermission";
         for (String line : declaredPermissions) {
-            if (line.startsWith(prefix)) {
-                if (line.length() == prefix.length()) return true;
-                char c = line.charAt(prefix.length());
-                if (c == ' ' || c == '\t' || c == '"' || c == ';') return true;
-            }
+            if (whyNotCompliant(line) != null) return true;
         }
         return false;
     }

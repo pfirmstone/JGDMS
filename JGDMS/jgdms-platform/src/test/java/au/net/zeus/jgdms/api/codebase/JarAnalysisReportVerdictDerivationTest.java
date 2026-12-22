@@ -285,6 +285,35 @@ public class JarAnalysisReportVerdictDerivationTest {
     }
 
     /** Offset of the first content octet of the outer SEQUENCE. */
+    // Round 5 V1: the two questions asked of a PERMISSIONS.LIST, in the class loader's syntax
+
+    private static boolean declares(String line, String permEntry) {
+        return JarAnalysisReport.declaresPermission(new String[]{ line }, permEntry);
+    }
+
+    @Test
+    public void aDeclaredPermissionMatchesByTypeTargetOrAction() {
+        String thread = "java.lang.RuntimePermission#createVirtualThread";
+        assertTrue(declares("(java.lang.RuntimePermission \"createVirtualThread\")", thread));
+        assertTrue(declares("(java.lang.RuntimePermission \"*\")", thread));
+        assertFalse(declares("(java.lang.RuntimePermission \"modifyThread\")", thread));
+        assertFalse(declares("(java.lang.RuntimePermission)", thread));
+        assertTrue(declares("(java.lang.RuntimePermission \"accessClassInPackage.*\")",
+                "java.lang.RuntimePermission#accessClassInPackage.a"));
+        assertFalse(declares("(java.lang.RuntimePermission \"accessClassInPackage.*\")", thread));
+        String execute = "java.io.FilePermission#execute";
+        assertTrue(declares("(java.io.FilePermission \"/bin/x\" \"read, Execute\")", execute));
+        assertFalse(declares("(java.io.FilePermission \"execute\" \"read\")", execute));
+        assertFalse(declares("(java.io.FilePermission \"*\" \"read\")", execute));
+        assertTrue(declares("(java.net.SocketPermission \"*\" \"connect\")", "java.net.SocketPermission"));
+        assertFalse(declares("(java.net.NetPermission \"x\")", "java.net.SocketPermission"));
+        assertTrue("AllPermission includes it", declares("(java.security.AllPermission)", thread));
+        assertFalse("a comment", declares("# (java.security.AllPermission)", thread));
+        assertFalse("a comment", declares("// (java.security.AllPermission)", thread));
+        assertFalse("policy syntax, which the loader cannot read",
+                declares("permission java.net.SocketPermission \"*\";", "java.net.SocketPermission"));
+    }
+
     private static int contentStart(byte[] tlv) {
         int lenOctet = tlv[1] & 0xFF;
         return lenOctet < 0x80 ? 2 : 2 + (lenOctet & 0x7F);

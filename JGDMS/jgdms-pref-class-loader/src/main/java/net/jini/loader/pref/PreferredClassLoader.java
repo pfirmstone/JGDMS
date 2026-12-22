@@ -1764,9 +1764,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 				    new InputStreamReader(in, "UTF-8"));
 			try { 
 			    for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-				String trim = line.trim();
-				if (trim.startsWith("#") || trim.startsWith("//")
-					|| (trim.length() == 0)) {
+				if (!AdvisoryPermissionParser.isPermissionLine(line)) {
 				    continue;
 				}
 				perms.add(AdvisoryPermissionParser.parse(line, loader));
