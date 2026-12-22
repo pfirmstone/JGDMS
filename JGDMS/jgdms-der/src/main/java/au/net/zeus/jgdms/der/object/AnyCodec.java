@@ -86,8 +86,10 @@ import net.jini.io.context.DeserializationCompletion;
  *       {@code IMPLICIT} tag would overwrite that load-bearing outer tag (X.680 §31.2.7 forbids
  *       {@code IMPLICIT}-tagging a type whose outer tag carries meaning). {@code atomicSerialObject}
  *       is {@code EXPLICIT} for the same reason: the inner record may be a {@code SEQUENCE}, a
- *       {@code [8]} proxy record, or DER {@code NULL}, so its inner tag is load-bearing and must be
- *       preserved for {@link ObjectCodec#decodeNested} to dispatch.</li>
+ *       {@code [8]} proxy record or a {@code [7]} enum leaf, so its inner tag is load-bearing and must
+ *       be preserved for {@link ObjectCodec#decodeNested} to dispatch. It is never DER {@code NULL}:
+ *       {@link #decode} refuses that, although the design memo (§4.1) and STD-006 still name it as
+ *       the form of a stateless record.</li>
  * </ul>
  *
  * <h3>Null elements</h3>
