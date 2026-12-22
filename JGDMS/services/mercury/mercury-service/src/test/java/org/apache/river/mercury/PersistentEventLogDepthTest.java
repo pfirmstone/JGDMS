@@ -30,12 +30,16 @@ import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.assertEquals;
 
 /**
- * An event nested too deeply to be read back is refused when it is added, so the events stored after
- * it are not lost.
+ * An event whose sources are nested too deeply to be read back is refused when it is added, so the
+ * events stored after it are not lost.
  *
  * <p>Before 2026-12-23 the DER encoder wrote such an event; the failed read then deleted the log file
  * holding it, and every later event in that file with it. The log still deletes a file it cannot
- * read, so what keeps the neighbours is that nothing unreadable is written.
+ * read, and the depth check does not stop every unreadable event from being written. Two routes are
+ * known (delta review finding 1, 2026-12-23): a set or map whose elements or keys differ on the wire
+ * and become equal on receipt, and the retained bytes of a proxy that lost an interface, which are
+ * written again with no depth check. An event of either kind is still stored, and still takes the
+ * later events of its file with it.
  */
 public class PersistentEventLogDepthTest {
 
