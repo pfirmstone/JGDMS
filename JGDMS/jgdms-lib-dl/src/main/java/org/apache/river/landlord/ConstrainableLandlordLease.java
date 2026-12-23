@@ -235,7 +235,7 @@ final public class ConstrainableLandlordLease extends LandlordLease
 	    throws IOException, ClassNotFoundException {
 	LandlordLease ll = new LandlordLease(arg);
 	MethodConstraints methodConstraints 
-		= (MethodConstraints) arg.get("methodConstraints", null);
+		= arg.get("methodConstraints", null, MethodConstraints.class);
 	MethodConstraints proxyCon = null;
 	if (ll.landlord() instanceof RemoteMethodControl && 
 	    (proxyCon = ((RemoteMethodControl)ll.landlord()).getConstraints()) != null) {

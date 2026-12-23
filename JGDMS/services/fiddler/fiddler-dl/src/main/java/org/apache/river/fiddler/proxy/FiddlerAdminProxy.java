@@ -846,8 +846,7 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
 
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
 	    Fiddler server = FiddlerAdminProxy.readServer(arg);
-	    MethodConstraints methodConstraints = (MethodConstraints)
-		    arg.get("methodConstraints", null);
+	    MethodConstraints methodConstraints = arg.get("methodConstraints", null, MethodConstraints.class);
 	    MethodConstraints proxyCon = null;
 	    if (server instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {

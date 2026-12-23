@@ -95,7 +95,7 @@ public final class ConstrainableEventLease
      * @throws IOException 
      */
     private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException{
-	MethodConstraints constraints = (MethodConstraints) arg.get(CONSTRAINTS, null);
+	MethodConstraints constraints = arg.get(CONSTRAINTS, null, MethodConstraints.class);
 	Registrar server = RegistrarLease.readServer(arg);
 	MethodConstraints proxyCon = null;
 	if (server instanceof RemoteMethodControl &&

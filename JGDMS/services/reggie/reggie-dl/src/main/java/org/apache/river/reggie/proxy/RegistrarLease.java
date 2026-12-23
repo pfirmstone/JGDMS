@@ -85,8 +85,8 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
     final Uuid leaseID;
 
     private static GetArg check(GetArg arg) throws IOException, ClassNotFoundException{
-	Registrar server = (Registrar) arg.get("server", null);
-	Uuid leaseID = (Uuid) arg.get("leaseID", null);
+	Registrar server = arg.get("server", null, Registrar.class);
+	Uuid leaseID = arg.get("leaseID", null, Uuid.class);
 	if (server == null) {
 	    throw new InvalidObjectException("null server");
 	} else if (leaseID == null) {
@@ -97,8 +97,8 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
 
     RegistrarLease(GetArg arg) throws IOException, ClassNotFoundException{
 	super(check(arg));
-	server = (Registrar) arg.get("server", null);
-	leaseID = (Uuid) arg.get("leaseID", null);
+	server = arg.get("server", null, Registrar.class);
+	leaseID = arg.get("leaseID", null, Uuid.class);
 	registrarID = new ServiceID(
 		arg.get("registrarIDMostSig", 0L),
 		arg.get("registrarIDLeastSig", 0L));

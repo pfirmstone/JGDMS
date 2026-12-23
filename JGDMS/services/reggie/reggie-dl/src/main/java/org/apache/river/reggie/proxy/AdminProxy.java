@@ -194,7 +194,7 @@ public abstract class AdminProxy
     }
     
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException{
-	Registrar server = (Registrar) arg.get(SERVER, null);
+	Registrar server = arg.get(SERVER, null, Registrar.class);
 	if (server == null) throw new InvalidObjectException("null server");
 	return true;
     }
@@ -204,7 +204,7 @@ public abstract class AdminProxy
     }
 
     private AdminProxy(GetArg arg, boolean check) throws IOException, ClassNotFoundException {
-	server = (Registrar) arg.get(SERVER, null);
+	server = arg.get(SERVER, null, Registrar.class);
 	registrarID = new ServiceID(
 		arg.get("registrarIDMostSig", 0L),
 		arg.get("registrarIDLeastSig", 0L));

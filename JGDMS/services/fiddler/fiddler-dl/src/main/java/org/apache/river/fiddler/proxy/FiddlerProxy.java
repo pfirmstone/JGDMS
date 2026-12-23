@@ -453,7 +453,7 @@ public abstract class FiddlerProxy implements Administrable, LookupDiscoveryServ
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
 	    Fiddler server = FiddlerProxy.readServer(arg);
 	    MethodConstraints methodConstraints
-		    = (MethodConstraints) arg.get("methodConstraints", null);
+		    = arg.get("methodConstraints", null, MethodConstraints.class);
 	    /* Verify the server and its constraints */
 	    MethodConstraints proxyCon = null;
 	    if (server instanceof RemoteMethodControl &&

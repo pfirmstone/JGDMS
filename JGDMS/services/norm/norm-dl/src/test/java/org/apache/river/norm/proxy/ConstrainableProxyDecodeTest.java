@@ -23,6 +23,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.rmi.MarshalledObject;
 import java.util.Collections;
 import java.util.Objects;
@@ -255,6 +256,15 @@ public class ConstrainableProxyDecodeTest {
         assertEquals(label, reported.getConstraints(clearFailure), StubHandler.sent);
     }
 
+    /**
+     * A stub of the wrong interface where the server belongs is refused as invalid, not with the
+     * ClassCastException of an untyped read, which a caller catching IOException would not see.
+     */
+    @Test
+    public void stubOfAnotherInterfaceIsRefused() throws Exception {
+        refusedWithStubOfAnotherInterface(admin());
+    }
+
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
 
     /** Handler of a stand-in server stub. An exported JERI stub is likewise a dynamic proxy. */
@@ -376,6 +386,45 @@ public class ConstrainableProxyDecodeTest {
     }
 
     /**
+     * Both codecs must refuse a stream whose server stub is a proxy of another interface than the
+     * field declares. No writer of ours makes one, so the encoded bytes are edited: each codec
+     * spells the stub's interface with dots in one place only, its proxy class list.
+     */
+    static void refusedWithStubOfAnotherInterface(Object proxy) throws Exception {
+        String declared = NormServer.class.getName();
+        String other = NotAServer.class.getName();
+        assertEquals(declared.length(), other.length());
+        for (boolean der : DER_THEN_JOSS) {
+            MarshalledInstance wire = encode(der, proxy);
+            Field payload = MarshalledInstance.class.getDeclaredField("payloadBytes");
+            payload.setAccessible(true);
+            byte[] bytes = (byte[]) payload.get(wire);
+            String spelled = new String(bytes, StandardCharsets.ISO_8859_1);
+            int found = 0;
+            for (int i = spelled.indexOf(declared); i >= 0; i = spelled.indexOf(declared, i + 1)) {
+                if (Character.isLetterOrDigit(spelled.charAt(i + declared.length()))) continue;
+                System.arraycopy(other.getBytes(StandardCharsets.ISO_8859_1), 0, bytes, i, other.length());
+                found++;
+            }
+            assertEquals(codec(der), 1, found);
+            try {
+                Object built = wire.get(false);
+                fail(new StringBuilder(codec(der)).append(" built ").append(built.getClass().getName())
+                        .toString());
+            } catch (InvalidObjectException expected) {
+                StringBuilder seen = new StringBuilder(codec(der));
+                boolean refusedByName = false;
+                for (Throwable t = expected; t != null; t = t.getCause()) {
+                    seen.append(" | ").append(t);
+                    refusedByName |= String.valueOf(t.getMessage())
+                            .contains("Input validation failed for field: server");
+                }
+                assertTrue(seen.toString(), refusedByName);
+            }
+        }
+    }
+
+    /**
      * Both codecs must carry {@code hostile} and both must refuse to build it: with an
      * {@link InvalidObjectException}, giving {@code reason}, and with no {@link NullPointerException}
      * or {@link ClassCastException} anywhere behind it.
@@ -401,4 +450,8 @@ public class ConstrainableProxyDecodeTest {
             }
         }
     }
+}
+
+/** Stands where a server interface belongs; its name is as long as {@code NormServer}. */
+interface NotAServer {
 }

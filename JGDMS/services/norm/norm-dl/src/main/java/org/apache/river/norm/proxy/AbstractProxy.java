@@ -82,8 +82,8 @@ abstract class AbstractProxy implements ReferentUuid, ProxyAccessor {
     }
     
     AbstractProxy(GetArg arg) throws IOException, ClassNotFoundException {
-	this((NormServer) arg.get("server", null),
-	    (Uuid) arg.get("uuid", null),
+	this(arg.get("server", null, NormServer.class),
+	    arg.get("uuid", null, Uuid.class),
 	    check(arg));
     }
     
@@ -97,8 +97,8 @@ abstract class AbstractProxy implements ReferentUuid, ProxyAccessor {
     }
 
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException {
-	NormServer server = (NormServer) arg.get("server", null);
-	Uuid uuid = (Uuid) arg.get("uuid", null);
+	NormServer server = arg.get("server", null, NormServer.class);
+	Uuid uuid = arg.get("uuid", null, Uuid.class);
 	if (server == null || uuid == null) {
 	    throw new InvalidObjectException(
 		"server and uuid must be non-null");
