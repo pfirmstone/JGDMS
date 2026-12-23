@@ -154,12 +154,33 @@ final class ClinitBlockingVisitor {
                            Map<MethodKey, Set<MethodKey>> callGraph,
                            Map<MethodKey, Boolean> isNativeMap,
                            String[] clinitOwner) {
+        return indexClass(classBytes, callGraph, isNativeMap, clinitOwner, null);
+    }
+
+    /**
+     * As {@link #indexClass(byte[], Map, Map, String[])}, spending from
+     * {@code budget} for every method and every call the class declares
+     * ({@link #MAX_METHODS_AND_CALLS_INDEXED} says why).  Pass the same budget
+     * for every class of one jar.
+     *
+     * @param budget what the jar's classes may still declare, or {@code null}
+     *               for no bound
+     * @throws SearchBudgetException if the budget is spent: not a parse
+     *         failure of this class, the whole jar has no verdict
+     */
+    static boolean indexClass(byte[] classBytes,
+                           Map<MethodKey, Set<MethodKey>> callGraph,
+                           Map<MethodKey, Boolean> isNativeMap,
+                           String[] clinitOwner,
+                           SearchBudget budget) {
         ClinitIndexVisitor visitor = null;
         try {
             ClassReader cr = new ClassReader(classBytes);
-            visitor = new ClinitIndexVisitor(callGraph, isNativeMap, clinitOwner);
+            visitor = new ClinitIndexVisitor(callGraph, isNativeMap, clinitOwner, budget);
             cr.accept(visitor, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
             return true;
+        } catch (SearchBudgetException tooMuch) {
+            throw tooMuch;
         } catch (StackOverflowError soe) {
             // Stack is fully unwound at this frame — safe to continue with
             // the rest of the JAR.  Still fail-secure for THIS class.
@@ -378,24 +399,93 @@ final class ClinitBlockingVisitor {
      * searching at the 53 to 75 ns an edge measured above.  Of 14 jars
      * examined in the same review (this project's ten {@code -dl} jars,
      * jgdms-platform, jgdms-lib, jgdms-jeri and asm 9.10.1) the one that
-     * needs most, jgdms-jeri with 420 classes, needs 954.  Not ruled by the
-     * operator; change it here if it refuses a real jar.
+     * needs most, jgdms-jeri with 420 classes, needs 954 (counted when every
+     * edge was one; a long name now adds to it, see
+     * {@link #NAME_CHARACTERS_AN_EDGE}, and the 14 jars were not counted
+     * again).  Not ruled by the operator; change it here if it refuses a real
+     * jar.
      */
     static final long MAX_EDGES_EXAMINED = 100000000L;
 
-    /** What is left of {@link #MAX_EDGES_EXAMINED} for the jar under analysis.  One per jar; not thread-safe. */
+    /**
+     * The characters of a method's joined form that count as one more edge or
+     * call ({@link #surcharge}).
+     *
+     * <p>Why names count.  Examining an edge looks its callee up in hash sets,
+     * and a lookup compares names, so its time grows with their length; the
+     * class file chooses the length, up to 65,535 bytes for each of the three
+     * parts.  Counted as one each, the edges within the bound above took not
+     * seconds but hours.  Measured (review of 2026-12-23, DirtyChai JDK 27,
+     * {@code JarAnalyzer.analyze}, CPU time of the analysing thread): the same
+     * 720,200 edges took 0.4 s where the methods' names have 16 characters and
+     * 38.7 s where they have 60,016, which is 54 microseconds an edge and 90
+     * minutes for the bound (by multiplication, not run).
+     *
+     * <p>Why 64.  A POLICY number: a method whose joined form is shorter adds
+     * nothing, and one of the longest names a class file can hold counts as
+     * about 3,000 edges.  Not ruled by the operator.
+     */
+    static final int NAME_CHARACTERS_AN_EDGE = 64;
+
+    /** What the length of {@code key}'s names adds to the one that examining or declaring it costs. */
+    static int surcharge(MethodKey key) {
+        return key.length() / NAME_CHARACTERS_AN_EDGE;
+    }
+
+    /**
+     * The methods and calls the classes of ONE jar may declare in all, each
+     * counted as one and its {@link #surcharge}; one more and the analysis
+     * fails with no verdict.
+     *
+     * <p>Why there is a bound.  Every method and every call of a class file is
+     * entered in the call graph and read again by the passes after it, at a
+     * cost that grows with the length of its names, and a class file repeats a
+     * call of the same names at three bytes a time.  So the work is the number
+     * of calls times the length of their names, the jar's author chooses both,
+     * and no cap on the jar's size bounds their product.  Measured (same
+     * review, same way): 100,000 calls of one method took 0.08 s of CPU time
+     * where its owner's name has 60 characters and 1.7 s where it has 60,000,
+     * before a key stopped copying its names; since then it is the comparing
+     * of names that still grows.
+     *
+     * <p>Why 200,000,000.  A POLICY bound.  A jar within the caps of
+     * {@code JarAnalyzer} inflates to 256 MB, a call takes three bytes and a
+     * method eight, so it declares fewer than 90,000,000 of them; none whose
+     * methods' joined forms are shorter than 128 characters is refused by this
+     * bound.  Not ruled by the operator; change it here if it refuses a real
+     * jar.
+     */
+    static final long MAX_METHODS_AND_CALLS_INDEXED = 200000000L;
+
+    /**
+     * What is left of {@link #MAX_EDGES_EXAMINED}, or of
+     * {@link #MAX_METHODS_AND_CALLS_INDEXED}, for the jar under analysis.  One
+     * of each per jar; not thread-safe.
+     */
     static final class SearchBudget {
         private long left;
+        private final String spent;
 
         SearchBudget(long edges) {
-            this.left = edges;
+            this(edges, "The jar's reachability searches examined more call-graph edges than its budget");
+        }
+
+        private SearchBudget(long units, String spent) {
+            this.left = units;
+            this.spent = spent;
+        }
+
+        /** The budget of the methods and calls a jar's classes may declare. */
+        static SearchBudget forIndexing(long methodsAndCalls) {
+            return new SearchBudget(methodsAndCalls,
+                    "The jar's classes declare more methods and calls than its budget");
         }
 
         /** @throws SearchBudgetException if fewer than {@code edges} are left */
         void spend(int edges) {
             left -= edges;
             if (left < 0) {
-                throw new SearchBudgetException();
+                throw new SearchBudgetException(spent);
             }
         }
 
@@ -413,8 +503,8 @@ final class ClinitBlockingVisitor {
     static final class SearchBudgetException extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
-        SearchBudgetException() {
-            super("The jar's reachability searches examined more call-graph edges than its budget");
+        SearchBudgetException(String message) {
+            super(message);
         }
     }
 
@@ -742,6 +832,8 @@ final class ClinitBlockingVisitor {
             if (budget != null) budget.spend(callees.size());
 
             for (MethodKey callee : callees) {
+                // Before the lookup, whose cost it is (see NAME_CHARACTERS_AN_EDGE).
+                if (budget != null) budget.spend(surcharge(callee));
                 if (visited.contains(callee)) continue;
                 visited.add(callee);
                 // Record the parent at first-visit time — even for callees
@@ -990,13 +1082,18 @@ final class ClinitBlockingVisitor {
          */
         private final Set<MethodKey> addedMethodKeys = new HashSet<MethodKey>();
 
+        /** What the jar's classes may still declare, or {@code null}. */
+        private final SearchBudget budget;
+
         ClinitIndexVisitor(Map<MethodKey, Set<MethodKey>> callGraph,
                            Map<MethodKey, Boolean> isNativeMap,
-                           String[] clinitOwner) {
+                           String[] clinitOwner,
+                           SearchBudget budget) {
             super(ASM_API);
             this.callGraph   = callGraph;
             this.isNativeMap = isNativeMap;
             this.clinitOwner = clinitOwner;
+            this.budget      = budget;
         }
 
         @Override
@@ -1012,6 +1109,7 @@ final class ClinitBlockingVisitor {
         public MethodVisitor visitMethod(int access, String name, String descriptor,
                                          String signature, String[] exceptions) {
             MethodKey methodKey = new MethodKey(className, name, descriptor);
+            if (budget != null) budget.spend(1 + surcharge(methodKey));
 
             // Track native methods
             if ((access & Opcodes.ACC_NATIVE) != 0) {
@@ -1025,7 +1123,7 @@ final class ClinitBlockingVisitor {
             callGraph.put(methodKey, callees);
             addedMethodKeys.add(methodKey);
 
-            return new MethodCallIndexer(ASM_API, callees);
+            return new MethodCallIndexer(ASM_API, callees, budget);
         }
     }
 
@@ -1036,16 +1134,24 @@ final class ClinitBlockingVisitor {
     private static final class MethodCallIndexer extends MethodVisitor {
 
         private final Set<MethodKey> callees;
+        private final SearchBudget budget;
 
-        MethodCallIndexer(int api, Set<MethodKey> callees) {
+        MethodCallIndexer(int api, Set<MethodKey> callees, SearchBudget budget) {
             super(api);
             this.callees = callees;
+            this.budget = budget;
+        }
+
+        /** Every call is paid for, a repeated one too: it is looked up before it is known to be one. */
+        private void call(MethodKey callee) {
+            if (budget != null) budget.spend(1 + surcharge(callee));
+            callees.add(callee);
         }
 
         @Override
         public void visitMethodInsn(int opcode, String owner, String name,
                                      String descriptor, boolean isInterface) {
-            callees.add(new MethodKey(owner, name, descriptor));
+            call(new MethodKey(owner, name, descriptor));
         }
 
         /**
@@ -1065,7 +1171,7 @@ final class ClinitBlockingVisitor {
         public void visitFieldInsn(int opcode, String owner, String name,
                                    String descriptor) {
             if (opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC) {
-                callees.add(MethodKey.initialiser(owner));
+                call(MethodKey.initialiser(owner));
             }
         }
     }

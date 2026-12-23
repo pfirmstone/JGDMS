@@ -1529,6 +1529,134 @@ public class JarAnalyzerTest {
         }
     }
 
+    /** A string of {@code length} characters that ends in the two digits of {@code index}. */
+    private static String paddedName(int length, int index) {
+        StringBuilder name = new StringBuilder(length);
+        for (int i = 2; i < length; i++) {
+            name.append('n');
+        }
+        return name.append(index / 10).append(index % 10).toString();
+    }
+
+    /**
+     * Looking a method up costs time that grows with the length of its names,
+     * so an edge to a method of long names counts as more than one: one more
+     * for every 64 characters of {@code owner/name/descriptor}.  The graph of
+     * the test above, with method names of 116 characters: the joined form of
+     * each method has 128, every edge counts as 3, and the 48,030 edges are
+     * 144,090.  Counted as one each, the searches within the bound took hours
+     * where the names are long (measured, review of 2026-12-23).
+     * Runtime tier: fast.
+     */
+    @Test
+    public void testReachabilitySearchesOfOneJar_countAnEdgeOfLongNamesAsMore() throws Exception {
+        int methods = 40;
+        ClassWriter dense = new ClassWriter(0);
+        dense.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "d/Dense", null, "java/lang/Object", null);
+        for (int i = 0; i < methods; i++) {
+            MethodVisitor mv = dense.visitMethod(Opcodes.ACC_STATIC, paddedName(116, i), "()V", null, null);
+            mv.visitCode();
+            for (int j = 0; j < methods; j++) {
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, "d/Dense", paddedName(116, j), "()V", false);
+            }
+            mv.visitInsn(Opcodes.RETURN);
+            mv.visitMaxs(0, 0);
+            mv.visitEnd();
+        }
+        dense.visitEnd();
+        Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
+        entries.put("d/Dense.class", dense.toByteArray());
+        for (int i = 0; i < 30; i++) {
+            String name = new StringBuilder("r/R").append(i).toString();
+            ClassWriter root = new ClassWriter(0);
+            root.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, name, null, "java/lang/Object", null);
+            MethodVisitor mv = root.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+            mv.visitCode();
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, "d/Dense", paddedName(116, 0), "()V", false);
+            mv.visitInsn(Opcodes.RETURN);
+            mv.visitMaxs(0, 0);
+            mv.visitEnd();
+            root.visitEnd();
+            entries.put(new StringBuilder(name).append(".class").toString(), root.toByteArray());
+        }
+        byte[] jar = jarOfClasses(entries);
+        assertEquals("control: the joined form has 128 characters", 128,
+                new MethodKey("d/Dense", paddedName(116, 0), "()V").toString().length());
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        java.security.PrivateKey key = kpg.generateKeyPair().getPrivate();
+
+        assertEquals("control: within the bound the jar has a verdict", VerdictType.COMPLIANT,
+                new JarAnalyzer(key, SIG_ALGORITHM, 144090L).analyze(new AnalysisRequest(jar, HASH, null))
+                        .deriveVerdictType());
+        try {
+            VerdictType verdict = new JarAnalyzer(key, SIG_ALGORITHM, 144089L)
+                    .analyze(new AnalysisRequest(jar, HASH, null)).deriveVerdictType();
+            fail(new StringBuilder("one past the bound, and a verdict: ").append(verdict).toString());
+        } catch (AnalysisException noVerdict) {
+            assertTrue(noVerdict.getMessage(), noVerdict.getMessage().contains("budget"));
+        }
+    }
+
+    /** A class of one method that calls, 100 times, one method whose name has {@code nameLength} characters. */
+    private static byte[] jarOfOneHundredCalls(int nameLength) throws IOException {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "i/I", null, "java/lang/Object", null);
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, "m", "()V", null, null);
+        mv.visitCode();
+        for (int j = 0; j < 100; j++) {
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, "x/X", paddedName(nameLength, 0), "()V", false);
+        }
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        return jarOfClasses(Collections.singletonMap("i/I.class", cw.toByteArray()));
+    }
+
+    /**
+     * The methods and calls that the classes of one jar declare are bounded,
+     * and one of long names counts as more, as an edge does: every call is
+     * entered in the call graph, a class file repeats a call at three bytes a
+     * time, and no cap on the jar's size bounds the calls times the length of
+     * their names.  Here one method (1) and 100 calls of a method whose
+     * joined form has 128 characters (3 each): 301.  Past the bound there is
+     * no verdict.  Runtime tier: fast.
+     */
+    @Test
+    public void testMethodsAndCallsOfOneJar_areBoundedAndLongNamesCountAsMore() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        java.security.PrivateKey key = kpg.generateKeyPair().getPrivate();
+        long edges = ClinitBlockingVisitor.MAX_EDGES_EXAMINED;
+        byte[] longNames = jarOfOneHundredCalls(120);
+        assertEquals("control: the joined form has 128 characters", 128,
+                new MethodKey("x/X", paddedName(120, 0), "()V").toString().length());
+
+        assertEquals("control: within the bound the jar has a verdict", VerdictType.COMPLIANT,
+                new JarAnalyzer(key, SIG_ALGORITHM, edges, 301L).analyze(new AnalysisRequest(longNames, HASH, null))
+                        .deriveVerdictType());
+        try {
+            VerdictType verdict = new JarAnalyzer(key, SIG_ALGORITHM, edges, 300L)
+                    .analyze(new AnalysisRequest(longNames, HASH, null)).deriveVerdictType();
+            fail(new StringBuilder("one past the bound, and a verdict: ").append(verdict).toString());
+        } catch (AnalysisException noVerdict) {
+            assertTrue(noVerdict.getMessage(), noVerdict.getMessage().contains("declare more methods and calls"));
+        }
+        // The same calls of a short name count as one each: 101.
+        byte[] shortNames = jarOfOneHundredCalls(2);
+        assertEquals(VerdictType.COMPLIANT,
+                new JarAnalyzer(key, SIG_ALGORITHM, edges, 101L).analyze(new AnalysisRequest(shortNames, HASH, null))
+                        .deriveVerdictType());
+        try {
+            VerdictType verdict = new JarAnalyzer(key, SIG_ALGORITHM, edges, 100L)
+                    .analyze(new AnalysisRequest(shortNames, HASH, null)).deriveVerdictType();
+            fail(new StringBuilder("one past the bound, and a verdict: ").append(verdict).toString());
+        } catch (AnalysisException noVerdict) {
+            assertTrue(noVerdict.getMessage(), noVerdict.getMessage().contains("declare more methods and calls"));
+        }
+    }
+
     // =========================================================================
     // Round 5 V1: the list is read as the class loader reads it
     // =========================================================================

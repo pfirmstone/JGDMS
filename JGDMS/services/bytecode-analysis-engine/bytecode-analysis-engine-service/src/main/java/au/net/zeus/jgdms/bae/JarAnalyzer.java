@@ -147,6 +147,7 @@ final class JarAnalyzer {
     private final PrivateKey enginePrivateKey;
     private final String     sigAlgorithm;
     final long               maxEdgesExamined;
+    final long               maxMethodsAndCallsIndexed;
 
     /** The {@code PERMISSIONS.LIST} lines of one jar that are logged as the reason it is not confirmed. */
     static final int MAX_LINE_WARNINGS = 5;
@@ -170,11 +171,24 @@ final class JarAnalyzer {
      * bound); a test gives a small one.
      */
     JarAnalyzer(PrivateKey enginePrivateKey, String sigAlgorithm, long maxEdgesExamined) {
+        this(enginePrivateKey, sigAlgorithm, maxEdgesExamined,
+                ClinitBlockingVisitor.MAX_METHODS_AND_CALLS_INDEXED);
+    }
+
+    /**
+     * As the three-argument constructor, with the methods and calls the
+     * classes of one jar may declare
+     * ({@link ClinitBlockingVisitor#MAX_METHODS_AND_CALLS_INDEXED} says why
+     * there is a bound); a test gives a small one.
+     */
+    JarAnalyzer(PrivateKey enginePrivateKey, String sigAlgorithm, long maxEdgesExamined,
+                long maxMethodsAndCallsIndexed) {
         if (enginePrivateKey == null) throw new NullPointerException("enginePrivateKey");
         if (sigAlgorithm == null)     throw new NullPointerException("sigAlgorithm");
         this.enginePrivateKey = enginePrivateKey;
         this.sigAlgorithm     = sigAlgorithm;
         this.maxEdgesExamined = maxEdgesExamined;
+        this.maxMethodsAndCallsIndexed = maxMethodsAndCallsIndexed;
     }
 
     // -------------------------------------------------------------------------
@@ -209,6 +223,9 @@ final class JarAnalyzer {
         Map<String, byte[]>      rawClasses   = new LinkedHashMap<String, byte[]>();
         Set<String>              parseFailures = new HashSet<String>();
         List<String>             permissionLines = new ArrayList<String>();
+        // One for the whole jar: what its classes may still declare.
+        ClinitBlockingVisitor.SearchBudget indexBudget =
+                ClinitBlockingVisitor.SearchBudget.forIndexing(maxMethodsAndCallsIndexed);
 
         // NOTE on decompression-cap enforcement: once ANY cap below is
         // exceeded the whole JAR is abandoned by throwing, which propagates
@@ -298,7 +315,7 @@ final class JarAnalyzer {
                             Map<MethodKey, Set<MethodKey>> ownCalls = new HashMap<MethodKey, Set<MethodKey>>();
                             Map<MethodKey, Boolean> ownNatives = new HashMap<MethodKey, Boolean>();
                             boolean indexed = ClinitBlockingVisitor.indexClass(
-                                    classBytes, ownCalls, ownNatives, clinitOwner);
+                                    classBytes, ownCalls, ownNatives, clinitOwner, indexBudget);
                             String className = clinitOwner[0];
                             if (!indexed || className == null || className.isEmpty()) {
                                 // ASM could not fully index the class — either it
@@ -341,6 +358,10 @@ final class JarAnalyzer {
         } catch (CapExceededException e) {
             throw new AnalysisException(
                     "JAR analysis aborted: decompression cap exceeded", e);
+        } catch (ClinitBlockingVisitor.SearchBudgetException tooMuch) {
+            // The same whole-jar refusal as a decompression cap: no verdict.
+            throw new AnalysisException(new StringBuilder("JAR analysis aborted: ")
+                    .append(tooMuch.getMessage()).toString(), tooMuch);
         } catch (IOException e) {
             throw new AnalysisException("Cannot read JAR bytes as a JAR stream", e);
         }
