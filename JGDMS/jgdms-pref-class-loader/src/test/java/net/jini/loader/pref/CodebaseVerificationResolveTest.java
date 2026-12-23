@@ -579,6 +579,13 @@ public class CodebaseVerificationResolveTest {
             assertEquals(present.toString(), date, connection.getLastModified());
             connection.getInputStream().close();
         }
+        // a URL that names the whole jar, resolved from a resource so that this loader serves it
+        URL whole = new URL(resource, "/");
+        assertEquals("control: no entry named", jar, whole.toExternalForm());
+        URLConnection ofTheJar = whole.openConnection();
+        ofTheJar.setUseCaches(false);
+        ofTheJar.connect();
+        assertEquals(date, ofTheJar.getLastModified());
         for (URL absent : new URL[]{ new URL(jar.concat("no-such-entry")), new URL(resource, "no-such-entry") }) {
             URLConnection connection = absent.openConnection();
             connection.setUseCaches(false);

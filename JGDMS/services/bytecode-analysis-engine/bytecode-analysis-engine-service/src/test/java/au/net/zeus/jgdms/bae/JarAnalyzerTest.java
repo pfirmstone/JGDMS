@@ -1417,6 +1417,62 @@ public class JarAnalyzerTest {
     }
 
     /**
+     * A guard counts wherever it is on the path from the initialiser to the
+     * sink, not only in the method that calls the sink.  Runtime tier: fast.
+     */
+    @Test
+    public void testGuardTwoMethodsAboveTheSink_isBlockingGuarded() throws Exception {
+        ClassWriter cw = routesClass();
+        route(cw, "a", true, "b");
+        route(cw, "b", false, "c");
+        route(cw, "c", false, "sleep");
+        route(cw, "<clinit>", false, "a");
+        assertEquals(ClinitVerdict.BLOCKING_GUARDED, routes(cw, null).getClinitVerdict());
+
+        ClassWriter control = routesClass();
+        route(control, "a", false, "b");
+        route(control, "b", false, "c");
+        route(control, "c", false, "sleep");
+        route(control, "<clinit>", false, "a");
+        assertEquals("control: the same path with no guard", ClinitVerdict.BLOCKING,
+                routes(control, null).getClinitVerdict());
+    }
+
+    /**
+     * {@code SocketChannel.connect} is guarded by one of two permissions,
+     * depending on the address, so a list that declares either one declares
+     * the sink.  Runtime tier: fast.
+     */
+    @Test
+    public void testSinkWithTwoPermissions_declaringEitherIsEnough() {
+        MethodKey connect = new MethodKey("java/nio/channels/SocketChannel", "connect",
+                "(Ljava/net/SocketAddress;)Z");
+        String[] declarations = {
+            "(java.net.SocketPermission \"example.com\" \"connect\")",
+            "(java.net.NetPermission \"accessUnixDomainSocket\")" };
+        for (String declaration : declarations) {
+            assertEquals(declaration, ClinitVerdict.BLOCKING_DECLARED,
+                    JarAnalyzer.sinkPolicy(new String[]{ declaration }).sinkVerdict(connect, true));
+        }
+        assertEquals("control: neither", ClinitVerdict.BLOCKING_GUARDED, JarAnalyzer.sinkPolicy(
+                new String[]{ "(java.lang.RuntimePermission \"getenv\")" }).sinkVerdict(connect, true));
+    }
+
+    /**
+     * A line of the list that cannot be read declares nothing; the lines after
+     * it are still read.  Runtime tier: fast.
+     */
+    @Test
+    public void testDeclarationAfterAnUnreadableLine_isStillRead() {
+        MethodKey connect = new MethodKey("java/net/Socket", "connect", "(Ljava/net/SocketAddress;)V");
+        String unreadable = "(java.net.SocketPermission";
+        assertEquals("control: the unreadable line declares nothing", ClinitVerdict.BLOCKING_GUARDED,
+                JarAnalyzer.sinkPolicy(new String[]{ unreadable }).sinkVerdict(connect, true));
+        assertEquals(ClinitVerdict.BLOCKING_DECLARED, JarAnalyzer.sinkPolicy(new String[]{
+            unreadable, "(java.net.SocketPermission \"*\" \"connect\")" }).sinkVerdict(connect, true));
+    }
+
+    /**
      * The searches of one jar examine a bounded number of call-graph edges:
      * here 40 methods that each call all 40, reached from 30 initialisers,
      * which is 48,030 edges (30 times 1 + 40 * 40).  Past the bound there is

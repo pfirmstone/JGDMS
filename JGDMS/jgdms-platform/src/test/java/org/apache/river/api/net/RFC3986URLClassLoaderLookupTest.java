@@ -409,11 +409,16 @@ public class RFC3986URLClassLoaderLookupTest {
 
     /** Makes the data of the last entry of {@code file} impossible to inflate; the jar still opens and lists it. */
     private static File corruptLastEntry(File file) throws IOException {
+        return corruptLastEntry(file, new byte[]{ 0x07 }); // no such deflate block type
+    }
+
+    /** Writes {@code start} over the first bytes of the data of the last entry of {@code file}. */
+    private static File corruptLastEntry(File file, byte[] start) throws IOException {
         byte[] bytes = Files.readAllBytes(file.toPath());
         // the data follows the 30 byte header, the name and the extra field
         int header = lastLocalHeader(bytes);
         int data = header + 30 + littleEndian(bytes, header + 26) + littleEndian(bytes, header + 28);
-        bytes[data] = 0x07; // no such deflate block type
+        System.arraycopy(start, 0, bytes, data, start.length);
         Files.write(file.toPath(), bytes);
         return file;
     }
@@ -453,6 +458,25 @@ public class RFC3986URLClassLoaderLookupTest {
                 new URL[]{ main.toURI().toURL() }, null)) {
             Throwable cause = causeOfNotFound(loader, PRESENT);
             assertTrue(String.valueOf(cause), cause instanceof IOException);
+        }
+    }
+
+    /** Where several jars of the index fail, the failure reported is that of the first. */
+    @Test
+    public void theFirstFailureOfTheIndexIsTheOneReported() throws Exception {
+        File dir = directory();
+        unreadableJar(dir, "first.jar");
+        // a stored block whose two lengths disagree: a failure with another message
+        corruptLastEntry(jar(dir, "second.jar", null), new byte[]{ 0x01, 0, 0, 0, 0 });
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ indexJar(dir, "second.jar").toURI().toURL() }, null)) {
+            Throwable alone = causeOfNotFound(loader, PRESENT);
+            assertTrue(String.valueOf(alone), String.valueOf(alone).contains("stored block"));
+        }
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ indexJar(dir, "first.jar", "second.jar").toURI().toURL() }, null)) {
+            Throwable cause = causeOfNotFound(loader, PRESENT);
+            assertTrue(String.valueOf(cause), String.valueOf(cause).contains("invalid block type"));
         }
     }
 
