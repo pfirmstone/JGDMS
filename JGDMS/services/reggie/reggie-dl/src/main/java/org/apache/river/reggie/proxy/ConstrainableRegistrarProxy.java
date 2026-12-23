@@ -30,6 +30,8 @@ import net.jini.core.lookup.ServiceID;
 import net.jini.core.lookup.ServiceItem;
 import net.jini.core.lookup.ServiceRegistrar;
 import net.jini.core.lookup.ServiceTemplate;
+import net.jini.io.MarshalledInstance;
+import net.jini.lookup.SafeServiceRegistrar;
 import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
@@ -38,6 +40,10 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
 /**
  * RegistrarProxy subclass that supports constraints.
  *
+ * <p>This class is downloaded code, so a change to its method maps takes effect
+ * only where the client loads a reggie-dl that contains it: a client that loads
+ * it from the codebase of an older registrar runs the older maps.
+ *
  * @author Sun Microsystems, Inc.
  *
  */
@@ -45,7 +51,10 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
 public final class ConstrainableRegistrarProxy
     extends RegistrarProxy implements RemoteMethodControl
 {
-    /** Mappings between ServiceRegistrar and Registrar methods */
+    /**
+     * Mappings between the client methods and the Registrar methods they call.
+     * A client method left out here is sent with no client constraints.
+     */
     static final Method[] methodMappings = {
 	Util.getMethod(ServiceRegistrar.class, "getEntryClasses",
 		       new Class[]{ ServiceTemplate.class }),
@@ -78,6 +87,20 @@ public final class ConstrainableRegistrarProxy
 		       new Class[]{ ServiceTemplate.class, int.class }),
 	Util.getMethod(Registrar.class, "lookup",
 		       new Class[]{ Template.class, int.class }),
+
+	Util.getMethod(SafeServiceRegistrar.class, "lookUp",
+		       new Class[]{ ServiceTemplate.class, int.class }),
+	Util.getMethod(Registrar.class, "lookUp",
+		       new Class[]{ Template.class, int.class }),
+
+	Util.getMethod(SafeServiceRegistrar.class, "notiFy",
+		       new Class[]{ ServiceTemplate.class, int.class,
+				    RemoteEventListener.class,
+				    MarshalledInstance.class, long.class }),
+	Util.getMethod(Registrar.class, "notiFy",
+		       new Class[]{ Template.class, int.class,
+				    RemoteEventListener.class,
+				    MarshalledInstance.class, long.class }),
 
 	Util.getMethod(ServiceRegistrar.class, "notify",
 		       new Class[]{ ServiceTemplate.class, int.class,

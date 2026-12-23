@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -54,6 +55,7 @@ import net.jini.discovery.DiscoveryEvent;
 import net.jini.discovery.DiscoveryListener;
 import net.jini.discovery.DiscoveryManagement;
 import net.jini.discovery.LookupDiscoveryManager;
+import net.jini.io.UnsupportedConstraintException;
 import net.jini.lookup.LookupCache;
 import net.jini.lookup.SafeServiceRegistrar;
 import net.jini.lookup.ServiceAttributesAccessor;
@@ -574,6 +576,13 @@ import org.apache.river.thread.NamedThreadFactory;
  * </tr>
  *
  * <tr>
+ * <td>{@link java.util.logging.Level#WARNING WARNING}</td>
+ * <td>
+ * once per lookup service, when it is discarded because a constraint required
+ * of it cannot be met
+ * </td>
+ * </tr>
+ * <tr>
  * <td>{@link java.util.logging.Level#INFO INFO}</td>
  * <td>
  * when any exception occurs while querying a lookup service, or upon applying a
@@ -844,6 +853,9 @@ public class ServiceDiscoveryManagerImpl implements net.jini.lookup.ServiceDisco
     final ReadLock cachesRead;
     private final List<LookupCache> caches;
 
+    /* Registrars warned about by warnIfRefused: rediscovery repeats no warning. */
+    private final Set<Object> refused = ConcurrentHashMap.newKeySet();
+
     /* Flag to indicate if the ServiceDiscoveryManager has been terminated. */
     private boolean bTerminated = false; //sync on this
 
@@ -891,6 +903,7 @@ public class ServiceDiscoveryManagerImpl implements net.jini.lookup.ServiceDisco
                             "failure preparing discovered ServiceRegistrar "
                             + "proxy, discarding the proxy",
                             e1);
+                    warnIfRefused(proxys[i], e1);
                     discard(proxys[i]);
                     continue;
                 }
@@ -1338,6 +1351,7 @@ public class ServiceDiscoveryManagerImpl implements net.jini.lookup.ServiceDisco
                     log(Level.INFO,
                         "Exception occurred during query, discarding proxy",
                         e);
+                warnIfRefused(proxy, e);
                 discard(proxy);
             }
             if (sItem != null) {
@@ -1779,6 +1793,7 @@ public class ServiceDiscoveryManagerImpl implements net.jini.lookup.ServiceDisco
                         log(Level.INFO,
                             "Exception occurred during query, discarding proxy",
                             e);
+                    warnIfRefused(proxy, e);
                     discard(proxy);
                 }
             }//end loop(i)
@@ -2187,6 +2202,7 @@ public class ServiceDiscoveryManagerImpl implements net.jini.lookup.ServiceDisco
         }//endif
         try {
             if (discardProxy) {
+                warnIfRefused(proxy, e);
                 discard(proxy);
             }
         } catch (IllegalStateException e1) {
@@ -2202,6 +2218,27 @@ public class ServiceDiscoveryManagerImpl implements net.jini.lookup.ServiceDisco
             }//endif
         }
     }//end fail
+
+    /**
+     * Logs a WARNING the first time a registrar is to be discarded because a
+     * constraint cannot be met, so that "no service found" can be told from a
+     * refusal. Any other failure is left to the caller's own logging.
+     */
+    private void warnIfRefused(ServiceRegistrar proxy, Throwable e) {
+        // Bounded: the exception may come from the registrar, and its causes may loop.
+        Throwable cause = e;
+        for (int i = 0; cause != null && i < 32; i++, cause = cause.getCause()) {
+            if (cause instanceof UnsupportedConstraintException) {
+                ServiceID id = proxy.getServiceID();
+                if (refused.add(id == null ? proxy : id)) {
+                    log(Level.WARNING,
+                        "lookup service {0} refused, constraints cannot be met",
+                        new Object[]{id}, e);
+                }
+                return;
+            }
+        }
+    }
 
     /**
      * Discards a ServiceRegistrar through the discovery manager.
