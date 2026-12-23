@@ -178,6 +178,64 @@ public class NameLengthCostTest {
                 allocatedByAnalysing("s/S", cw.toByteArray()));
     }
 
+    private static final String GET_ARG = "Lorg/apache/river/api/io/AtomicSerial$GetArg;";
+
+    /**
+     * 2,000 static methods that take a {@code GetArg} and share one descriptor
+     * of 60,000 characters: each is a check-method candidate, kept by name and
+     * descriptor.
+     */
+    @Test
+    public void manyCheckMethodCandidatesOfOneLongDescriptor() throws Exception {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "c/C", null, "java/lang/Object", null);
+        String descriptor = new StringBuilder("(").append(GET_ARG).append("L").append(repeat('x', LONG))
+                .append(";)V").toString();
+        for (int i = 0; i < USES; i++) {
+            cw.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, numbered("m", i), descriptor, null, null)
+                    .visitEnd();
+        }
+        cw.visitEnd();
+        assertBounded("2,000 check-method candidates of one long descriptor",
+                allocatedByAnalysing("c/C", cw.toByteArray()));
+    }
+
+    /** A {@code (GetArg)} constructor that calls one static method 2,000 times before {@code super()}. */
+    private static byte[] constructorOfManyCalls(String name, String descriptor) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, "e/E", null, "java/lang/Object", null);
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>",
+                new StringBuilder("(").append(GET_ARG).append(")V").toString(), null, null);
+        mv.visitCode();
+        for (int j = 0; j < USES; j++) {
+            mv.visitVarInsn(Opcodes.ALOAD, 1);
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, "e/E", name, descriptor, false);
+        }
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(2, 2);
+        mv.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /** The static method's name has 60,000 characters: each call is a candidate, kept by name and descriptor. */
+    @Test
+    public void aConstructorOfManyCallsOfOneLongName() throws Exception {
+        assertBounded("a constructor of 2,000 calls of one long name", allocatedByAnalysing("e/E",
+                constructorOfManyCalls(repeat('n', LONG),
+                        new StringBuilder("(").append(GET_ARG).append(")V").toString())));
+    }
+
+    /** The static method's descriptor has 60,000 arguments: each call counts them. */
+    @Test
+    public void aConstructorOfManyCallsOfOneLongDescriptor() throws Exception {
+        assertBounded("a constructor of 2,000 calls of one long descriptor", allocatedByAnalysing("e/E",
+                constructorOfManyCalls("check",
+                        new StringBuilder("(").append(GET_ARG).append(repeat('I', LONG)).append(")V").toString())));
+    }
+
     /**
      * A key that holds no joined copy must still hash, compare and order as
      * its joined form does, and then by owner and name: every pair of keys

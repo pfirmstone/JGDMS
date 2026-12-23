@@ -275,10 +275,10 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * Results of running {@link CheckMethodAnalyzer} on every static method
      * whose descriptor includes a {@code GetArg} parameter (candidates for
      * the "dedicated check method" validation-ordering evidence, see class
-     * javadoc).  Keyed by {@code name + "\0" + descriptor}.
+     * javadoc).  Keyed by name and descriptor ({@link #candidateKey}).
      */
-    private final Map<String, CheckMethodAnalyzer> checkMethodAnalyzers =
-            new HashMap<String, CheckMethodAnalyzer>();
+    private final Map<MethodKey, CheckMethodAnalyzer> checkMethodAnalyzers =
+            new HashMap<MethodKey, CheckMethodAnalyzer>();
 
     /**
      * Field-name string literals declared by this class's own {@code
@@ -533,7 +533,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             int trackedSlot = staticGetArgParamSlot(descriptor);
             if (trackedSlot >= 0) {
                 CheckMethodAnalyzer cma = new CheckMethodAnalyzer(ASM_API, trackedSlot, false);
-                checkMethodAnalyzers.put(new StringBuilder().append(name).append("\0").append(descriptor).toString(), cma);
+                checkMethodAnalyzers.put(candidateKey(name, descriptor), cma);
                 return cma;
             }
         }
@@ -674,15 +674,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         // serialForm()/serialize() requirements below are skipped for
         // @Stateless.  Such a subclass legitimately delegates validation to
         // its (validated) superclass via super(arg).
-        String zShapedGenuineCandidateKey = null;
+        MethodKey zShapedGenuineCandidateKey = null;
         if (hasGetArgConstructor && !hasStatelessAnnotation) {
             boolean orderingGenuine = ctorAnalyzer != null && isGenuine(ctorAnalyzer);
             if (ctorAnalyzer != null) {
-                for (String key : ctorAnalyzer.preSuperCandidateKeys) {
+                for (MethodKey key : ctorAnalyzer.preSuperCandidateKeys) {
                     CheckMethodAnalyzer cma = checkMethodAnalyzers.get(key);
                     if (cma == null || !isGenuine(cma)) continue;
                     orderingGenuine = true;
-                    if (zShapedGenuineCandidateKey == null && descriptorOf(key).endsWith(")Z")) {
+                    if (zShapedGenuineCandidateKey == null && key.descriptor.endsWith(")Z")) {
                         zShapedGenuineCandidateKey = key;
                     }
                 }
@@ -1071,10 +1071,18 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         return loader;
     }
 
-    /** Extracts the descriptor half of a {@code name + "\0" + descriptor} key. */
-    private static String descriptorOf(String key) {
-        int i = key.indexOf('\0');
-        return i < 0 ? "" : key.substring(i + 1);
+    /**
+     * The key of a check-method candidate: its name and descriptor, whichever
+     * class the call names (as before), in a {@link MethodKey} with no owner.
+     * The key used to be a string joined from the two, made anew for every
+     * static method with a {@code GetArg} parameter and for every such call in
+     * a {@code (GetArg)} constructor, and kept: the length of the names again
+     * each time, however often the class file used the same ones (review of
+     * 2026-12-23; measured, NameLengthCostTest).  A {@code MethodKey} holds
+     * the strings ASM hands out and no copy.
+     */
+    private static MethodKey candidateKey(String name, String descriptor) {
+        return new MethodKey("", name, descriptor);
     }
 
     /**
@@ -1140,9 +1148,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
         private boolean seenTerminalCall = false;
 
-        /** {@code name + "\0" + descriptor} for every pre-terminal-call
+        /** The {@link #candidateKey} of every pre-terminal-call
          *  {@code INVOKESTATIC} whose descriptor includes a GetArg parameter. */
-        final List<String> preSuperCandidateKeys = new ArrayList<String>();
+        final List<MethodKey> preSuperCandidateKeys = new ArrayList<MethodKey>();
 
         GetArgCtorAnalyzer(int api) {
             // (GetArg) constructors are instance methods: this=slot 0,
@@ -1201,7 +1209,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             // constructor's body.
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             if (opcode == Opcodes.INVOKESTATIC && descriptor.contains(GET_ARG_TYPE_DESC)) {
-                preSuperCandidateKeys.add(new StringBuilder().append(name).append("\0").append(descriptor).toString());
+                preSuperCandidateKeys.add(candidateKey(name, descriptor));
             }
             if (lastInitCallWasTerminal) {
                 // The terminal call itself is handled by the shared
@@ -1945,7 +1953,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             // happen for *every* call (not just <init>), to keep the
             // stack's depth accounting correct for whatever instruction
             // comes next -- see thisOriginStack's javadoc.
-            int argCount = Type.getArgumentTypes(descriptor).length;
+            // Counted, not listed: this runs for every call, and a list of a
+            // long descriptor's arguments was made and dropped each time.
+            int argCount = Type.getArgumentCount(descriptor);
             boolean callHasReceiver = opcode != Opcodes.INVOKESTATIC;
             popOrigins(argCount);
             boolean receiverIsConfirmedThis = callHasReceiver && popReceiverIsThis();
