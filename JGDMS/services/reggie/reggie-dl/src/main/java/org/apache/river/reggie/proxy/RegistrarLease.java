@@ -59,6 +59,16 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code RegistrarLease}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static Registrar readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Registrar.class);
+    }
+
+    /**
      * The registrar.
      *
      * @serial
@@ -76,8 +86,8 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
     final Uuid leaseID;
 
     private static GetArg check(GetArg arg) throws IOException, ClassNotFoundException{
-	Registrar server = (Registrar) arg.get("server", null);
-	Uuid leaseID = (Uuid) arg.get("leaseID", null);
+	Registrar server = arg.get("server", null, Registrar.class);
+	Uuid leaseID = arg.get("leaseID", null, Uuid.class);
 	if (server == null) {
 	    throw new InvalidObjectException("null server");
 	} else if (leaseID == null) {
@@ -88,8 +98,8 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
 
     RegistrarLease(GetArg arg) throws IOException, ClassNotFoundException{
 	super(check(arg));
-	server = (Registrar) arg.get("server", null);
-	leaseID = (Uuid) arg.get("leaseID", null);
+	server = arg.get("server", null, Registrar.class);
+	leaseID = arg.get("leaseID", null, Uuid.class);
 	registrarID = new ServiceID(
 		arg.get("registrarIDMostSig", 0L),
 		arg.get("registrarIDLeastSig", 0L));
@@ -154,9 +164,9 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
     @Override
     public String toString() {
 	String className = getClass().getName();
-	return className + "[registrar=" + registrarID + " " + server
-	    + ", lease=" + leaseID + ", " + getLeaseType() + "=" + getRegID() 
-	    + "]";
+	return new StringBuilder().append(className).append("[registrar=").append(registrarID).append(" ")
+	        .append(server).append(", lease=").append(leaseID).append(", ").append(getLeaseType()).append("=")
+	        .append(getRegID()).append("]").toString();
     }
 
 

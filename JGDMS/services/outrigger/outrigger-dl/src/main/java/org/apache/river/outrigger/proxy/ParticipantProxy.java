@@ -73,6 +73,16 @@ public abstract class ParticipantProxy implements TransactionParticipant, Refere
     }
 
     /**
+     * Reads {@code space} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code ParticipantProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static TransactionParticipant readSpace(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("space", null, TransactionParticipant.class);
+    }
+
+    /**
      * Create a new <code>ParticipantProxy</code> for the given space.
      * @param space The an inner proxy that implements 
      *              <code>TransactionParticipant</code> for the 
@@ -120,8 +130,8 @@ public abstract class ParticipantProxy implements TransactionParticipant, Refere
 
     @Override
     public String toString() {
-	return getClass().getName() + " for " + spaceUuid + 
-	    " (through " + space + ")";
+	return new StringBuilder().append(getClass().getName()).append(" for ").append(spaceUuid).append(" (through ")
+	        .append(space).append(")").toString();
     }
 
     @Override

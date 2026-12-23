@@ -98,7 +98,7 @@ public final class ConstrainableServiceLease
 	if (rl.server instanceof RemoteMethodControl && 
 	    (proxyCon = ((RemoteMethodControl)rl.server).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMappings);
 	}
 	MethodConstraints constraints = arg.get("constraints", null, MethodConstraints.class);

@@ -63,6 +63,16 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
         arg.writeArgs();
     }
 
+    /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static Registrar readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Registrar.class);
+    }
+
     /** Mappings between ServiceRegistration and Registrar methods */
     static final Method[] methodMappings = {
 	Util.getMethod(ServiceRegistration.class, "addAttributes",
@@ -133,8 +143,8 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
 	Object raw = arg.get("entryFormat", ENTRY_FORMAT_ABSENT);
 	if (raw == ENTRY_FORMAT_ABSENT) return MarshallingFormat.JOSS;
 	if (raw == null || raw instanceof MarshallingFormat) return (MarshallingFormat) raw;
-	throw new InvalidObjectException("entryFormat field is a "
-	    + raw.getClass().getName() + ", not assignable to MarshallingFormat");
+	throw new InvalidObjectException(new StringBuilder("entryFormat field is a ").append(raw.getClass().getName())
+	        .append(", not assignable to MarshallingFormat").toString());
     }
 
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException {
@@ -177,8 +187,7 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableRegistration(
 	    server, lease, entryFormat, initialConstraints, true);
@@ -198,8 +207,7 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
 	    // concrete wire form (this class is abstract).
 	    if (!(server instanceof RemoteMethodControl)) {
 		throw new IllegalArgumentException(
-		    "service must be exported with a constrainable endpoint: "
-		    + "server does not implement RemoteMethodControl");
+		    "service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	    }
 	    ConstrainableProxyUtil.verifyConsistentConstraints(
 	    constraints, server, methodMappings);
@@ -304,6 +312,6 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
      */
     @Override
     public String toString() {
-	return getClass().getName() + "[" + lease + "]";
+	return new StringBuilder().append(getClass().getName()).append("[").append(lease).append("]").toString();
     }
 }

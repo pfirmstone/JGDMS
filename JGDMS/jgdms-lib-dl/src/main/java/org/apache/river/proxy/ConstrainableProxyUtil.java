@@ -126,6 +126,46 @@ public class ConstrainableProxyUtil {
     }
 
     /**
+     * Reverse translates the constraints a server stub already carries, for the
+     * invariant check of a proxy that is being deserialized.  A client method may
+     * be mapped to two server methods.  A stub that carries different constraints
+     * on the two has no single set of constraints to report for that client
+     * method, and {@link #reverseTranslateConstraints reverseTranslateConstraints}
+     * then fails with the <code>IllegalArgumentException</code> of
+     * <code>BasicMethodConstraints</code>.  The stub comes from the peer, so during
+     * deserialization that is a refusal of the proxy, not a programming error:
+     * measured 2026-12-23 on an outrigger space proxy, the unchecked exception
+     * left <code>MarshalledInstance.get</code> as it was, over DER and over JOSS.
+     *
+     * @param methodConstraints the constraints of the server stub, or
+     *	      <code>null</code> for empty constraints
+     * @param mappings the method mappings
+     * @return the reverse translated method constraints
+     * @throws InvalidObjectException if the stub carries different constraints on
+     *	       two server methods that one client method is mapped to
+     * @throws NullPointerException if <code>mappings</code> is
+     *	       <code>null</code> or contains <code>null</code> elements
+     * @throws IllegalArgumentException if <code>mappings</code> contains an
+     *	       odd number of elements
+     */
+    public static MethodConstraints reverseTranslateStubConstraints(
+	MethodConstraints methodConstraints,
+	Method[] mappings) throws InvalidObjectException
+    {
+	if (mappings.length % 2 != 0) {
+	    throw new IllegalArgumentException("mappings has odd length");
+	}
+	try {
+	    return reverseTranslateConstraints(methodConstraints, mappings);
+	} catch (IllegalArgumentException e) {
+	    InvalidObjectException ioe =
+		new InvalidObjectException("Inconsistent constraints on proxy");
+	    ioe.initCause(e);
+	    throw ioe;
+	}
+    }
+
+    /**
      * Test to see if two {@link MethodConstraints} instances are
      * equivalent given a method-to-method mapping. Only the
      * constraints for methods that appear in the mapping are
@@ -207,12 +247,12 @@ public class ConstrainableProxyUtil {
      * @param proxy the proxy to test, must implement 
      *        <code>RemoteMethodControl</code>.
      * @param mappings the method to method mapping     
-     * @throws NullPointerException if <code>mappings</code> or
-     *         <code>proxy</code> is <code>null</code> or if
-     *         <code>mapping</code> contains <code>null</code> elements
+     * @throws NullPointerException if <code>mappings</code> is
+     *         <code>null</code> or contains <code>null</code> elements
      * @throws IllegalArgumentException if <code>mappings</code> contains an
      *	       odd number of elements
-     * @throws InvalidObjectException if <code>proxy</code> does
+     * @throws InvalidObjectException if <code>proxy</code> is
+     *         <code>null</code>, does
      *         not implement <code>RemoteMethodControl</code>, or if
      *         the constraints on <code>proxy</code> are not
      *         equivalent to <code>methodConstraints</code>.  
@@ -221,6 +261,9 @@ public class ConstrainableProxyUtil {
 	MethodConstraints methodConstraints, Object proxy, Method[] mappings)
 	throws InvalidObjectException
     {
+	if (proxy == null) {
+	    throw new InvalidObjectException("Proxy is null");
+	}
 	if (!(proxy instanceof RemoteMethodControl)){
             Class proxyClass = proxy.getClass();
             Class[] interfaces = proxyClass.getInterfaces();

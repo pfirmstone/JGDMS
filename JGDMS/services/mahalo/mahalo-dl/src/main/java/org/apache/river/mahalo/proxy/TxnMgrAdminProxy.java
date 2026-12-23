@@ -74,6 +74,16 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code TxnMgrAdminProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static TxnManager readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, TxnManager.class);
+    }
+
+    /**
      * Creates an administrable transaction manager proxy.
      *
      * <p>Always returns the constrainable {@link ConstrainableTxnMgrAdminProxy},
@@ -90,8 +100,8 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
     public static TxnMgrAdminProxy create(TxnManager txnMgr, Uuid id) {
         if (!(txnMgr instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableTxnMgrAdminProxy(txnMgr, id, null);
     }
@@ -113,15 +123,11 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
     
 	/* Verify server */
         if(server == null) {
-            throw new InvalidObjectException("TxnMgrAdminProxy.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("TxnMgrAdminProxy.readObject failure - server field is null");
         }//endif//endif
         /* Verify proxyID */
         if(proxyID == null) {
-            throw new InvalidObjectException("TxnMgrAdminProxy.proxyID "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("TxnMgrAdminProxy.proxyID failure - proxyID field is null");
 	}
 	return server;
     }
@@ -253,15 +259,11 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
 	
 	private static GetArg check(GetArg arg)
 		throws IOException, ClassNotFoundException{
-	    // Validate the superclass field directly from the stream rather than
-	    // constructing a plain TxnMgrAdminProxy (which is now abstract).  The
-	    // super(arg) chain still runs TxnMgrAdminProxy(GetArg)'s own checks.
-	    Object server = arg.get("server", null, TxnManager.class);
+	    Object server = TxnMgrAdminProxy.readServer(arg);
 	    // Verify that the server implements RemoteMethodControl
             if( !(server instanceof RemoteMethodControl) ) {
                 throw new InvalidObjectException
-                              ("TxnMgrAdminProxy.readObject failure - server "
-                               +"does not implement RemoteMethodControl");
+                              ("TxnMgrAdminProxy.readObject failure - server does not implement RemoteMethodControl");
 	    }
 	    return arg;
 	}

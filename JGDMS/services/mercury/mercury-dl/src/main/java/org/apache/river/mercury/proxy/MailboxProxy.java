@@ -81,6 +81,16 @@ public abstract class MailboxProxy implements PullEventMailbox,
     }
 
     /**
+     * Reads {@code mailbox} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code MailboxProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static MailboxBackEnd readMailbox(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("mailbox", null, MailboxBackEnd.class);
+    }
+
+    /**
      * Creates a mailbox proxy, returning an instance
      * that implements RemoteMethodControl if the server does too.
      *
@@ -98,8 +108,8 @@ public abstract class MailboxProxy implements PullEventMailbox,
         // abstract).
         if (!(mailbox instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableMailboxProxy(mailbox, id, null);
     }
@@ -119,15 +129,11 @@ public abstract class MailboxProxy implements PullEventMailbox,
 	Uuid proxyID = arg.get("proxyID", null, Uuid.class);
 	/* Verify server */
         if(mailbox == null) {
-            throw new InvalidObjectException("MailboxProxy.readObject "
-                                             +"failure - mailbox "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.readObject failure - mailbox field is null");
         }//endif
         /* Verify proxyID */
         if(proxyID == null) {
-            throw new InvalidObjectException("MailboxProxy.proxyID "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.proxyID failure - proxyID field is null");
         }//endif
 	return mailbox;
     }
@@ -212,15 +218,11 @@ public abstract class MailboxProxy implements PullEventMailbox,
 	}
 	
 	private static GetArg check(GetArg arg) throws IOException, ClassNotFoundException{
-	    // Read the superclass field directly rather than constructing a plain
-	    // MailboxProxy (now abstract); super(arg) still runs MailboxProxy's
-	    // own field validation.
-	    Object mailbox = arg.get("mailbox", null, MailboxBackEnd.class);
+	    Object mailbox = MailboxProxy.readMailbox(arg);
 	    // Verify that the server implements RemoteMethodControl
             if( !(mailbox instanceof RemoteMethodControl) ) {
                 throw new InvalidObjectException(
-		    "MailboxAdminProxy.readObject failure - mailbox " +
-		    "does not implement constrainable functionality ");
+		    "MailboxAdminProxy.readObject failure - mailbox does not implement constrainable functionality ");
             }//endif
 	    return arg;
 	}

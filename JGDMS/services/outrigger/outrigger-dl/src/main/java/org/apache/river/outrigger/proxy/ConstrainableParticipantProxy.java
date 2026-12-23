@@ -62,9 +62,7 @@ public final class ConstrainableParticipantProxy extends ParticipantProxy
     }
     
     private static GetArg check(GetArg arg) throws IOException, ClassNotFoundException {
-	// Read the superclass field directly rather than constructing a plain
-	// ParticipantProxy (now abstract); super(arg) still runs its validation.
-	Object space = arg.get("space", null, TransactionParticipant.class);
+	Object space = ParticipantProxy.readSpace(arg);
 
 	/* Basic validation of space and spaceUuid, was performed by
 	 * ParticipantProxy.readObject(), we just need to verify than

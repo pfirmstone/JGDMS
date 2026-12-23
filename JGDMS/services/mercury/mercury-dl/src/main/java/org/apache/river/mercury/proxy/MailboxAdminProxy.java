@@ -75,6 +75,16 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code MailboxAdminProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static MailboxBackEnd readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, MailboxBackEnd.class);
+    }
+
+    /**
      * Creates a mailbox proxy, returning an instance
      * that implements RemoteMethodControl if the server does too.
      *
@@ -87,8 +97,8 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
         // concrete wire form (this class is abstract).
         if (!(mailbox instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableMailboxAdminProxy(mailbox, id, null);
     }
@@ -101,15 +111,11 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
 	MailboxBackEnd server = arg.get("server", null, MailboxBackEnd.class);
 	/* Verify server */
         if(server == null)
-            throw new InvalidObjectException("MailboxProxy.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.readObject failure - server field is null");
 	Uuid proxyID = arg.get("proxyID", null, Uuid.class);
 	 /* Verify proxyID */
         if(proxyID == null)
-            throw new InvalidObjectException("MailboxProxy.proxyID "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.proxyID failure - proxyID field is null");
 	return server;
     }
 
@@ -244,14 +250,12 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
 	}
 	
 	private static GetArg check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass field directly rather than constructing a plain
-	    // MailboxAdminProxy (now abstract); super(arg) still runs its checks.
-	    Object server = arg.get("server", null, MailboxBackEnd.class);
+	    Object server = MailboxAdminProxy.readServer(arg);
 	    // Verify that the server implements RemoteMethodControl
             if( !(server instanceof RemoteMethodControl) )
                 throw new InvalidObjectException
-                              ("MailboxAdminProxy.readObject failure - server "
-                               +"does not implement RemoteMethodControl");
+                              (new StringBuilder("MailboxAdminProxy.readObject failure - server does not implement ")
+                                      .append("RemoteMethodControl").toString());
 	    return arg;
 	}
 

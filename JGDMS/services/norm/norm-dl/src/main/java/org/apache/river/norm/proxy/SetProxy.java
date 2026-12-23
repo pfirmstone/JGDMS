@@ -67,6 +67,16 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
     }
 
     /**
+     * Reads {@code ourLease} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code SetProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static Lease readOurLease(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("ourLease", null, Lease.class);
+    }
+
+    /**
      * Creates a lease set proxy, returning an instance that implements
      * RemoteMethodControl if the server does.
      *
@@ -80,8 +90,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableSetProxy(server, id, lease, null);
     }
@@ -212,8 +221,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setExpirationWarningListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setExpirationWarningListener:Must pass a non-null listener");
 	}
 
 	try {
@@ -238,8 +246,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setExpirationWarningListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setExpirationWarningListener:Must pass a non-null listener");
 	}
 
 	try {
@@ -274,8 +281,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setRenewalFailureListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setRenewalFailureListener:Must pass a non-null listener");
 	}
 
 	try {
@@ -298,8 +304,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setRenewalFailureListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setRenewalFailureListener:Must pass a non-null listener");
 	}
 
 	try {
@@ -441,6 +446,24 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	}
 
 	/**
+	 * Both maps. {@code check(GetArg)} reverse-translates the stub's constraints over all ten
+	 * client methods, because {@code server2} is then built from what it returns: with
+	 * {@code methodMap1} alone the three client methods of {@code methodMap2} would be
+	 * reported, and sent, with no constraints.
+	 * <p>
+	 * A stub holds one value per server method, so a client that gave
+	 * {@code renewFor(Lease, long)} and {@code renewFor(Lease, long, long)} different
+	 * constraints has one after a decode, the longer method's (accepted 2026-12-23 rather
+	 * than let the serialized field, which the peer writes, choose the second stub's).
+	 */
+	private static final Method[] methodMap1And2;
+	static {
+	    methodMap1And2 = new Method[methodMap1.length + methodMap2.length];
+	    System.arraycopy(methodMap1, 0, methodMap1And2, 0, methodMap1.length);
+	    System.arraycopy(methodMap2, 0, methodMap1And2, methodMap1.length, methodMap2.length);
+	}
+
+	/**
 	 * The client constraints placed on this proxy or <code>null</code>.
 	 */
 	private final MethodConstraints methodConstraints;
@@ -488,13 +511,24 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	}
 	
 	ConstrainableSetProxy(GetArg arg) throws IOException, ClassNotFoundException {
-	    this(arg, check(arg), 
-		constrainServer(
-		    new AbstractProxy(arg){}.server, 
-		    arg.get("methodConstraints", null, MethodConstraints.class), 
-		    methodMap2
-		)
-	    );
+	    this(arg, check(arg));
+	}
+
+	/**
+	 * Builds {@code server2} from the constraints {@code check(GetArg)} settled on, never from
+	 * a second read of the serialized field. When the stub already carries constraints
+	 * {@code check} compares that field with nothing, and until 2026-12-23 it still decided
+	 * what {@code server2} carried: a peer could have {@code renewFor(Lease, long)} and the two
+	 * clear methods sent under constraints of its choosing while {@code getConstraints}
+	 * reported none for them (measured over DER with ClientAuthentication.YES and
+	 * Delegation.YES in the field, by
+	 * {@code ConstrainableProxyDecodeTest.secondServerStubCarriesWhatTheProxyReports}).
+	 */
+	private ConstrainableSetProxy(GetArg arg, MethodConstraints constraints)
+		throws IOException, ClassNotFoundException
+	{
+	    this(arg, constraints,
+		constrainServer(new AbstractProxy(arg){}.server, constraints, methodMap2));
 	}
 	
 	ConstrainableSetProxy(GetArg arg,
@@ -509,10 +543,8 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 
 	private static MethodConstraints check(GetArg arg)
 		throws IOException, ClassNotFoundException {
-	    // Read the superclass fields directly rather than constructing a plain
-	    // SetProxy (now abstract); super(arg) still runs AbstractProxy checks.
-	    NormServer spServer = arg.get("server", null, NormServer.class);
-	    Object spLease = arg.get("ourLease", null);
+	    NormServer spServer = AbstractProxy.readServer(arg);
+	    Object spLease = SetProxy.readOurLease(arg);
 	    if (!(spServer instanceof RemoteMethodControl)) {
 		throw new InvalidObjectException(
 		    "server does not implement RemoteMethodControl");
@@ -525,8 +557,8 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	    MethodConstraints proxyCon = null;
 	    if ((proxyCon = ((RemoteMethodControl)spServer).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
-			proxyCon, methodMap1);
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
+			proxyCon, methodMap1And2);
 	    }
 	    ConstrainableProxyUtil.verifyConsistentConstraints(
 		methodConstraints, spServer, methodMap1);

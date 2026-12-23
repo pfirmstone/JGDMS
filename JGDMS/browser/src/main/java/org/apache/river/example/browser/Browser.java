@@ -290,12 +290,10 @@ public class Browser extends JFrame implements Startable {
 					   DiscoveryManagement.class);
 		if (!(discoMan instanceof DiscoveryGroupManagement)) {
 		    throw new ConfigurationException(
-				  "discoveryManager does not " +
-				  " support DiscoveryGroupManagement");
+				  "discoveryManager does not  support DiscoveryGroupManagement");
 		} else if (!(discoMan instanceof DiscoveryLocatorManagement)) {
 		    throw new ConfigurationException(
-				  "discoveryManager does not " +
-				  " support DiscoveryLocatorManagement");
+				  "discoveryManager does not  support DiscoveryLocatorManagement");
 		}
 		this.disco = (DiscoveryGroupManagement) discoMan;
 		String[] groups = this.disco.getGroups();
@@ -538,10 +536,13 @@ public class Browser extends JFrame implements Startable {
 	return buf.toString();
     }
 
-    private void genEntries(StringBuffer buf,
+    /** A {@code null} array lists nothing: ServiceItem allows one, and a lookup can return it. */
+    static void genEntries(StringBuffer buf,
 			    Entry[] entries,
 			    boolean showNulls)
     {
+	if (entries == null)
+	    return;
 	for (int i = 0, l = entries.length; i < l; i++) {
 	    Entry ent = entries[i];
 	    if (ent == null) {
@@ -726,7 +727,7 @@ public class Browser extends JFrame implements Startable {
 	}
 	String host = loc.getHost();
 	if (loc.getPort() != Constants.discoveryPort)
-	    host += ":" + loc.getPort();
+	    host = new StringBuilder().append(host).append(':').append(loc.getPort()).toString();
 	JRadioButtonMenuItem reg =
 	    new RegistrarMenuItem(host, registrar.getServiceID());
 	reg.addActionListener(wrap(new Lookup((SafeServiceRegistrar)registrar)));
@@ -1356,11 +1357,11 @@ public class Browser extends JFrame implements Startable {
 	    for (int i = 0; i < addrs.length; i++) {
 		try {
 		    locs[i] = new ConstrainableLookupLocator(
-				    "jini://" + addrs[i], locatorConstraints);
+				    new StringBuilder("jini://").append(addrs[i]).toString(), locatorConstraints);
 		} catch (MalformedURLException e) {
 		    JOptionPane.showMessageDialog(Browser.this,
-						  "\"" + addrs[i] + "\": " +
-						  e.getMessage(),
+						  new StringBuilder("\"").append(addrs[i]).append("\": ")
+							  .append(e.getMessage()).toString(),
 						  "Bad Address",
 						  JOptionPane.ERROR_MESSAGE);
 		    return;
@@ -1550,17 +1551,16 @@ public class Browser extends JFrame implements Startable {
 	        Iterator iter = set.iterator();
 	        title = (String) iter.next();
 	    } else {
-	        title = item.service.getClass().getName();
-		title += " [";
+		StringBuilder names = new StringBuilder(item.service.getClass().getName()).append(" [");
 		for (Iterator iter = set.iterator(); iter.hasNext();) {
-		    title += (String) iter.next();
+		    names.append((String) iter.next());
 		    if (iter.hasNext())
-			title += ", ";
+			names.append(", ");
 		}
-		title += "]";
+		title = names.append(']').toString();
 	    }
 	    if(! isAccessible)
-	        title += " (Stale service)";
+	        title = new StringBuilder().append(title).append(" (Stale service)").toString();
 	    return title;
 	}
       
@@ -1752,9 +1752,9 @@ public class Browser extends JFrame implements Startable {
 	    if(command.equals("showInfo")){
 	        Class[] infs = getInterfaces(item.service.getClass());
 		String[] msg = new String[3 + infs.length];
-		msg[0] = "ServiceID: " + item.serviceID;
-		msg[1] = ("Service Instance: " +
-			  item.service.getClass().getName());
+		msg[0] = new StringBuilder("ServiceID: ").append(item.serviceID).toString();
+		msg[1] = new StringBuilder("Service Instance: ")
+			.append(item.service.getClass().getName()).toString();
 		if(infs.length == 1)
 		    msg[2] = "Implemented Interface:";
 		else

@@ -79,6 +79,16 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code FiddlerAdminProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static Fiddler readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Fiddler.class);
+    }
+
+    /**
      * Public static factory method that creates and returns an instance of
      * <code>FiddlerAdminProxy</code>. If the server associated with this proxy
      * implements <code>RemoteMethodControl</code>, then the object returned by
@@ -102,8 +112,8 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
         // concrete wire form (this class is abstract).
         if(!(server instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }//endif
         return new ConstrainableFiddlerAdminProxy(server, proxyID, null);
     }//end createAdminProxy
@@ -140,15 +150,11 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
     {
         /* Verify server */
         if(server == null) {
-            throw new InvalidObjectException("FiddlerAdminProxy.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerAdminProxy.readObject failure - server field is null");
         }//endif
         /* Verify proxyID */
         if(proxyID == null) {
-            throw new InvalidObjectException("FiddlerAdminProxy.readObject "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerAdminProxy.readObject failure - proxyID field is null");
         }//endif
 	return server;
     }
@@ -840,16 +846,13 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
         }//end constructor
 
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass field directly rather than constructing a plain
-	    // FiddlerAdminProxy (now abstract); super(arg) still runs its checks.
-	    Fiddler server = (Fiddler) arg.get("server", null);
-	    MethodConstraints methodConstraints = (MethodConstraints)
-		    arg.get("methodConstraints", null);
+	    Fiddler server = FiddlerAdminProxy.readServer(arg);
+	    MethodConstraints methodConstraints = arg.get("methodConstraints", null, MethodConstraints.class);
 	    MethodConstraints proxyCon = null;
 	    if (server instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMapArray);
 	    }
 	    /* Verify the server and its constraints */
