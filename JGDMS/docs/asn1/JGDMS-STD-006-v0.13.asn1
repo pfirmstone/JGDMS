@@ -468,13 +468,12 @@ OrderedMapField   ::= SEQUENCE (SIZE(0..maxCollection)) OF SEQUENCE { key Elemen
 -- record shape (a SEQUENCE for a record with or without serial fields, a [8]
 -- proxy record or a [7] enum leaf, never NULL; section 3.9/3.10) is
 -- class-specific and schema-digest-identified, not a single ASN.1 production.
--- CanonicalCollection
--- and OrderedCollection are CHOICEs over the three canonicalise / three
--- preserve productions already defined above (section 7.6); the Any form's
--- collection arms accept any of the six collection tokens, discriminated at
--- that inner level by each production's own outer tag (0x31 for the three
--- SET OF, 0x30 for the three SEQUENCE OF), which the EXPLICIT wrapping below
--- preserves.
+-- CanonicalCollection and OrderedCollection are CHOICEs over the three
+-- canonicalise / three preserve productions already defined above (section
+-- 7.6); the Any form's collection arms accept any of the six collection
+-- tokens, discriminated at that inner level by each production's own outer tag
+-- (0x31 for the three SET OF, 0x30 for the three SEQUENCE OF), which the
+-- EXPLICIT wrapping below preserves.
 AtomicSerialRecord ::= OCTET STRING
 
 -- CanonicalCollection / OrderedCollection arms carry their own inner context
@@ -519,8 +518,8 @@ OrderedCollection ::= CHOICE {
 -- alternative is itself a CHOICE decode error).
 --
 -- A null Any value is not an alternative of this CHOICE: it is the bare DER
--- NULL (05 00) in place of the whole AnyElement, and atomicSerialObject never
--- wraps NULL (section 3.12).
+-- NULL (05 00) in place of the whole AnyElement, and no arm ever wraps NULL
+-- (section 3.12).
 AnyElement ::= CHOICE {
     scalarBoolean        [0]  IMPLICIT BOOLEAN,
     scalarByte           [1]  IMPLICIT INTEGER,

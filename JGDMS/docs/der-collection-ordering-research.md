@@ -356,13 +356,13 @@ normative §3.8 sort by the key encoding.
   may legitimately hold duplicates; keep them. This is why the *field's declared discipline*
   (Q3), not the byte pattern, decides whether a duplicate is legal.
 
-**Nulls in collections.** DER has no bare "null element" universal form here; STD-006
-already models optional/absent element values via a `CHOICE { absent NULL, present ... }`
-(exactly the §7.7.2 `EntryFieldValue` pattern). A null element/value encodes as the `absent`
-arm's NULL TLV (`05 00`), which is a well-defined 2-byte octet string and sorts naturally
+**Nulls in collections** (corrected 2026-12-23: earlier text here gave an element the shape
+`CHOICE { absent NULL, present ... }`, which STD-006 does not use for collections). A null
+element, key or value is the DER `NULL` (`05 00`) in its place; for an `any` position STD-006
+§3.12 gives the rule. It is a well-defined 2-byte octet string and sorts naturally
 under §11.6 (it is short, sorts early). So: a `Set` containing `null`, or a `Map` with a
 `null` value, is representable and canonically ordered without special-casing. A `null`
-**key** in a Map is permitted by `HashMap` — it encodes as `absent`/NULL and sorts first;
+**key** in a Map is permitted by `HashMap` — it encodes as `NULL` and sorts first;
 only one null key can exist (keys unique), so no ambiguity. (Constructor/`check()` may still
 reject nulls per the object's contract — that is behaviour, §3.8, not a wire concern.)
 
@@ -715,8 +715,8 @@ canonicalise side):
 > compared as octet strings, the shorter encoding notionally padded at its trailing end with
 > 0x00 octets for the comparison only (padding never transmitted). A `Map` is `SEQUENCE OF
 > SEQUENCE { key, value }` ordered by this rule over the entry encodings; distinct keys have
-> distinct canonical DER encodings, so the order is total. A null element/value is carried via
-> the field's `CHOICE { absent NULL, present ... }` form (as §7.7.2) and orders naturally.
+> distinct canonical DER encodings, so the order is total. A null element/value is carried as
+> the DER `NULL` (`05 00`) in its place (STD-006 §3.12 for `any`) and orders naturally.
 >
 > This canonical order is a **pure function of the element values**. An encoder MUST NOT
 > derive collection order from `Object.hashCode()`, `System.identityHashCode()`, hash-bucket
