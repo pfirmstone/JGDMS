@@ -28,6 +28,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import net.jini.core.constraint.MethodConstraints;
+import net.jini.core.constraint.RemoteMethodControl;
+
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -216,15 +219,74 @@ public class ConstraintMapCheckReachTest {
         }
     }
 
-    static class NoMap {
-        Server server;
-
-        Object setConstraints(Object constraints) {
+    /* A pass-through proxy has no map: constraints go to the stub as given,
+       so a constraint written for a client method reaches only the server
+       method of the same name and parameters. */
+    abstract static class PassThroughBase implements RemoteMethodControl {
+        @Override
+        public RemoteMethodControl setConstraints(MethodConstraints constraints) {
             return this;
         }
 
-        void renamed() throws RemoteException {
+        @Override
+        public MethodConstraints getConstraints() {
+            return null;
+        }
+    }
+
+    static class NoMap extends PassThroughBase {
+        Server server;
+
+        public void renamed() throws RemoteException {
             server.b();
+        }
+    }
+
+    public interface ClientB {
+        void b() throws RemoteException;
+    }
+
+    static class SameName extends PassThroughBase implements ClientB {
+        Server server;
+
+        @Override
+        public void b() throws RemoteException {
+            server.b();
+        }
+    }
+
+    static class NotConstrainable {
+        Server server;
+
+        public void renamed() throws RemoteException {
+            server.b();
+        }
+    }
+
+    /* A stub held as Remote and called through a cast to an interface that is
+       not Remote, as the lib-dl AdminProxy does. */
+    public interface Plain {
+        void b() throws RemoteException;
+    }
+
+    static class ViaCast extends PassThroughBase {
+        Remote server;
+
+        public void renamed() throws RemoteException {
+            ((Plain) server).b();
+        }
+    }
+
+    static class OnAPeer {
+        static final Method[] MAP = map("a");
+        Server server;
+
+        void a() throws RemoteException {
+            server.a();
+        }
+
+        void b(Server peer) throws RemoteException {
+            peer.b();
         }
     }
 
@@ -256,6 +318,11 @@ public class ConstraintMapCheckReachTest {
     }
 
     private static List<String> failures(Class<?>... fixtures) throws IOException {
+        return result(fixtures).failures;
+    }
+
+    private static ConstraintMapCheck.Result result(Class<?>... fixtures)
+            throws IOException {
         List<byte[]> bytes = new ArrayList<byte[]>();
         for (Class<?> c : fixtures) {
             String name = c.getName();
@@ -271,7 +338,7 @@ public class ConstraintMapCheckReachTest {
             }
         }
         return ConstraintMapCheck.check(bytes,
-                ConstraintMapCheckReachTest.class.getClassLoader()).failures;
+                ConstraintMapCheckReachTest.class.getClassLoader());
     }
 
     private static List<String> unmapped(Class<?> proxy) {
@@ -328,8 +395,35 @@ public class ConstraintMapCheckReachTest {
     }
 
     @Test
-    public void knownLimitProxyWithNoMap() throws IOException {
-        assertEquals(NOTHING, failures(Healthy.class, NoMap.class));
+    public void failsOnAPassThroughProxyThatRenamesACall() throws IOException {
+        assertEquals(Arrays.asList(new StringBuilder(NoMap.class.getName())
+                .append(" has no method map and calls server methods whose name and")
+                .append(" parameters it does not expose: [b()]").toString()),
+                failures(Healthy.class, NoMap.class, PassThroughBase.class));
+    }
+
+    @Test
+    public void passesAPassThroughProxyCallingWhatItExposes() throws IOException {
+        ConstraintMapCheck.Result result = result(Healthy.class, SameName.class,
+                PassThroughBase.class);
+        assertEquals(NOTHING, result.failures);
+        assertEquals(Collections.singleton("b()"),
+                result.proxies.get(SameName.class.getName()).calls);
+    }
+
+    @Test
+    public void knownLimitStubHolderWithoutRemoteMethodControl() throws IOException {
+        assertEquals(NOTHING, failures(Healthy.class, NotConstrainable.class));
+    }
+
+    @Test
+    public void knownLimitStubCastToAnInterfaceThatIsNotRemote() throws IOException {
+        assertEquals(NOTHING, failures(Healthy.class, ViaCast.class, PassThroughBase.class));
+    }
+
+    @Test
+    public void knownFalseAlarmCallOnAnotherObjectOfTheStubType() throws IOException {
+        assertEquals(unmapped(OnAPeer.class), failures(OnAPeer.class));
     }
 
     @Test

@@ -60,9 +60,17 @@ import org.objectweb.asm.Type;
  * the bytecode.
  *
  * <ul>
- *   <li>A <i>proxy</i> is a concrete class whose superclass chain declares a map
- *       naming a method of the type of one of its {@code Remote} interface
- *       fields (its server stubs).</li>
+ *   <li>A <i>proxy</i> is a concrete class with a {@code Remote} interface field
+ *       (its server stub) that either has a method map or implements
+ *       {@code RemoteMethodControl}.</li>
+ *   <li>A proxy <i>has a map</i> when its superclass chain declares one naming a
+ *       method of a stub's type; every server call it makes must be named by
+ *       its maps.</li>
+ *   <li>A proxy with no map is a pass-through: it hands the client's constraints
+ *       to the stub as given, so a constraint written for one of its methods
+ *       reaches only the server method of the same name and parameters. Every
+ *       server call it makes must therefore have the name and parameters of a
+ *       public method of the proxy.</li>
  *   <li>Its <i>server calls</i> are the calls on those types made by the live
  *       methods of its superclass chain, of their nested classes, and of the
  *       classes those methods instantiate that hold a stub of the same type. A
@@ -73,24 +81,49 @@ import org.objectweb.asm.Type;
  *       argument declared with a {@code Remote} interface type.</li>
  * </ul>
  *
- * <p>Limits, each pinned by a test in {@code ConstraintMapCheckReachTest}
- * (measured 2026-12-23). None of these is reported:
+ * <p>Limits (measured 2026-12-23; the first four are each pinned by a test in
+ * {@code ConstraintMapCheckReachTest}). None of these is reported:
  * <ul>
+ *   <li>Only the server side of a pair is compared. A client method whose
+ *       server call is paired with a different client method, two crossed
+ *       pairs, or a wrong client side all pass, although the call then goes out
+ *       under another method's constraints or none. The same holds for a
+ *       pass-through method that calls a server method named like a different
+ *       method of the proxy. Only a test that drives the proxy can see this.</li>
  *   <li>A proxy with two stubs constrained from two maps is checked against
  *       the union of the two, so this cannot tell which stub a call goes
  *       through.</li>
- *   <li>Only the server method of a pair is compared. A client method whose
- *       server call is paired with a different client method passes, although
- *       the call then goes out under that other method's constraints.</li>
- *   <li>A class that holds a stub and has no map (a pass-through proxy) is not
- *       a proxy here, whatever its methods are named.</li>
- *   <li>A stub handed on as {@code Object}, kept in a field of a type that is
- *       not a {@code Remote} interface, or called by reflection is lost.</li>
+ *   <li>A class that holds a stub, has no map and does not implement
+ *       {@code RemoteMethodControl} is not a proxy here.</li>
+ *   <li>A call through a cast of the stub to an interface that is neither a
+ *       supertype nor a subtype of the stub field's type is not seen. The
+ *       lib-dl {@code AdminProxy} holds its stub as {@code Remote} and calls it
+ *       as {@code JoinAdmin} and {@code DestroyAdmin}, so none of its calls is
+ *       read.</li>
+ *   <li>A class that keeps its stub in a field whose type is not a
+ *       {@code Remote} interface, such as {@code Object}, has no stub here.</li>
+ *   <li>A stub handed to another class as a type that is not a {@code Remote}
+ *       interface is lost, unless the proxy builds that class and it keeps the
+ *       stub in a field of the stub's type.</li>
+ *   <li>Nothing checks that {@code setConstraints} puts anything on the
+ *       stub.</li>
+ *   <li>Calls made by reflection are not seen.</li>
+ *   <li>A map is read only from a {@code static Method[]} field; one held in a
+ *       {@code List} or built on demand is not, and its proxy is then judged as
+ *       a pass-through.</li>
+ *   <li>A helper the proxy does not build is read only in the methods that are
+ *       handed the stub.</li>
+ *   <li>Only the classes given to the check are read; which directories those
+ *       are is the script's choice.</li>
  * </ul>
  *
+ * <p>One false alarm: a call on some other object of a stub's type, such as a
+ * peer passed as a parameter, is counted as a server call, because which object
+ * receives a call is not followed.
+ *
  * <p>Also a failure, so that the check cannot pass by seeing nothing: no proxy
- * found, a proxy with no server call, or a map naming a {@code Remote} method
- * that belongs to no proxy.
+ * with a map found, such a proxy with no server call, or a map naming a
+ * {@code Remote} method that belongs to no proxy.
  */
 public final class ConstraintMapCheck {
 
@@ -132,14 +165,19 @@ public final class ConstraintMapCheck {
         final Map<String, MethodInfo> methods = new LinkedHashMap<String, MethodInfo>();
     }
 
-    /** What one proxy calls, and what of that its maps do not name. */
+    /**
+     * What one proxy calls, and what of that its maps do not name or, for a
+     * pass-through, it does not expose.
+     */
     static final class Proxy {
         final String name;
+        final boolean passThrough;
         final Set<String> calls = new TreeSet<String>();
         final Set<String> unmapped = new TreeSet<String>();
 
-        Proxy(String name) {
+        Proxy(String name, boolean passThrough) {
             this.name = name;
+            this.passThrough = passThrough;
         }
     }
 
@@ -165,9 +203,12 @@ public final class ConstraintMapCheck {
         }
         Result result = check(classes, ConstraintMapCheck.class.getClassLoader());
         int calls = 0;
+        int passThrough = 0;
         for (Proxy proxy : result.proxies.values()) {
             calls += proxy.calls.size();
+            passThrough += proxy.passThrough ? 1 : 0;
             StringBuilder sb = new StringBuilder("proxy ").append(proxy.name)
+                    .append(proxy.passThrough ? " (no map)" : "")
                     .append(" calls=").append(proxy.calls.size());
             if (!proxy.unmapped.isEmpty()) {
                 sb.append(" UNMAPPED=").append(proxy.unmapped);
@@ -178,7 +219,8 @@ public final class ConstraintMapCheck {
             System.out.println(new StringBuilder("FAIL: ").append(failure).toString());
         }
         System.out.println(new StringBuilder("constraint maps: proxies=")
-                .append(result.proxies.size()).append(" server calls=").append(calls)
+                .append(result.proxies.size()).append(" (no map ").append(passThrough)
+                .append(") server calls=").append(calls)
                 .append(" failures=").append(result.failures.size()).toString());
         System.exit(result.failures.isEmpty() ? 0 : 1);
     }
@@ -197,6 +239,7 @@ public final class ConstraintMapCheck {
 
         Map<String, Set<Class<?>>> stubTypes = new LinkedHashMap<String, Set<Class<?>>>();
         Map<String, Set<String>> mapped = new LinkedHashMap<String, Set<String>>();
+        Map<String, Set<String>> exposed = new LinkedHashMap<String, Set<String>>();
         Set<String> mapFields = new TreeSet<String>();
         Set<String> proxyMapFields = new HashSet<String>();
         for (ClassInfo info : classes.values()) {
@@ -234,25 +277,37 @@ public final class ConstraintMapCheck {
                 stubTypes.put(info.name, stubs);
                 mapped.put(info.name, names);
                 proxyMapFields.addAll(used);
+            } else if (!stubs.isEmpty() && isMethodControl(c)) {
+                Set<String> own = new HashSet<String>();
+                for (Method m : c.getMethods()) {
+                    own.add(signature(m));
+                }
+                stubTypes.put(info.name, stubs);
+                exposed.put(info.name, own);
             }
         }
 
-        for (String name : mapped.keySet()) {
-            Proxy proxy = new Proxy(name);
+        for (String name : stubTypes.keySet()) {
+            boolean passThrough = exposed.containsKey(name);
+            Proxy proxy = new Proxy(name, passThrough);
             serverCalls(proxy, classes, stubTypes, loader, result);
+            Set<String> allowed = passThrough ? exposed.get(name) : mapped.get(name);
             for (String call : proxy.calls) {
-                if (!mapped.get(name).contains(call)) {
+                if (!allowed.contains(call)) {
                     proxy.unmapped.add(call);
                 }
             }
             result.proxies.put(name, proxy);
-            if (proxy.calls.isEmpty()) {
+            if (!passThrough && proxy.calls.isEmpty()) {
                 result.failures.add(new StringBuilder(name)
                         .append(" has a method map and no server call was found").toString());
             }
             if (!proxy.unmapped.isEmpty()) {
                 result.failures.add(new StringBuilder(name)
-                        .append(" calls server methods that no method map names: ")
+                        .append(passThrough
+                                ? " has no method map and calls server methods whose name and"
+                                        + " parameters it does not expose: "
+                                : " calls server methods that no method map names: ")
                         .append(proxy.unmapped).toString());
             }
         }
@@ -452,6 +507,19 @@ public final class ConstraintMapCheck {
             }
         }
         return null;
+    }
+
+    /** Whether constraints can be set on instances of a class. */
+    private static boolean isMethodControl(Class<?> c) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            for (Class<?> itf : k.getInterfaces()) {
+                if ("net.jini.core.constraint.RemoteMethodControl".equals(itf.getName())
+                        || isMethodControl(itf)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean extendsAny(Map<String, ClassInfo> classes, String name,

@@ -52,6 +52,13 @@
             <version>${junit.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- RemoteMethodControl, implemented by the check's pass-through fixtures. -->
+        <dependency>
+            <groupId>au.net.zeus.jgdms</groupId>
+            <artifactId>jgdms-platform</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
