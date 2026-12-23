@@ -975,10 +975,10 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * the {@code IOException} as the cause (Fable review, round 4).
      *
      * <p>A jar of the class path that could not be opened when first needed is
-     * dropped for the life of the loader.  JGDMS's loader reports that: every
-     * later "no such class" from it carries the failure as its cause, so it
-     * fails the analysis here; a jar that does not exist is an ordinary
-     * absence.  Not solved: the JDK's own loaders
+     * dropped for the life of the loader, one that a jar's index names included.
+     * JGDMS's loader reports that: every later "no such class" from it carries
+     * the failure as its cause, so it fails the analysis here; a jar that does
+     * not exist is an ordinary absence.  Not solved: the JDK's own loaders
      * ({@code URLClassPath.getLoader}) report nothing, and every type in such a
      * jar reads as absent from then on.
      *

@@ -58,7 +58,9 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -171,13 +173,25 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
     /**
      * Why an element of the search path could not be opened, or {@code null}
      * while every element tried so far either opened or is not there.  The
-     * element is not tried again, so from then on a class it holds cannot be
+     * element is not tried again (nor is a jar that an index names, see
+     * {@link #failedJars}), so from then on a class it holds cannot be
      * told from a class that does not exist, except by this cause.  An element
      * whose opening was refused or failed in another way is remembered here
      * too, and so is a jar whose {@code Class-Path} or index could not be read:
      * the jars it names are not searched.
      */
     private volatile IOException unopenedElement;
+
+    /**
+     * The jars whose opening failed, as the search path or an index names
+     * them; a jar that is simply not there is not listed.  A jar of the search
+     * path leaves the search list when it is first tried, so it is never tried
+     * again; a jar that an index names is looked up here for the same effect.
+     * {@link #unopenedElement} is set before a jar is added, so a lookup that
+     * skips it has its cause to give.
+     */
+    private final Set<String> failedJars =
+            Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
     private final List<URL> originalUrls; // Copy on Write
 
@@ -692,6 +706,10 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 URLHandler sub = subHandlers.get(key);
                 if (sub != null) {
                     return sub;
+                }
+                // A jar whose opening failed is not tried again (see failedJars).
+                if (loader.failedJars.contains(url.toExternalForm())) {
+                    return null;
                 }
                 String protocol = url.getProtocol();
                 if (protocol.equals("jar")) { //$NON-NLS-1$
@@ -1573,16 +1591,27 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         return null;
     }
 
-    /** Remembers why a jar of the search path could not be opened, unless it is simply not there. */
+    /**
+     * Remembers why a jar of the search path, or one an index names, could not
+     * be opened, unless it is simply not there.  One warning for each jar.
+     * <p>
+     * A jar that is not there is not remembered: it stays an ordinary absence.
+     * A jar of the search path has left the search list by now and is not
+     * asked for again; one that an index names is tried again at the next
+     * lookup, as before, so a jar that appears later is still found.
+     */
     private void couldNotOpen(URL url, URL jarURL, IOException e) {
         // Java throws FileNotFoundException for a file that is there and will
         // not open (held by another process, no permission), so for a jar in
         // the file system the file itself is asked (Opus review 2026-12-23;
         // measured on Windows, RFC3986URLClassLoaderLookupTest).
         if (!meansNotThere(e) || isFileThatIsThere(jarURL)) {
-            logger.log(Level.WARNING, "A jar of the search path cannot be opened and is not searched again: {0}: {1}",
-                    new Object[]{url, e});
             unopenedElement = e;
+            if (failedJars.add(url.toExternalForm())) {
+                logger.log(Level.WARNING,
+                        "A jar of the search path cannot be opened and is not searched again: {0}: {1}",
+                        new Object[]{url, e});
+            }
         }
     }
 
@@ -1611,9 +1640,11 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
      * 2026-12-23; measured, RFC3986URLClassLoaderLookupTest).
      */
     private RuntimeException failedToOpen(URL url, RuntimeException e) {
-        logger.log(Level.WARNING, "Opening a jar of the search path failed: {0}: {1}", new Object[]{url, e});
         unopenedElement = new IOException(new StringBuilder("A jar of the search path could not be opened: ")
                 .append(url).toString(), e);
+        if (failedJars.add(url.toExternalForm())) {
+            logger.log(Level.WARNING, "Opening a jar of the search path failed: {0}: {1}", new Object[]{url, e});
+        }
         return e;
     }
 

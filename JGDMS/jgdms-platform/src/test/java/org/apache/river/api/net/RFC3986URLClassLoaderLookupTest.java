@@ -37,13 +37,21 @@ import java.nio.file.OpenOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.Permission;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.apache.river.api.security.ForkedJvm;
@@ -272,12 +280,16 @@ public class RFC3986URLClassLoaderLookupTest {
      * {@link Present} to each of {@code jars} in turn.
      */
     private static File indexJar(File dir, String... jars) throws IOException {
+        return indexJarNamed(dir, "indexed.jar", jars);
+    }
+
+    private static File indexJarNamed(File dir, String name, String... jars) throws IOException {
         String pkg = ENTRY.substring(0, ENTRY.lastIndexOf('/'));
         StringBuilder index = new StringBuilder("JarIndex-Version: 1.0\n\n");
         for (String jar : jars) {
             index.append(jar).append('\n').append(pkg).append("\n\n");
         }
-        File file = new File(dir, "indexed.jar");
+        File file = new File(dir, name);
         file.deleteOnExit();
         try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(file.toPath()))) {
             out.putNextEntry(new JarEntry("META-INF/INDEX.LIST"));
@@ -285,6 +297,108 @@ public class RFC3986URLClassLoaderLookupTest {
             out.closeEntry();
         }
         return file;
+    }
+
+    /** A name in the package the index sends on, which no jar holds. */
+    private static final String ABSENT = new StringBuilder(
+            PRESENT.substring(0, PRESENT.lastIndexOf('.'))).append(".NoSuchClass").toString();
+
+    /**
+     * A jar that an index names and that will not open is treated as one of the
+     * search path: not tried again, so the jar stays unread after it is free,
+     * every later lookup is given the failure, and there is one warning however
+     * many lookups and index jars name it, the search path naming it as well.
+     */
+    @Test
+    public void aJarOfTheIndexThatWillNotOpenIsNotTriedAgain() throws Exception {
+        File dir = directory();
+        File held = jar(dir, "held.jar", null);
+        URL[] path = {
+            indexJarNamed(dir, "first.jar", "held.jar").toURI().toURL(),
+            indexJarNamed(dir, "second.jar", "held.jar").toURI().toURL(),
+            held.toURI().toURL() };
+        final AtomicInteger warnings = new AtomicInteger();
+        Handler counter = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getMessage().contains("cannot be opened")) {
+                    warnings.incrementAndGet();
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Logger log = Logger.getLogger(RFC3986URLClassLoader.class.getName());
+        log.addHandler(counter);
+        try (final RFC3986URLClassLoader loader = new RFC3986URLClassLoader(path, null)) {
+            try (Closeable closed = closedToReaders(held)) {
+                Assume.assumeFalse("the jar can still be opened here", opens(held));
+                final Queue<Object> outcomes = new ConcurrentLinkedQueue<Object>();
+                Thread[] threads = new Thread[8];
+                for (int i = 0; i < threads.length; i++) {
+                    threads[i] = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                outcomes.add(loader.loadClass(PRESENT));
+                            } catch (ClassNotFoundException expected) {
+                                outcomes.add(String.valueOf(expected.getCause() instanceof IOException));
+                            }
+                        }
+                    });
+                }
+                for (Thread thread : threads) {
+                    thread.start();
+                }
+                for (Thread thread : threads) {
+                    thread.join();
+                }
+                assertEquals(Collections.nCopies(threads.length, "true"), new ArrayList<Object>(outcomes));
+            }
+            assertTrue("control: the jar is free again", opens(held));
+            assertTrue("still not read", causeOfNotFound(loader, PRESENT) instanceof IOException);
+            assertTrue("and every absence after it says why",
+                    causeOfNotFound(loader, ABSENT) instanceof IOException);
+            assertEquals("one warning for the jar", 1, warnings.get());
+            try (RFC3986URLClassLoader another = new RFC3986URLClassLoader(path, null)) {
+                assertEquals("control: a new loader reads it", PRESENT, another.loadClass(PRESENT).getName());
+            }
+            loader.close();
+            assertTrue("after close too", causeOfNotFound(loader, ABSENT) instanceof IOException);
+        } finally {
+            log.removeHandler(counter);
+        }
+    }
+
+    /**
+     * A jar that an index names and that is not there is an ordinary absence,
+     * and is not remembered: one that appears later is found.
+     */
+    @Test
+    public void aJarOfTheIndexThatIsNotThereIsAskedForAgain() throws Exception {
+        File dir = directory();
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ indexJar(dir, "later.jar").toURI().toURL() }, null)) {
+            assertNull(causeOfNotFound(loader, PRESENT));
+            jar(dir, "later.jar", null);
+            assertEquals(PRESENT, loader.loadClass(PRESENT).getName());
+        }
+    }
+
+    /** The refusal of {@link #aJarTheLoaderMayNotOpenIsReportedAsTheCauseAfterwards} for a jar an index names. */
+    @Test
+    public void aJarOfTheIndexTheLoaderMayNotOpenIsNotTriedAgain() throws Exception {
+        File dir = directory();
+        jar(dir, "refused.jar", null);
+        String output = ForkedJvm.run(RefusedChild.class.getName(),
+                indexJar(dir, "refused.jar").getPath());
+        assertTrue(output, output.contains("OK the refusal is the cause of the later lookup"));
     }
 
     /** A jar that opens and lists {@link Present}, whose data cannot be inflated. */
@@ -416,7 +530,7 @@ public class RFC3986URLClassLoaderLookupTest {
             });
             RFC3986URLClassLoader loader = new RFC3986URLClassLoader(new URL[]{ url }, null);
             try {
-                loader.loadClass("p.NoSuchClass");
+                loader.loadClass(ABSENT);
                 System.out.println("FAIL a class nobody has was found");
                 System.exit(1);
             } catch (SecurityException first) {
@@ -426,7 +540,7 @@ public class RFC3986URLClassLoaderLookupTest {
                 System.exit(1);
             }
             try {
-                loader.loadClass("p.NoSuchClass2");
+                loader.loadClass(new StringBuilder(ABSENT).append('2').toString());
                 System.out.println("FAIL a class nobody has was found");
                 System.exit(1);
             } catch (ClassNotFoundException later) {
