@@ -40,6 +40,10 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
 /**
  * RegistrarProxy subclass that supports constraints.
  *
+ * <p>This class is downloaded code, so a change to its method maps takes effect
+ * only where the client loads a reggie-dl that contains it: a client that loads
+ * it from the codebase of an older registrar runs the older maps.
+ *
  * @author Sun Microsystems, Inc.
  *
  */
