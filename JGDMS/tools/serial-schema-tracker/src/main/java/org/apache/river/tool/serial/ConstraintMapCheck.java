@@ -1,0 +1,550 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package org.apache.river.tool.serial;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.rmi.Remote;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+/**
+ * Fails when a constrainable proxy calls a server method that none of its
+ * client-to-server method maps names. Such a call leaves the client with no
+ * client constraints, while the proxy's {@code getConstraints} still reports
+ * them.
+ *
+ * <p>Nothing here is a list kept by hand: the maps are the {@code static
+ * Method[]} fields as the classes initialise them, and the calls are read from
+ * the bytecode.
+ *
+ * <ul>
+ *   <li>A <i>proxy</i> is a concrete class whose superclass chain declares a map
+ *       naming a method of the type of one of its {@code Remote} interface
+ *       fields (its server stubs).</li>
+ *   <li>Its <i>server calls</i> are the calls on those types made by the live
+ *       methods of its superclass chain, of their nested classes, and of the
+ *       classes those methods instantiate that hold a stub of the same type. A
+ *       method overridden further down the chain is not live unless it is
+ *       invoked with {@code super}.</li>
+ * </ul>
+ *
+ * <p>Limit: a proxy with two stubs constrained from two maps is checked against
+ * the union of the two, so this cannot tell which stub a call goes through.
+ *
+ * <p>Also a failure, so that the check cannot pass by seeing nothing: no proxy
+ * found, a proxy with no server call, or a map naming a {@code Remote} method
+ * that belongs to no proxy.
+ */
+public final class ConstraintMapCheck {
+
+    private ConstraintMapCheck() {
+    }
+
+    /** One call instruction. */
+    private static final class Call {
+        final String owner;
+        final String name;
+        final String desc;
+        final boolean special;
+
+        Call(String owner, String name, String desc, boolean special) {
+            this.owner = owner;
+            this.name = name;
+            this.desc = desc;
+            this.special = special;
+        }
+    }
+
+    private static final class MethodInfo {
+        final String sig;
+        final int access;
+        final List<Call> calls = new ArrayList<Call>();
+        final List<String> news = new ArrayList<String>();
+
+        MethodInfo(String sig, int access) {
+            this.sig = sig;
+            this.access = access;
+        }
+    }
+
+    private static final class ClassInfo {
+        String name;
+        String superName;
+        int access;
+        final Map<String, MethodInfo> methods = new LinkedHashMap<String, MethodInfo>();
+    }
+
+    /** What one proxy calls, and what of that its maps do not name. */
+    static final class Proxy {
+        final String name;
+        final Set<String> calls = new TreeSet<String>();
+        final Set<String> unmapped = new TreeSet<String>();
+
+        Proxy(String name) {
+            this.name = name;
+        }
+    }
+
+    static final class Result {
+        final Map<String, Proxy> proxies = new TreeMap<String, Proxy>();
+        final List<String> failures = new ArrayList<String>();
+    }
+
+    public static void main(String[] args) throws IOException {
+        List<byte[]> classes = new ArrayList<byte[]>();
+        for (int i = 0; i < args.length; i++) {
+            if (!"--scan".equals(args[i]) || i + 1 == args.length) {
+                throw new IllegalArgumentException("usage: --scan <classes dir> ...");
+            }
+            try (Stream<Path> files = Files.walk(Paths.get(args[++i]))) {
+                for (Path p : (Iterable<Path>) files::iterator) {
+                    String file = p.getFileName().toString();
+                    if (file.endsWith(".class") && !"module-info.class".equals(file)) {
+                        classes.add(Files.readAllBytes(p));
+                    }
+                }
+            }
+        }
+        Result result = check(classes, ConstraintMapCheck.class.getClassLoader());
+        int calls = 0;
+        for (Proxy proxy : result.proxies.values()) {
+            calls += proxy.calls.size();
+            StringBuilder sb = new StringBuilder("proxy ").append(proxy.name)
+                    .append(" calls=").append(proxy.calls.size());
+            if (!proxy.unmapped.isEmpty()) {
+                sb.append(" UNMAPPED=").append(proxy.unmapped);
+            }
+            System.out.println(sb.toString());
+        }
+        for (String failure : result.failures) {
+            System.out.println(new StringBuilder("FAIL: ").append(failure).toString());
+        }
+        System.out.println(new StringBuilder("constraint maps: proxies=")
+                .append(result.proxies.size()).append(" server calls=").append(calls)
+                .append(" failures=").append(result.failures.size()).toString());
+        System.exit(result.failures.isEmpty() ? 0 : 1);
+    }
+
+    /**
+     * Checks the given classes; every class they refer to must be loadable
+     * through {@code loader}.
+     */
+    static Result check(List<byte[]> classFiles, ClassLoader loader) throws IOException {
+        Map<String, ClassInfo> classes = new TreeMap<String, ClassInfo>();
+        for (byte[] bytes : classFiles) {
+            ClassInfo info = read(bytes);
+            classes.put(info.name, info);
+        }
+        Result result = new Result();
+
+        Map<String, Set<Class<?>>> stubTypes = new LinkedHashMap<String, Set<Class<?>>>();
+        Map<String, Set<String>> mapped = new LinkedHashMap<String, Set<String>>();
+        Set<String> mapFields = new TreeSet<String>();
+        Set<String> proxyMapFields = new HashSet<String>();
+        for (ClassInfo info : classes.values()) {
+            Class<?> c = load(info.name, loader, result);
+            if (c == null) {
+                continue;
+            }
+            for (Field f : mapFields(c)) {
+                if (namesRemoteMethod(read(f, result))) {
+                    mapFields.add(fieldName(f));
+                }
+            }
+            if (c.isInterface() || Modifier.isAbstract(c.getModifiers())) {
+                continue;
+            }
+            Set<Class<?>> stubs = stubTypes(c);
+            Set<String> names = new HashSet<String>();
+            Set<String> used = new HashSet<String>();
+            for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+                if (!classes.containsKey(k.getName())) {
+                    continue;
+                }
+                for (Field f : mapFields(k)) {
+                    used.add(fieldName(f));
+                    Method[] map = read(f, result);
+                    if (translatesTo(map, stubs)) {
+                        // Constraints are matched by name and parameter types.
+                        for (int i = 1; i < map.length; i += 2) {
+                            names.add(signature(map[i]));
+                        }
+                    }
+                }
+            }
+            if (!names.isEmpty()) {
+                stubTypes.put(info.name, stubs);
+                mapped.put(info.name, names);
+                proxyMapFields.addAll(used);
+            }
+        }
+
+        for (String name : mapped.keySet()) {
+            Proxy proxy = new Proxy(name);
+            serverCalls(proxy, classes, stubTypes, loader, result);
+            for (String call : proxy.calls) {
+                if (!mapped.get(name).contains(call)) {
+                    proxy.unmapped.add(call);
+                }
+            }
+            result.proxies.put(name, proxy);
+            if (proxy.calls.isEmpty()) {
+                result.failures.add(new StringBuilder(name)
+                        .append(" has a method map and no server call was found").toString());
+            }
+            if (!proxy.unmapped.isEmpty()) {
+                result.failures.add(new StringBuilder(name)
+                        .append(" calls server methods that no method map names: ")
+                        .append(proxy.unmapped).toString());
+            }
+        }
+        for (String field : mapFields) {
+            if (!proxyMapFields.contains(field)) {
+                result.failures.add(new StringBuilder("method map ").append(field)
+                        .append(" belongs to no proxy this check can see").toString());
+            }
+        }
+        if (mapped.isEmpty()) {
+            result.failures.add("no constrainable proxy found: nothing was checked");
+        }
+        return result;
+    }
+
+    /** Collects the server calls of one proxy. */
+    private static void serverCalls(Proxy proxy, Map<String, ClassInfo> classes,
+            Map<String, Set<Class<?>>> stubTypes, ClassLoader loader, Result result) {
+        Set<Class<?>> stubs = stubTypes.get(proxy.name);
+        Set<String> family = new HashSet<String>();
+        for (ClassInfo k = classes.get(proxy.name); k != null; k = classes.get(k.superName)) {
+            Class<?> c = load(k.name, loader, result);
+            if (c != null && declaresAny(c, stubs)) {
+                family.add(k.name);
+            }
+        }
+        Set<String> seen = new LinkedHashSet<String>();
+        Deque<String> todo = new ArrayDeque<String>();
+        todo.add(proxy.name);
+        while (!todo.isEmpty()) {
+            String root = todo.remove();
+            if (!seen.add(root)) {
+                continue;
+            }
+            List<ClassInfo> chain = new ArrayList<ClassInfo>();
+            for (ClassInfo k = classes.get(root); k != null; k = classes.get(k.superName)) {
+                chain.add(k);
+            }
+            List<MethodInfo> live = liveMethods(chain);
+            for (ClassInfo k : chain) {
+                String prefix = new StringBuilder(k.name).append('$').toString();
+                for (ClassInfo nested : classes.values()) {
+                    // A nested proxy is checked on its own.
+                    if (nested.name.startsWith(prefix) && !stubTypes.containsKey(nested.name)) {
+                        live.addAll(nested.methods.values());
+                    }
+                }
+            }
+            for (MethodInfo m : live) {
+                for (Call call : m.calls) {
+                    String server = serverCall(call, stubs, loader, result);
+                    if (server != null) {
+                        proxy.calls.add(server);
+                    }
+                }
+                for (String created : m.news) {
+                    // A subclass of the proxy's own base, such as a validator
+                    // built in a deserialization check, is not a helper of it.
+                    if (classes.containsKey(created) && !stubTypes.containsKey(created)
+                            && !extendsAny(classes, created, family)) {
+                        Class<?> c = load(created, loader, result);
+                        if (c != null && holdsAny(c, stubs)) {
+                            todo.add(created);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean extendsAny(Map<String, ClassInfo> classes, String name,
+            Set<String> bases) {
+        for (ClassInfo k = classes.get(name); k != null; k = classes.get(k.superName)) {
+            if (bases.contains(k.name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean declaresAny(Class<?> c, Set<Class<?>> stubs) {
+        for (Field f : c.getDeclaredFields()) {
+            if (!Modifier.isStatic(f.getModifiers()) && stubs.contains(f.getType())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The methods of a superclass chain (most derived first) that can run on
+     * an instance of its first class.
+     */
+    private static List<MethodInfo> liveMethods(List<ClassInfo> chain) {
+        List<MethodInfo> live = new ArrayList<MethodInfo>();
+        Map<String, MethodInfo> overridden = new LinkedHashMap<String, MethodInfo>();
+        Set<String> declared = new HashSet<String>();
+        for (ClassInfo k : chain) {
+            for (MethodInfo m : k.methods.values()) {
+                boolean virtual = (m.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0
+                        && m.sig.charAt(0) != '<';
+                if (virtual && !declared.add(m.sig)) {
+                    overridden.put(new StringBuilder(k.name).append(' ').append(m.sig).toString(), m);
+                } else {
+                    live.add(m);
+                }
+            }
+        }
+        for (int i = 0; i < live.size(); i++) {
+            for (Call call : live.get(i).calls) {
+                if (!call.special) {
+                    continue;
+                }
+                // invokespecial may name a class above the one that declares it.
+                boolean at = false;
+                for (ClassInfo k : chain) {
+                    at |= k.name.equals(call.owner);
+                    if (at) {
+                        MethodInfo m = overridden.remove(new StringBuilder(k.name).append(' ')
+                                .append(call.name).append(call.desc).toString());
+                        if (m != null) {
+                            live.add(m);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return live;
+    }
+
+    /** The signature of the server method a call reaches, or null if it reaches none. */
+    private static String serverCall(Call call, Set<Class<?>> stubs, ClassLoader loader,
+            Result result) {
+        if (call.special) {
+            return null;
+        }
+        Class<?> owner = load(call.owner, loader, result);
+        if (owner == null || !owner.isInterface()) {
+            return null;
+        }
+        String wanted = new StringBuilder(call.name).append(call.desc).toString();
+        for (Class<?> stub : stubs) {
+            if (!owner.isAssignableFrom(stub) && !stub.isAssignableFrom(owner)) {
+                continue;
+            }
+            for (Method m : stub.getMethods()) {
+                // Constraint and trust methods are answered by the stub itself.
+                String declaring = m.getDeclaringClass().getName();
+                if (!"net.jini.core.constraint.RemoteMethodControl".equals(declaring)
+                        && !"net.jini.security.proxytrust.TrustEquivalence".equals(declaring)
+                        && wanted.equals(new StringBuilder(m.getName())
+                                .append(Type.getMethodDescriptor(m)).toString())) {
+                    return signature(m);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String signature(Method m) {
+        StringBuilder sb = new StringBuilder(m.getName()).append('(');
+        Class<?>[] types = m.getParameterTypes();
+        for (int i = 0; i < types.length; i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(types[i].getTypeName());
+        }
+        return sb.append(')').toString();
+    }
+
+    private static List<Field> mapFields(Class<?> c) {
+        List<Field> fields = new ArrayList<Field>();
+        for (Field f : c.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers()) && f.getType() == Method[].class) {
+                fields.add(f);
+            }
+        }
+        return fields;
+    }
+
+    private static String fieldName(Field f) {
+        return new StringBuilder(f.getDeclaringClass().getName()).append('.')
+                .append(f.getName()).toString();
+    }
+
+    private static Method[] read(Field f, Result result) {
+        try {
+            f.setAccessible(true);
+            Method[] map = (Method[]) f.get(null);
+            return map == null ? new Method[0] : map;
+        } catch (IllegalAccessException | LinkageError e) {
+            result.failures.add(new StringBuilder("cannot read ").append(fieldName(f))
+                    .append(": ").append(e).toString());
+            return new Method[0];
+        }
+    }
+
+    /**
+     * Whether a map leads to one of these stubs. A map between two client
+     * interfaces, as used to compare leases, does not.
+     */
+    private static boolean translatesTo(Method[] map, Set<Class<?>> stubs) {
+        for (int i = 1; i < map.length; i += 2) {
+            for (Class<?> stub : stubs) {
+                if (map[i].getDeclaringClass().isAssignableFrom(stub)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean namesRemoteMethod(Method[] map) {
+        for (int i = 1; i < map.length; i += 2) {
+            if (Remote.class.isAssignableFrom(map[i].getDeclaringClass())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<Class<?>> stubTypes(Class<?> c) {
+        Set<Class<?>> types = new LinkedHashSet<Class<?>>();
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            for (Field f : k.getDeclaredFields()) {
+                Class<?> type = f.getType();
+                if (!Modifier.isStatic(f.getModifiers()) && type.isInterface()
+                        && Remote.class.isAssignableFrom(type)) {
+                    types.add(type);
+                }
+            }
+        }
+        return types;
+    }
+
+    private static boolean holdsAny(Class<?> c, Set<Class<?>> stubs) {
+        for (Class<?> type : stubTypes(c)) {
+            if (stubs.contains(type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Class<?> load(String name, ClassLoader loader, Result result) {
+        try {
+            Class<?> c = Class.forName(name, false, loader);
+            c.getDeclaredFields();
+            return c;
+        } catch (ClassNotFoundException | LinkageError e) {
+            String failure = new StringBuilder("cannot load ").append(name)
+                    .append(": ").append(e).toString();
+            if (!result.failures.contains(failure)) {
+                result.failures.add(failure);
+            }
+            return null;
+        }
+    }
+
+    private static ClassInfo read(byte[] bytes) {
+        final ClassInfo info = new ClassInfo();
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public void visit(int version, int access, String name, String signature,
+                    String superName, String[] interfaces) {
+                info.name = name.replace('/', '.');
+                info.superName = superName == null ? null : superName.replace('/', '.');
+                info.access = access;
+            }
+
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String desc,
+                    String signature, String[] exceptions) {
+                final MethodInfo m = new MethodInfo(
+                        new StringBuilder(name).append(desc).toString(), access);
+                info.methods.put(m.sig, m);
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String name,
+                            String desc, boolean itf) {
+                        if (owner.charAt(0) != '[') {
+                            m.calls.add(new Call(owner.replace('/', '.'), name, desc,
+                                    opcode == Opcodes.INVOKESPECIAL));
+                        }
+                    }
+
+                    @Override
+                    public void visitInvokeDynamicInsn(String name, String desc,
+                            Handle bsm, Object... args) {
+                        // Method references, such as server::getLocator.
+                        for (Object arg : args) {
+                            if (arg instanceof Handle) {
+                                Handle h = (Handle) arg;
+                                m.calls.add(new Call(h.getOwner().replace('/', '.'),
+                                        h.getName(), h.getDesc(),
+                                        h.getTag() == Opcodes.H_INVOKESPECIAL));
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void visitTypeInsn(int opcode, String type) {
+                        if (opcode == Opcodes.NEW) {
+                            m.news.add(type.replace('/', '.'));
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return info;
+    }
+}

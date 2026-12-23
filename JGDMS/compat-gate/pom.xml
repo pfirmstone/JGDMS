@@ -30,8 +30,9 @@
 
     <name>Module :: Compatibility Gate</name>
     <description>
-        Binds the repo's two existing compatibility gates (check-api-compat.sh,
-        check-serial-schema.sh) to the Maven verify phase. See
+        Binds the repo's whole-reactor gates (check-api-compat.sh,
+        check-serial-schema.sh, check-constraint-maps.sh) to the Maven verify
+        phase. See
         docs/SOW-Compat-Gate-CI-Enforcement.md (tasks T2/T3). This module has no
         sources of its own: it exists (a) to give the gate executions a place to
         bind that runs strictly after every other reactor module (it is declared
@@ -183,6 +184,21 @@
                             <executable>${jgdms.bash}</executable>
                             <arguments>
                                 <argument>${maven.multiModuleProjectDirectory}/check-serial-schema.sh</argument>
+                            </arguments>
+                            <workingDirectory>${maven.multiModuleProjectDirectory}</workingDirectory>
+                        </configuration>
+                    </execution>
+                    <!-- Every server call of a constrainable proxy is named by its method maps. -->
+                    <execution>
+                        <id>constraint-map-gate</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>${jgdms.bash}</executable>
+                            <arguments>
+                                <argument>${maven.multiModuleProjectDirectory}/check-constraint-maps.sh</argument>
                             </arguments>
                             <workingDirectory>${maven.multiModuleProjectDirectory}</workingDirectory>
                         </configuration>
