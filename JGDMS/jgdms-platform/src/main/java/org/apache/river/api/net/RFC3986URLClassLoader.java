@@ -172,7 +172,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
      * Why an element of the search path could not be opened, or {@code null}
      * while every element tried so far either opened or is not there.  The
      * element is not tried again, so from then on a class it holds cannot be
-     * told from a class that does not exist, except by this cause.
+     * told from a class that does not exist, except by this cause.  An element
+     * whose opening was refused or failed in another way is remembered here too.
      */
     private volatile IOException unopenedElement;
 
@@ -722,6 +723,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 return jarH;
             } catch (IOException e) {
                 loader.couldNotOpen(url, jarURL, e);
+            } catch (RuntimeException e) {
+                throw loader.failedToOpen(url, e);
             }
             return null;
         }
@@ -1554,6 +1557,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             return jarH;
         } catch (IOException e) {
             couldNotOpen(url, jarURL, e);
+        } catch (RuntimeException e) {
+            throw failedToOpen(url, e);
         }
         return null;
     }
@@ -1569,6 +1574,22 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     new Object[]{url, e});
             unopenedElement = e;
         }
+    }
+
+    /**
+     * Remembers that opening a jar of the search path ended in a
+     * {@code RuntimeException}, a {@code SecurityException} when the loader
+     * may not read the file, and returns it to be thrown on.  The lookup that
+     * met it is given it, as before.  The jar has left the search list by
+     * then, so the lookups after it found nothing in it and said nothing: a
+     * class it holds read as a class that does not exist (Fable review round 6,
+     * 2026-12-23; measured, RFC3986URLClassLoaderLookupTest).
+     */
+    private RuntimeException failedToOpen(URL url, RuntimeException e) {
+        logger.log(Level.WARNING, "Opening a jar of the search path failed: {0}: {1}", new Object[]{url, e});
+        unopenedElement = new IOException(new StringBuilder("A jar of the search path could not be opened: ")
+                .append(url).toString(), e);
+        return e;
     }
 
     /**

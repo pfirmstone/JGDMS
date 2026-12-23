@@ -21,6 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FilePermission;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -35,12 +36,14 @@ import java.nio.file.Files;
 import java.nio.file.OpenOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
+import java.security.Permission;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import org.apache.river.api.security.ForkedJvm;
 import org.junit.Assume;
 import org.junit.Test;
 
@@ -328,6 +331,63 @@ public class RFC3986URLClassLoaderLookupTest {
                 new URL[]{ main.toURI().toURL() }, null)) {
             Throwable cause = causeOfNotFound(loader, PRESENT);
             assertTrue(String.valueOf(cause), cause instanceof IOException);
+        }
+    }
+
+    /**
+     * A jar of the search path that a SecurityManager does not let the loader
+     * open is not searched again.  The lookup that met the refusal is given
+     * it; the lookups after it are told by their cause.  Run in a JVM of its
+     * own, because a SecurityManager cannot be taken out again.
+     */
+    @Test
+    public void aJarTheLoaderMayNotOpenIsReportedAsTheCauseAfterwards() throws Exception {
+        File refused = jar(directory(), "refused.jar", null);
+        String output = ForkedJvm.run(RefusedChild.class.getName(), refused.getPath());
+        assertTrue(output, output.contains("OK the refusal is the cause of the later lookup"));
+    }
+
+    /** See {@link #aJarTheLoaderMayNotOpenIsReportedAsTheCauseAfterwards}. */
+    public static final class RefusedChild {
+        public static void main(String[] args) throws Exception {
+            URL url = new File(args[0]).toURI().toURL();
+            System.setSecurityManager(new SecurityManager() {
+                @Override
+                public void checkPermission(Permission permission) {
+                    if (permission instanceof FilePermission && permission.getName().endsWith("refused.jar")
+                            && permission.getActions().contains("read")) {
+                        throw new SecurityException("the test refuses refused.jar");
+                    }
+                }
+
+                @Override
+                public void checkPermission(Permission permission, Object context) {
+                    checkPermission(permission);
+                }
+            });
+            RFC3986URLClassLoader loader = new RFC3986URLClassLoader(new URL[]{ url }, null);
+            try {
+                loader.loadClass("p.NoSuchClass");
+                System.out.println("FAIL a class nobody has was found");
+                System.exit(1);
+            } catch (SecurityException first) {
+                // the control: the jar was refused, and this lookup was given the refusal
+            } catch (ClassNotFoundException first) {
+                System.out.println("FAIL control: the first lookup was not given the refusal");
+                System.exit(1);
+            }
+            try {
+                loader.loadClass("p.NoSuchClass2");
+                System.out.println("FAIL a class nobody has was found");
+                System.exit(1);
+            } catch (ClassNotFoundException later) {
+                if (later.getCause() == null) {
+                    System.out.println("FAIL the jar that was refused reads as absent");
+                    System.exit(1);
+                }
+            }
+            System.out.println("OK the refusal is the cause of the later lookup");
+            System.exit(0);
         }
     }
 
