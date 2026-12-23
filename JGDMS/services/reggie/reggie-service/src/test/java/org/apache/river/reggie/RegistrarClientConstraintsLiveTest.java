@@ -71,7 +71,6 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
-import org.apache.river.reggie.proxy.ConstrainableEventLease;
 import org.apache.river.reggie.proxy.Registrar;
 import org.junit.After;
 import org.junit.Before;
@@ -85,19 +84,10 @@ import static org.junit.Assert.fail;
  * registrar's stub records the constraints every outgoing request is made
  * under, which is what the transport is asked to satisfy.
  *
- * <p>Two defects, both apart from what a call goes out under, are worked around
- * here (as of 2026-12-23, on the code this branch starts from):
- * <ul>
- *   <li>D1: the DER invocation layer cannot return the {@code Object[]} that
- *       {@code lookUp} answers with, so most tests export the registrar with
- *       the atomic JOSS layer.</li>
- *   <li>D2: the event lease in the reply to {@code notiFy} does not decode
- *       ({@code NullPointerException} in
- *       {@code ConstrainableEventLease.verifyConsistentConstraints}), so
- *       {@code send} passes over that one failure and no other. Trunk fixes it
- *       in merge a9e71df38 (branch fix/constrainable-proxy-decode-2026-12-23);
- *       once that is in, the exception to the rule can go.</li>
- * </ul>
+ * <p>One defect, apart from what a call goes out under, is worked around here (as
+ * of 2026-12-23): the DER invocation layer cannot return the {@code Object[]} that
+ * {@code lookUp} answers with, so most tests export the registrar with the atomic
+ * JOSS layer.
  */
 public class RegistrarClientConstraintsLiveTest {
 
@@ -234,23 +224,6 @@ public class RegistrarClientConstraintsLiveTest {
         });
     }
 
-    /**
-     * Sends notiFy. Any failure fails the test except D2, the reply's event
-     * lease not decoding: the caller asserts what the request went out under.
-     */
-    private static void send(SafeServiceRegistrar registrar) throws Exception {
-        try {
-            notiFy(registrar);
-        } catch (NullPointerException e) {
-            for (StackTraceElement frame : e.getStackTrace()) {
-                if (ConstrainableEventLease.class.getName().equals(frame.getClassName())) {
-                    return;
-                }
-            }
-            throw e;
-        }
-    }
-
     private static EventRegistration notiFy(SafeServiceRegistrar registrar) throws Exception {
         BasicJeriExporter exporter = new BasicJeriExporter(
                 TcpServerEndpoint.getInstance("127.0.0.1", 0),
@@ -272,7 +245,7 @@ public class RegistrarClientConstraintsLiveTest {
         registrar.lookUp(ANY, 5);
         assertEquals(Collections.singletonList(LOOKUP), SENT);
         SENT.clear();
-        send(registrar);
+        notiFy(registrar);
         assertEquals(Collections.singletonList(NOTIFY), SENT);
     }
 
@@ -284,7 +257,7 @@ public class RegistrarClientConstraintsLiveTest {
     public void aBornDerRegistrarsNotiFyRequiresDer() throws Exception {
         SafeServiceRegistrar registrar = (SafeServiceRegistrar) startReggie(true);
         SENT.clear();
-        send(registrar);
+        notiFy(registrar);
         assertEquals(Collections.singletonList(require(MarshallingFormat.ATOMIC_DER)), SENT);
     }
 
