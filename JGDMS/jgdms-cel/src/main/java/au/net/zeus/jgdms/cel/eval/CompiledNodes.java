@@ -39,10 +39,13 @@ import java.util.List;
  * overwrites the register, so a node that needs its left result after evaluating its right copies
  * {@code tag}, {@code bits} and {@code ref} into locals first. Every node that leaves {@code DOUBLE} in
  * the register stores NaN as the canonical quiet NaN (§4.3.4), because the walker canonicalises at every
- * {@code evaluate()} return and a non-canonical payload would otherwise survive a pass-through node.
+ * {@code evaluateNode()} return and a non-canonical payload would otherwise survive a pass-through node.
  * For {@code STRING}, {@code BYTES}, {@code LIST} and {@code OBJECT} the {@code ref} is always the
  * {@link CelValue}, never the bare payload, so a field value reaches the result as the projection's own
- * instance (§9 item 5).
+ * instance (§9 item 5). The one exception since D-354 (2026-12-23): a list that held a non-canonical NaN
+ * leaves as a canonical copy, because §4.3.4 outranks instance identity. The copy is made once, where the
+ * result leaves: {@code CompiledExpression.box} here, the public {@code Evaluator.evaluate} in the walker.
+ * Until then the register and the memo slots hold the projection's own list, payloads included.
  */
 final class CompiledNodes {
 
@@ -90,6 +93,8 @@ final class CompiledNodes {
         /**
          * Advanced at the ENTRY of every evaluation, never at its end: a record that ends in an exception
          * (FilterEval swallows Throwable and fails closed) must leave no memo valid for the next record.
+         * An undecodable root returns before the advance and writes no slot (D-355, 2026-12-23), so the
+         * slots it leaves valid are the previous record's, and the next record's advance retires them.
          * A long, so it cannot wrap in practice (design section 9 item 2).
          */
         long epoch;
@@ -133,7 +138,12 @@ final class CompiledNodes {
             ref = e;
         }
 
-        /** Loads a projection's value; a DoubleV is canonicalised exactly as the walker does at the node boundary. */
+        /**
+         * Loads a projection's value. A DoubleV is canonicalised here, as the walker does at each node. A ListV
+         * is stored as the projection's own instance with its NaN payloads: its elements are canonicalised
+         * once, in {@code CompiledExpression.box} (D-354; moved from here on 2026-12-23 because a scan per
+         * load is O(n) work per field reference that the cost model does not charge).
+         */
         void value(CelValue v) {
             switch (v) {
                 case CelValue.BoolV b -> bool(b.value());

@@ -128,6 +128,27 @@ public final class Evaluator {
      * of the closed error set.
      */
     public EvalOutcome evaluate(ExprNode node, CandidateProjection candidate) {
+        // D-355: STD-011 §8.1 item 2, "for the whole evaluation". Asked once,
+        // here at the entry and not in the recursion: the compiled evaluator
+        // asks once too, and the differential test requires the two call
+        // traces to be identical. resolveFieldValue and evalHas still check
+        // each nested projection they step into.
+        if (candidate.isUndecodable()) return EvalOutcome.error(CelError.CANDIDATE_UNDECODABLE);
+        // D-354: a list's NaN elements are canonicalised once, here where the
+        // result leaves, not where a field is loaded: no operator reads a NaN's
+        // payload, and a scan per load was O(n) per field reference, which the
+        // cost model does not charge (review 2026-12-23: 9.7 ms against 0.36 ms
+        // for a 4,096-element field read 1,000 times).
+        EvalOutcome outcome = evaluateNode(node, candidate);
+        if (outcome instanceof EvalOutcome.Value v && v.value() instanceof CelValue.ListV list) {
+            CelValue.ListV canonical = list.canonicalizedForResultBoundary();
+            if (canonical != list) return EvalOutcome.of(canonical);
+        }
+        return outcome;
+    }
+
+    /** The recursion behind {@link #evaluate}; the candidate is already known to be decodable at its root. */
+    private EvalOutcome evaluateNode(ExprNode node, CandidateProjection candidate) {
         EvalOutcome outcome = switch (node) {
             case ExprNode.LitBool b -> EvalOutcome.of(new CelValue.BoolV(b.value()));
             case ExprNode.LitInt i -> EvalOutcome.of(new CelValue.IntV(i.value()));
@@ -162,7 +183,7 @@ public final class Evaluator {
 
     /**
      * STD-011 §4.3.4's NaN-canonicalization boundary, applied at every {@code
-     * evaluate()} return (i.e. every AST node, not merely the outermost
+     * evaluateNode()} return (i.e. every AST node, not merely the outermost
      * call): a {@code DoubleV} carrying any NaN bit pattern is replaced with
      * the canonical quiet NaN ({@code 0x7FF8000000000000}) before the value
      * is handed back to the caller. This is safe to do this early -- not
@@ -173,7 +194,9 @@ public final class Evaluator {
      * payload is unspecified anyway. Canonicalizing here closes every path a
      * non-canonical NaN payload (e.g. attacker-controlled bits from a
      * candidate field) could otherwise ride out to a DER-encoded result
-     * unchanged.
+     * unchanged -- for a scalar. A list's elements are canonicalised once,
+     * in {@link #evaluate} where the result leaves (D-354), because this
+     * method sees only a top-level {@code DoubleV}.
      */
     private static EvalOutcome canonicalizeDoubleResult(EvalOutcome outcome) {
         if (outcome instanceof EvalOutcome.Value v && v.value() instanceof CelValue.DoubleV d) {
@@ -276,7 +299,7 @@ public final class Evaluator {
         List<CelValue> values = new ArrayList<>(listLit.elements().size());
         CelType commonType = null;
         for (ExprNode element : listLit.elements()) {
-            EvalOutcome r = evaluate(element, candidate);
+            EvalOutcome r = evaluateNode(element, candidate);
             if (r instanceof EvalOutcome.Error) return r; // strict construct (§9.3): first error, no further elements
             CelValue v = ((EvalOutcome.Value) r).value();
             CelType t = v.type();
@@ -299,7 +322,7 @@ public final class Evaluator {
     // ======================================================================
 
     private EvalOutcome evalNot(ExprNode.Not not, CandidateProjection candidate) {
-        EvalOutcome r = evaluate(not.operand(), candidate);
+        EvalOutcome r = evaluateNode(not.operand(), candidate);
         if (r instanceof EvalOutcome.Error) return r;
         CelValue v = ((EvalOutcome.Value) r).value();
         if (v instanceof CelValue.BoolV b) return EvalOutcome.of(new CelValue.BoolV(!b.value()));
@@ -321,8 +344,8 @@ public final class Evaluator {
      * implementation).
      */
     private EvalOutcome evalAnd(ExprNode.And and, CandidateProjection candidate) {
-        EvalOutcome l = coerceToBool(evaluate(and.left(), candidate));
-        EvalOutcome r = coerceToBool(evaluate(and.right(), candidate));
+        EvalOutcome l = coerceToBool(evaluateNode(and.left(), candidate));
+        EvalOutcome r = coerceToBool(evaluateNode(and.right(), candidate));
         if (l instanceof EvalOutcome.Value lv) {
             boolean lb = ((CelValue.BoolV) lv.value()).value();
             if (!lb) return EvalOutcome.of(new CelValue.BoolV(false)); // L=false is determining
@@ -338,8 +361,8 @@ public final class Evaluator {
     }
 
     private EvalOutcome evalOr(ExprNode.Or or, CandidateProjection candidate) {
-        EvalOutcome l = coerceToBool(evaluate(or.left(), candidate));
-        EvalOutcome r = coerceToBool(evaluate(or.right(), candidate));
+        EvalOutcome l = coerceToBool(evaluateNode(or.left(), candidate));
+        EvalOutcome r = coerceToBool(evaluateNode(or.right(), candidate));
         if (l instanceof EvalOutcome.Value lv) {
             boolean lb = ((CelValue.BoolV) lv.value()).value();
             if (lb) return EvalOutcome.of(new CelValue.BoolV(true)); // L=true is determining
@@ -394,9 +417,9 @@ public final class Evaluator {
     }
 
     private EvalOutcome evalEquality(ExprNode leftNode, ExprNode rightNode, CandidateProjection candidate, boolean wantEqual) {
-        EvalOutcome l = evaluate(leftNode, candidate);
+        EvalOutcome l = evaluateNode(leftNode, candidate);
         if (l instanceof EvalOutcome.Error) return l; // strict construct (§9.3)
-        EvalOutcome r = evaluate(rightNode, candidate);
+        EvalOutcome r = evaluateNode(rightNode, candidate);
         if (r instanceof EvalOutcome.Error) return r;
         CelValue lv = ((EvalOutcome.Value) l).value();
         CelValue rv = ((EvalOutcome.Value) r).value();
@@ -409,9 +432,9 @@ public final class Evaluator {
     private enum OrderOp { LT, LE, GT, GE }
 
     private EvalOutcome evalOrdering(ExprNode leftNode, ExprNode rightNode, CandidateProjection candidate, OrderOp op) {
-        EvalOutcome l = evaluate(leftNode, candidate);
+        EvalOutcome l = evaluateNode(leftNode, candidate);
         if (l instanceof EvalOutcome.Error) return l;
-        EvalOutcome r = evaluate(rightNode, candidate);
+        EvalOutcome r = evaluateNode(rightNode, candidate);
         if (r instanceof EvalOutcome.Error) return r;
         CelValue lv = ((EvalOutcome.Value) l).value();
         CelValue rv = ((EvalOutcome.Value) r).value();
@@ -468,9 +491,9 @@ public final class Evaluator {
     private enum ArithOp { ADD, SUB, MUL, DIV, MOD }
 
     private EvalOutcome evalArith(ExprNode leftNode, ExprNode rightNode, CandidateProjection candidate, ArithOp op) {
-        EvalOutcome l = evaluate(leftNode, candidate);
+        EvalOutcome l = evaluateNode(leftNode, candidate);
         if (l instanceof EvalOutcome.Error) return l;
-        EvalOutcome r = evaluate(rightNode, candidate);
+        EvalOutcome r = evaluateNode(rightNode, candidate);
         if (r instanceof EvalOutcome.Error) return r;
         CelValue lv = ((EvalOutcome.Value) l).value();
         CelValue rv = ((EvalOutcome.Value) r).value();
@@ -516,7 +539,7 @@ public final class Evaluator {
     }
 
     private EvalOutcome evalNeg(ExprNode.Neg neg, CandidateProjection candidate) {
-        EvalOutcome r = evaluate(neg.operand(), candidate);
+        EvalOutcome r = evaluateNode(neg.operand(), candidate);
         if (r instanceof EvalOutcome.Error) return r;
         CelValue v = ((EvalOutcome.Value) r).value();
         if (v instanceof CelValue.IntV iv) {
@@ -537,7 +560,7 @@ public final class Evaluator {
     // ======================================================================
 
     private EvalOutcome evalIn(ExprNode.In in, CandidateProjection candidate) {
-        EvalOutcome needleR = evaluate(in.needle(), candidate);
+        EvalOutcome needleR = evaluateNode(in.needle(), candidate);
         if (needleR instanceof EvalOutcome.Error) return needleR;
         CelValue needle = ((EvalOutcome.Value) needleR).value();
 
@@ -558,7 +581,7 @@ public final class Evaluator {
     private EvalOutcome scanMembershipExpressions(CelValue needle, List<ExprNode> elementNodes, CandidateProjection candidate) {
         CelError firstError = null;
         for (ExprNode elementNode : elementNodes) {
-            EvalOutcome er = evaluate(elementNode, candidate);
+            EvalOutcome er = evaluateNode(elementNode, candidate);
             if (er instanceof EvalOutcome.Error ee) {
                 if (firstError == null) firstError = ee.code();
                 continue;
@@ -586,11 +609,11 @@ public final class Evaluator {
     // ======================================================================
 
     private EvalOutcome evalCond(ExprNode.Cond cond, CandidateProjection candidate) {
-        EvalOutcome c = evaluate(cond.condition(), candidate);
+        EvalOutcome c = evaluateNode(cond.condition(), candidate);
         if (c instanceof EvalOutcome.Error) return c;
         CelValue cv = ((EvalOutcome.Value) c).value();
         if (!(cv instanceof CelValue.BoolV bv)) return EvalOutcome.error(CelError.TYPE_MISMATCH);
-        return bv.value() ? evaluate(cond.thenBranch(), candidate) : evaluate(cond.elseBranch(), candidate);
+        return bv.value() ? evaluateNode(cond.thenBranch(), candidate) : evaluateNode(cond.elseBranch(), candidate);
     }
 
     // ======================================================================
@@ -600,7 +623,7 @@ public final class Evaluator {
     private EvalOutcome evalCall(ExprNode.Call call, CandidateProjection candidate) {
         List<CelValue> args = new ArrayList<>(call.arguments().size());
         for (ExprNode argNode : call.arguments()) {
-            EvalOutcome r = evaluate(argNode, candidate);
+            EvalOutcome r = evaluateNode(argNode, candidate);
             if (r instanceof EvalOutcome.Error) return r; // strict construct (§9.3)
             args.add(((EvalOutcome.Value) r).value());
         }

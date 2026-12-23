@@ -53,6 +53,14 @@ public interface CandidateProjection {
      * has()} against an undecodable candidate is the error {@code
      * CANDIDATE_UNDECODABLE} (§9.2) at the point this projection is reached,
      * without inspecting namespaces or fields at all.
+     * <p>
+     * For the root candidate both evaluators ask this once at the entry of
+     * an evaluation, and when it is {@code true} the whole evaluation is
+     * {@code CANDIDATE_UNDECODABLE} whatever the expression, including one
+     * that reads no field (STD-011 §8.1 item 2; D-355, 2026-12-23). For a
+     * nested object's projection it is asked only when a selector step
+     * enters that object: {@code has(o)} and a reference that ends at
+     * {@code o} do not ask it.
      */
     boolean isUndecodable();
 

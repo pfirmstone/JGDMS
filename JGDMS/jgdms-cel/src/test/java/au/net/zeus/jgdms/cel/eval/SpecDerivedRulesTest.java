@@ -81,7 +81,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  *     (§9.3 lines 1328-1330), §6.5 line 959 pins the RESULT only (tested below), and the order of calls on the
  *     projection is outside the outcome (§6.9 lines 1039-1040);</li>
  * <li>how many times an undecodable candidate is asked whether it is undecodable: the outcome is the same, and
- *     the scope of {@code CANDIDATE_UNDECODABLE} is open (§15 item 9, line 2216);</li>
+ *     §8.1 item 2 fixes the scope of {@code CANDIDATE_UNDECODABLE} (the whole evaluation, D-355, 2026-12-23)
+ *     but not how often the projection is asked;</li>
  * <li>a function id outside the registry: the registry is closed and such an expression is rejected before
  *     evaluation (§7.1 lines 1056-1059), so it is not a well-formed expression (§9.1).</li>
  * </ul>

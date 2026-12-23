@@ -212,6 +212,30 @@ class FieldResolutionTest {
         assertEquals(CelError.CANDIDATE_UNDECODABLE, e2.code());
     }
 
+    /**
+     * D-355: STD-011 §8.1 item 2 makes an undecodable candidate {@code CANDIDATE_UNDECODABLE} "for the
+     * whole evaluation", so an expression that reaches no field, or skips its only field reference by a
+     * short circuit, must still yield the error. Before the fix these yielded values ({@code true ||
+     * f > 0} matched), and only Outrigger's own pre-check ({@code FilterEval}) hid it.
+     */
+    @Test
+    void undecodableCandidate_errorsWithoutReachingAField() {
+        CandidateProjection undecodable = FakeCandidateProjection.undecodable();
+        ExprNode fieldAboveZero = new ExprNode.Gt(fieldRef("f"), new ExprNode.LitInt(0));
+        ExprNode[] shapes = {
+            new ExprNode.LitBool(true),
+            new ExprNode.LitBool(false),
+            new ExprNode.Not(new ExprNode.LitBool(false)),
+            new ExprNode.Or(new ExprNode.LitBool(true), fieldAboveZero),
+            new ExprNode.And(new ExprNode.LitBool(false), fieldAboveZero)
+        };
+        for (ExprNode shape : shapes) {
+            EvalOutcome.Error e = assertInstanceOf(EvalOutcome.Error.class,
+                    evaluator.evaluate(shape, undecodable), shape::toString);
+            assertEquals(CelError.CANDIDATE_UNDECODABLE, e.code(), shape::toString);
+        }
+    }
+
     // ---- null equality is the sole cross-type exception (§4.6) -----------------
 
     @Test

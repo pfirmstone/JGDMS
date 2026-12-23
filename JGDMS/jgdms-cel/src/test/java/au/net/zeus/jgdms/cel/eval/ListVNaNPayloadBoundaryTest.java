@@ -21,7 +21,9 @@ import au.net.zeus.jgdms.cel.CelType;
 import au.net.zeus.jgdms.cel.CelValue;
 import au.net.zeus.jgdms.cel.EvalOutcome;
 import au.net.zeus.jgdms.cel.ast.ExprNode;
+import au.net.zeus.jgdms.cel.math.MathProvider;
 import au.net.zeus.jgdms.cel.testsupport.FakeCandidateProjection;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -40,8 +42,13 @@ import static org.junit.jupiter.api.Assertions.*;
  * itself a {@code DoubleV}. A {@link CelValue.ListV} returned unchanged by a
  * {@code FieldRef} (and by a {@code Cond} branch that is one) carries its
  * {@code DoubleV} elements through untouched. A list built by a {@code
- * ListLit} is different: {@code evalListLit} calls {@code evaluate} per
- * element, so each element is canonicalised on the way in.
+ * ListLit} is different: {@code evalListLit} calls {@code evaluate} (now
+ * {@code evaluateNode}) per element, so each element is canonicalised on the
+ * way in.
+ * <p>
+ * <b>Fixed by D-354 (2026-12-23).</b> Both evaluators now canonicalise a
+ * list's elements once, on the value the evaluation returns; the paragraph
+ * above records the state this probe found.
  * <p>
  * <b>What the spec requires (JGDMS-STD-011 v0.1-DRAFT).</b>
  * <ul>
@@ -71,7 +78,17 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class ListVNaNPayloadBoundaryTest {
 
-    private static final Evaluator EVAL = new Evaluator();
+    /** The tests are written once; the compiled-evaluator subclass overrides this to run them again. */
+    EvaluatorUnderTest.Factory evaluators() {
+        return EvaluatorUnderTest.WALKER;
+    }
+
+    private EvaluatorUnderTest evaluator;
+
+    @BeforeEach
+    void createEvaluator() {
+        evaluator = evaluators().create(MathProvider.none());
+    }
     private static final String CLS = "C";
 
     /** Quiet NaN with payload bit 0 set: non-canonical, sign clear. */
@@ -166,8 +183,9 @@ class ListVNaNPayloadBoundaryTest {
     /**
      * Why every assertion in this class reads raw bits: record equality on a
      * double component is blind to NaN payload and sign. {@code CelValue}'s
-     * class javadoc claims the opposite ("NaN payloads and signed zero are
-     * distinguished"); this test pins what the code does, MEASURED.
+     * class javadoc said the opposite ("NaN payloads and signed zero are
+     * distinguished") until D-354 corrected it on 2026-12-23; this test pins
+     * what the code does, MEASURED.
      */
     @Test
     void recordEqualsCannotSeeNaNPayload() {
@@ -186,7 +204,7 @@ class ListVNaNPayloadBoundaryTest {
      */
     @Test
     void a_rootFieldRefToListDouble_elementsCanonicalAtResultBoundary() {
-        long[] actual = rawBitsOfDoubleList(valueOf(EVAL.evaluate(ref("list"), candidate())));
+        long[] actual = rawBitsOfDoubleList(valueOf(evaluator.evaluate(ref("list"), candidate())));
         assertEquals(hexList(SPEC_BITS), hexList(actual),
                 "FieldRef(list<double>) result elements (raw bits), STD-011 §4.3.4");
     }
@@ -195,8 +213,8 @@ class ListVNaNPayloadBoundaryTest {
 
     /**
      * (b) Same values via a list literal of scalar field refs: {@code
-     * evalListLit} evaluates each element through {@code evaluate}, so §4.3.4
-     * is met element by element.
+     * evalListLit} evaluates each element through {@code evaluateNode}, so
+     * §4.3.4 is met element by element, before the list exists.
      */
     @Test
     void b_listLitOfDoubleFieldRefs_elementsCanonicalAtResultBoundary() {
@@ -204,7 +222,7 @@ class ListVNaNPayloadBoundaryTest {
         for (String name : SCALAR_FIELDS) {
             elementNodes.add(ref(name));
         }
-        long[] actual = rawBitsOfDoubleList(valueOf(EVAL.evaluate(new ExprNode.ListLit(elementNodes), candidate())));
+        long[] actual = rawBitsOfDoubleList(valueOf(evaluator.evaluate(new ExprNode.ListLit(elementNodes), candidate())));
         assertEquals(hexList(SPEC_BITS), hexList(actual),
                 "ListLit of double FieldRefs result elements (raw bits), STD-011 §4.3.4");
     }
@@ -221,15 +239,15 @@ class ListVNaNPayloadBoundaryTest {
         CandidateProjection candidate = candidate();
         ExprNode.InListOperand fieldList = new ExprNode.InListOperand.FieldList(ref("list"));
 
-        CelValue nanNeedle = valueOf(EVAL.evaluate(
+        CelValue nanNeedle = valueOf(evaluator.evaluate(
                 new ExprNode.In(new ExprNode.LitDouble(Double.NaN), fieldList), candidate));
         assertEquals(new CelValue.BoolV(false), nanNeedle, "literal NaN in list holding NaN elements");
 
-        CelValue payloadNeedle = valueOf(EVAL.evaluate(new ExprNode.In(ref("n1"), fieldList), candidate));
+        CelValue payloadNeedle = valueOf(evaluator.evaluate(new ExprNode.In(ref("n1"), fieldList), candidate));
         assertEquals(new CelValue.BoolV(false), payloadNeedle,
                 "the very same payload NaN, read from field n1, is still not a member of the list holding it");
 
-        CelValue hit = valueOf(EVAL.evaluate(new ExprNode.In(new ExprNode.LitDouble(1.5), fieldList), candidate));
+        CelValue hit = valueOf(evaluator.evaluate(new ExprNode.In(new ExprNode.LitDouble(1.5), fieldList), candidate));
         assertEquals(new CelValue.BoolV(true), hit, "1.5 is a member (control: the scan runs and can say true)");
     }
 
@@ -238,7 +256,7 @@ class ListVNaNPayloadBoundaryTest {
     void c2_condThenBranchFieldList_elementsCanonicalAtResultBoundary() {
         ExprNode cond = new ExprNode.Cond(
                 new ExprNode.LitBool(true), ref("list"), new ExprNode.ListLit(List.of(new ExprNode.LitDouble(1.0))));
-        long[] actual = rawBitsOfDoubleList(valueOf(EVAL.evaluate(cond, candidate())));
+        long[] actual = rawBitsOfDoubleList(valueOf(evaluator.evaluate(cond, candidate())));
         assertEquals(hexList(SPEC_BITS), hexList(actual),
                 "Cond(true, listField, ...) result elements (raw bits), STD-011 §4.3.4");
     }
@@ -248,8 +266,33 @@ class ListVNaNPayloadBoundaryTest {
     void c2_condElseBranchFieldList_elementsCanonicalAtResultBoundary() {
         ExprNode cond = new ExprNode.Cond(
                 new ExprNode.LitBool(false), new ExprNode.ListLit(List.of(new ExprNode.LitDouble(1.0))), ref("list"));
-        long[] actual = rawBitsOfDoubleList(valueOf(EVAL.evaluate(cond, candidate())));
+        long[] actual = rawBitsOfDoubleList(valueOf(evaluator.evaluate(cond, candidate())));
         assertEquals(hexList(SPEC_BITS), hexList(actual),
                 "Cond(false, ..., listField) result elements (raw bits), STD-011 §4.3.4");
+    }
+
+    // ---------------------------------------------------------------- (d) a list whose tag and elements disagree
+
+    /**
+     * (d) {@code ListV}'s constructor does not check that the elements match {@code elementType} (the
+     * projection is trusted to, §5.3.2), so the canonicalisation must look at each element, not at the tag:
+     * a NaN payload in a list tagged {@code int} is still "a double" leaving the evaluator (§4.3.4). The
+     * {@code int} element is the control and must come back unchanged.
+     */
+    @Test
+    void d_listTaggedIntHoldingADouble_theDoubleIsCanonicalAtResultBoundary() {
+        CelValue.ListV mixed = new CelValue.ListV(CelType.INT,
+                List.of(new CelValue.IntV(7), doubleV(NAN_PAYLOAD_BITS), doubleV(NAN_NEGATIVE_BITS)));
+        CandidateProjection candidate = FakeCandidateProjection.builder().field(CLS, "mixed", mixed).build();
+        CelValue.ListV result = assertInstanceOf(CelValue.ListV.class,
+                valueOf(evaluator.evaluate(ref("mixed"), candidate)));
+        assertEquals(CelType.INT, result.elementType(), "the tag is kept as the projection gave it");
+        assertEquals(new CelValue.IntV(7), result.elements().get(0), "the int element");
+        long[] actual = {
+            Double.doubleToRawLongBits(assertInstanceOf(CelValue.DoubleV.class, result.elements().get(1)).value()),
+            Double.doubleToRawLongBits(assertInstanceOf(CelValue.DoubleV.class, result.elements().get(2)).value())
+        };
+        assertEquals(hexList(new long[] {CANONICAL_NAN_BITS, CANONICAL_NAN_BITS}), hexList(actual),
+                "doubles inside a list tagged int (raw bits), STD-011 §4.3.4");
     }
 }
