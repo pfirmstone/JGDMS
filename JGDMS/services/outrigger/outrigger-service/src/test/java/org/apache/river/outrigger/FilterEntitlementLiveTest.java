@@ -954,6 +954,36 @@ public class FilterEntitlementLiveTest {
                 txn, true, export(inbox), LEASE, null, filter);
     }
 
+    // ---- the watchers' own gate -------------------------------------------------
+
+    /**
+     * Not an INV-1 case: the entry is public throughout. A waiting query is told when
+     * one of two readers of a rejected entry ends, and the watcher's own gate keeps it
+     * from running the filter on the entry again. INV-1 itself rests on the gate at
+     * capture, which makes the other such watcher gates redundant for it.
+     */
+    @Test
+    public void aReleasedReadLockDoesNotRefilterARejectedEntry() throws Exception {
+        write("cold-public", null);
+        final Transaction first = transaction();
+        final Transaction second = transaction();
+        final Transaction tp = transaction();
+        assertNotNull(space.read(new Item("cold-public"), first, 0));
+        assertNotNull(space.read(new Item("cold-public"), second, 0));
+        final Query p = new Query(Op.READ, tp).awaitWaiting();
+
+        mark();
+        first.abort(WAIT_MILLIS);
+        barrier();
+        assertEvaluations("one of two read locks released", 0);
+
+        write("hot-marker", null);
+        assertEquals("hot-marker", p.answer());
+        assertEvaluations("the marker", 1);
+        second.abort(WAIT_MILLIS);
+        tp.abort(WAIT_MILLIS);
+    }
+
     // ---- the writer's own view --------------------------------------------------
 
     /**
