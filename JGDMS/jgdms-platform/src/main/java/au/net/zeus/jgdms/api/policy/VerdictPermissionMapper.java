@@ -212,8 +212,8 @@ public final class VerdictPermissionMapper {
                 // A transitional/unexpected VerdictType value (e.g. a future
                 // enum constant): fail closed rather than default to a broad
                 // ceiling.
-                throw new IllegalStateException(
-                        "Unrecognised verdict type: " + type + " (fail-closed)");
+                throw new IllegalStateException(new StringBuilder("Unrecognised verdict type: ")
+                        .append(type).append(" (fail-closed)").toString());
         }
     }
 

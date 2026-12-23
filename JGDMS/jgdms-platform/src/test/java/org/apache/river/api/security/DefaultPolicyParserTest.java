@@ -203,6 +203,31 @@ public class DefaultPolicyParserTest extends TestCase {
 ////        fail("The test case is a prototype.");
 //    }
 
+    private static boolean refusedClassInitialised;
+
+    /** Not a permission: a policy file that names it gets no instance of it. */
+    public static final class NotAPermission {
+        static {
+            refusedClassInitialised = true;
+        }
+    }
+
+    /**
+     * A class named in a policy file and refused has not run its static
+     * initialiser, and the refusal says what is wrong with it.
+     */
+    public void testResolvePermissionRunsNoCodeOfAClassItRefuses() throws Exception {
+        PermissionEntry entry = new PermissionEntry(NotAPermission.class.getName(), "x", null, null);
+        try {
+            new DefaultPolicyParser().resolvePermission(entry, ge, null, system, true);
+            fail("a class that is not a Permission was accepted");
+        } catch (IllegalArgumentException refused) {
+            assertTrue(refused.getMessage(),
+                    refused.getMessage().startsWith("Not a java.security.Permission"));
+        }
+        assertFalse(refusedClassInitialised);
+    }
+
     /**
      * Test of resolvePermission method, of class DefaultPolicyParser.
      * @throws Exception if the test fails.
@@ -255,7 +280,7 @@ public class DefaultPolicyParserTest extends TestCase {
         // SHA-256 of a single zero byte
         String hexDigest = "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d";
         GrantEntry digestGe = new GrantEntry(null, "file:/app/lib.jar",
-                "SHA-256:" + hexDigest, null, null);
+                new StringBuilder("SHA-256:").append(hexDigest).toString(), null, null);
         PermissionGrant result = parser.resolveGrant(digestGe, null, system, false);
         assertNotNull(result);
         assertTrue("resolveGrant with digest clause must return DigestGrant",

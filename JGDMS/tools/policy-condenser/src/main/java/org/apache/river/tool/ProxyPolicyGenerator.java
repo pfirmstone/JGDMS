@@ -1148,8 +1148,7 @@ public class ProxyPolicyGenerator {
         int n = 0;
         for (String line : readLines(listFile)) {
             n++;
-            String t = line.trim();
-            if (t.isEmpty() || t.startsWith("#") || t.startsWith("//")) continue;
+            if (!AdvisoryPermissionParser.isPermissionLine(line)) continue;
             try {
                 AdvisoryPermissionParser.parse(line, loader);
             } catch (RuntimeException | LinkageError e) {

@@ -106,8 +106,9 @@ import java.util.logging.Logger;
  * <li>{@code FilePermission "${java.io.tmpdir}${/}-" "read,write,delete"},</li>
  * <li>{@code RuntimePermission "accessUserInformation"} (the owner of the
  *     directory, where the file system has ACLs),</li>
- * <li>{@code RuntimePermission "shutdownHooks"}, without which a copy not
- *     closed outlives the JVM,</li>
+ * <li>{@code RuntimePermission "shutdownHooks"} and, on DirtyChai,
+ *     {@code "createPlatformThread"} (the hook's thread), without which a copy
+ *     not closed outlives the JVM,</li>
  * <li>for {@link #closeWhenUnreachable}, on DirtyChai,
  *     {@code RuntimePermission "createInnocuousThread"} and
  *     {@code "createPlatformThread"} (the cleaner's thread).</li>

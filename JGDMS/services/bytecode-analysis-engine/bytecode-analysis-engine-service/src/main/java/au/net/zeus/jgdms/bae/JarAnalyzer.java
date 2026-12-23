@@ -148,6 +148,9 @@ final class JarAnalyzer {
     private final String     sigAlgorithm;
     final long               maxEdgesExamined;
 
+    /** The {@code PERMISSIONS.LIST} lines of one jar that are logged as the reason it is not confirmed. */
+    static final int MAX_LINE_WARNINGS = 5;
+
     /**
      * Creates a new {@code JarAnalyzer}.
      *
@@ -344,14 +347,21 @@ final class JarAnalyzer {
 
         String[] declaredPermissions = permissionLines.toArray(new String[0]);
         // A jar that is not confirmed is refused by a client in strict mode, so
-        // the engine says which line of the list is the reason.
+        // the engine says which line of the list is the reason.  The jar's
+        // author chooses how many such lines there are: the first few are
+        // named, the rest counted.
+        int refusedLines = 0;
         for (String line : declaredPermissions) {
             String reason = JarAnalysisReport.whyNotCompliant(line);
-            if (reason != null) {
+            if (reason != null && ++refusedLines <= MAX_LINE_WARNINGS) {
                 logger.log(Level.WARNING,
                         "JAR {0} is not COMPLIANT: a PERMISSIONS.LIST line {1}: {2}",
                         new Object[]{contentHash, reason, printable(line)});
             }
+        }
+        if (refusedLines > MAX_LINE_WARNINGS) {
+            logger.log(Level.WARNING, "JAR {0}: {1} more such PERMISSIONS.LIST lines are not logged",
+                    new Object[]{contentHash, Integer.valueOf(refusedLines - MAX_LINE_WARNINGS)});
         }
 
         if (rawClasses.isEmpty() && parseFailures.isEmpty()) {

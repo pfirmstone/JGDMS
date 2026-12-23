@@ -34,6 +34,10 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.jar.JarFile;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
@@ -1343,6 +1347,43 @@ public class JarAnalyzerTest {
         route(control, "<clinit>", false, "n", "a");
         assertEquals("control: no unguarded route", ClinitVerdict.NATIVE_OPACITY,
                 routes(control, null).getClinitVerdict());
+    }
+
+    /**
+     * The list's lines are the jar author's to choose, so only the first few
+     * that refuse the jar are logged, then their number.  Runtime tier: fast.
+     */
+    @Test
+    public void testLinesThatRefuseAJarAreLoggedUpToALimit() throws Exception {
+        StringBuilder list = new StringBuilder();
+        for (int i = 0; i < 50; i++) {
+            list.append("not a permission line ").append(i).append('\n');
+        }
+        final List<LogRecord> records = new ArrayList<LogRecord>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record.getLevel() == Level.WARNING && record.getMessage().contains("PERMISSIONS.LIST")) {
+                    records.add(record);
+                }
+            }
+
+            @Override
+            public void flush() { }
+
+            @Override
+            public void close() { }
+        };
+        Logger logger = Logger.getLogger(JarAnalyzer.class.getName());
+        logger.addHandler(handler);
+        try {
+            verdictWithList(list.toString());
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals(JarAnalyzer.MAX_LINE_WARNINGS + 1, records.size());
+        assertEquals(Integer.valueOf(50 - JarAnalyzer.MAX_LINE_WARNINGS),
+                records.get(records.size() - 1).getParameters()[1]);
     }
 
     /** The analyzer the engine makes is bounded by the class's own constant.  Runtime tier: fast. */
