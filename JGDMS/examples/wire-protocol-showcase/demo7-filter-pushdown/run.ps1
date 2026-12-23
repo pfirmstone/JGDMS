@@ -10,9 +10,8 @@
   server-side via the operator counters and the FilterEvaluation JFR stream.
 
   See run.sh for the bash version. The orchestrator exits non-zero if any
-  server-side or client-side claim fails, so this script's success is a real,
-  automated confirmation. (The §8.3 confused-deputy step is a best-effort
-  demonstration; see the README and Server.runConfusedDeputyBestEffort.)
+  server-side or client-side claim fails, the §8.3 confused-deputy step
+  included, so this script's success is a real, automated confirmation.
 #>
 $ErrorActionPreference = "Stop"
 $demo   = $PSScriptRoot
@@ -44,11 +43,16 @@ $roots = @(
     "service-starter"
 )
 
-$marker = Join-Path $jgdms "services\outrigger\outrigger-service\target\classes\org\apache\river\outrigger\FilterAdmission.class"
 $cpDir  = Join-Path $demo "target"
 New-Item -ItemType Directory -Force -Path $cpDir | Out-Null
 
-if (-not (Test-Path $marker)) {
+# Build when any module the classpath takes classes from has none. Out-of-date
+# classes are not detected.
+$unbuilt = @($mods | Where-Object {
+    -not (Get-ChildItem (Join-Path $jgdms "$_\target\classes") -Recurse -Filter *.class -ErrorAction SilentlyContinue | Select-Object -First 1)
+})
+if ($unbuilt.Count -gt 0) {
+    Write-Host "No compiled classes in: $($unbuilt -join ', ')"
     Write-Host "Building the reactor modules (offline, tests skipped)..."
     $plist = ($mods | ForEach-Object { $_ -replace '\\','/' }) -join ","
     Push-Location $jgdms

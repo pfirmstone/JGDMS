@@ -21,7 +21,8 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.TreeSet;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import net.jini.core.entry.Entry;
@@ -36,6 +37,7 @@ import net.jini.export.Exporter;
 import net.jini.jeri.AtomicILFactory;
 import net.jini.jeri.BasicJeriExporter;
 import net.jini.jeri.tcp.TcpServerEndpoint;
+import net.jini.space.AvailabilityEvent;
 import net.jini.space.FilteredTupleSpace;
 import net.jini.space.JavaSpace;
 import net.jini.space.MatchSet;
@@ -71,10 +73,12 @@ public final class ClientLogic {
     private boolean allHeld = true;
 
     // §8.3 state.
-    private final AtomicInteger pHits = new AtomicInteger(0);
+    private final LinkedBlockingQueue<RemoteEvent> pEvents = new LinkedBlockingQueue<>();
     private Exporter listenerExporter;
+    /** Strong reference: the exporter holds its object only weakly. */
+    private RemoteEventListener listener;
+    private long pNextSequence;
     private Transaction tq;
-    private int pBeforeUncommitted;
 
     /** Invoked reflectively by {@code Server} across the class-loader boundary. */
     public ClientLogic(Object space, Object txnMgr) throws Exception {
@@ -83,7 +87,8 @@ public final class ClientLogic {
         this.mgr = (TransactionManager) txnMgr;
         this.filter = EntryFilter.compile(RULE, WeatherReading.class);
         System.out.println("  client (child loader) can load WeatherReading and authored the filter:");
-        System.out.println("    " + RULE + "  (" + filter.length + " canonical FilterEnvelope bytes)");
+        System.out.println(new StringBuilder("    ").append(RULE).append("  (")
+                .append(filter.length).append(" canonical FilterEnvelope bytes)"));
         System.out.println();
     }
 
@@ -116,9 +121,10 @@ public final class ClientLogic {
         } finally {
             try { ms.getLease().cancel(); } catch (Exception ignore) {}
         }
-        System.out.println("  filtered contents returned: " + contents);
+        System.out.println(new StringBuilder("  filtered contents returned: ").append(contents));
         ok &= check(contents.equals(expected),
-              "§8.2 filtered contents = exactly the warm-northern entries " + expected);
+              new StringBuilder("§8.2 filtered contents = exactly the warm-northern entries ")
+                      .append(expected).toString());
         ok &= check(subclassSeen,
               "§8.4b a warm-northern NorthStationReading (subclass) was returned, filtered by inherited fields");
 
@@ -129,9 +135,10 @@ public final class ClientLogic {
             WeatherReading w = (WeatherReading) o;
             takenKeys.add(key(w.temperatureCelsius, w.stationName));
         }
-        System.out.println("  filtered take returned:     " + takenKeys);
+        System.out.println(new StringBuilder("  filtered take returned:     ").append(takenKeys));
         ok &= check(takenKeys.equals(expected),
-              "§8.2 filtered take removed exactly the warm-northern entries " + expected);
+              new StringBuilder("§8.2 filtered take removed exactly the warm-northern entries ")
+                      .append(expected).toString());
 
         drain();
 
@@ -156,8 +163,8 @@ public final class ClientLogic {
                 && key(((WeatherReading) resolved).temperatureCelsius,
                        ((WeatherReading) resolved).stationName).equals(key(26.0, "North Star"));
         ok &= check(resolvedOk,
-              "§8.4a the blocking filtered read resolved to the later warm-northern write "
-              + (resolved == null ? "(null)" : "(" + resolved + ")"));
+              new StringBuilder("§8.4a the blocking filtered read resolved to the later warm-northern write (")
+                      .append(resolved).append(')').toString());
         drain();
         return ok;
     }
@@ -170,47 +177,70 @@ public final class ClientLogic {
                 TcpServerEndpoint.getInstance("127.0.0.1", 0),
                 new AtomicILFactory(null, null, RemoteEventListener.class.getClassLoader()),
                 false, true);
-        RemoteEventListener pStub = (RemoteEventListener) listenerExporter.export(
-                new RemoteEventListener() {
-                    public void notify(RemoteEvent e) { pHits.incrementAndGet(); }
-                });
-        fjs.registerForAvailabilityEvent(
+        listener = new RemoteEventListener() {
+            public void notify(RemoteEvent e) { pEvents.add(e); }
+        };
+        RemoteEventListener pStub = (RemoteEventListener) listenerExporter.export(listener);
+        pNextSequence = fjs.registerForAvailabilityEvent(
                 Collections.singletonList(new WeatherReading()),
                 null,   // P is NOT a transaction participant
                 false,  // availability (not visibility-only)
-                pStub, 120_000L, null, filter);
+                pStub, 120_000L, null, filter).getSequenceNumber();
         System.out.println("  P registered a filtered standing availability query (non-participant).");
     }
 
-    public boolean qWriteUncommitted() throws Exception {
-        Transaction.Created tqc = TransactionFactory.create(mgr, 120_000L);
-        tq = tqc.transaction;
-        pBeforeUncommitted = pHits.get();
+    public void qWriteUncommitted() throws Exception {
+        tq = TransactionFactory.create(mgr, 120_000L).transaction;
         js.write(new WeatherReading(25.0, "North Ridge"), tq, Lease.FOREVER);
         System.out.println("  Q wrote a warm-northern entry under its uncommitted transaction Tq.");
-        Thread.sleep(1_500); // grace for any (erroneous) delivery
-        return check(pHits.get() == pBeforeUncommitted,
-              "§8.3 P's listener did NOT receive Q's txn-private entry while Tq uncommitted");
+    }
+
+    /** P's own filtered read of exactly Q's entry, while Tq is open. */
+    public boolean pReadWhileUncommitted() throws Exception {
+        return fjs.readIfExists(new WeatherReading(25.0, "North Ridge"),
+                null, JavaSpace.NO_WAIT, filter) == null;
+    }
+
+    /** Write a public warm-northern entry and take P's next event, which must be its own. */
+    public boolean writePublicMarker() throws Exception {
+        js.write(new WeatherReading(27.0, "North Marker"), null, Lease.FOREVER);
+        return nextEventIs("North Marker");
     }
 
     public boolean qCommit() throws Exception {
-        tq.commit();
+        tq.commit(30_000L);
         System.out.println("  Q committed Tq.");
-        boolean delivered = false;
-        long deadline = System.nanoTime() + 8_000L * 1_000_000L;
-        while (System.nanoTime() < deadline) {
-            if (pHits.get() > pBeforeUncommitted) { delivered = true; break; }
-            Thread.sleep(50);
+        return nextEventIs("North Ridge");
+    }
+
+    public void closeP() throws Exception {
+        listenerExporter.unexport(true);
+    }
+
+    /**
+     * P's next event: its sequence number follows the last one, so no event was
+     * generated in between, and its entry has this station name.
+     */
+    private boolean nextEventIs(String station) throws Exception {
+        RemoteEvent event = pEvents.poll(8, TimeUnit.SECONDS);
+        if (event == null) {
+            System.out.println(new StringBuilder("  P received no event; expected the one for ").append(station));
+            return false;
         }
-        return check(delivered,
-              "§8.3 after commit P's listener NOW receives the warm-northern entry");
+        WeatherReading reading = (WeatherReading) ((AvailabilityEvent) event).getEntry();
+        long expected = pNextSequence++;
+        System.out.println(new StringBuilder("  P received event ")
+                .append(event.getSequenceNumber()).append(" for ").append(reading.stationName)
+                .append(" (expected event ").append(expected).append(" for ")
+                .append(station).append(')'));
+        return event.getSequenceNumber() == expected && station.equals(reading.stationName);
     }
 
     // =====================================================================
     // §8.4c projection budget.
     // =====================================================================
     public boolean budgetCandidate() throws Exception {
-        String hugeNorthName = "North" + "x".repeat(70 * 1024); // >64 KiB, starts "North"
+        String hugeNorthName = new StringBuilder("North").append("x".repeat(70 * 1024)).toString(); // >64 KiB
         js.write(new WeatherReading(30.0, hugeNorthName), null, Lease.FOREVER);
         // Byte-equality template matching ONLY the huge candidate; the filter must
         // still EXCLUDE it (projection budget) -> readIfExists returns null.
@@ -218,7 +248,6 @@ public final class ClientLogic {
                 null, 3_000L, filter);
         boolean ok = check(hit == null,
               "§8.4c the >64 KiB warm-northern candidate was EXCLUDED (budget); targeted filtered read returned null");
-        try { if (listenerExporter != null) listenerExporter.unexport(true); } catch (Exception ignore) {}
         return ok;
     }
 
@@ -233,10 +262,12 @@ public final class ClientLogic {
         }
     }
 
-    private static String key(Double temp, String name) { return temp + "|" + name; }
+    private static String key(Double temp, String name) {
+        return new StringBuilder().append(temp).append('|').append(name).toString();
+    }
 
     private boolean check(boolean condition, String label) {
-        System.out.println("  " + (condition ? "[PASS] " : "[FAIL] ") + label);
+        System.out.println(new StringBuilder("  ").append(condition ? "[PASS] " : "[FAIL] ").append(label));
         if (!condition) allHeld = false;
         return condition;
     }
