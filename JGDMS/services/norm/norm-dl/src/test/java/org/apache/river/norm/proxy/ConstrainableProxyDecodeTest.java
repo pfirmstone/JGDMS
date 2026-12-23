@@ -48,6 +48,7 @@ import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.landlord.ConstrainableLandlordLease;
 import org.apache.river.landlord.Landlord;
+import org.apache.river.landlord.LandlordLease;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -174,6 +175,17 @@ public class ConstrainableProxyDecodeTest {
             assertEquals(codec(der), INTEGRITY.getConstraints(renew), second.getConstraints(serverRenew));
             assertEquals(codec(der), INTEGRITY.getConstraints(clear), second.getConstraints(serverClear));
         }
+    }
+
+    /**
+     * A lease of the wrong class that is not null. With only the null case tested, the class check
+     * could be weakened to a null test and nothing failed (mutant run, 2026-12-23).
+     */
+    @Test
+    public void leaseThatCannotBeConstrainedIsRefused() throws Exception {
+        refused(with(set(), SetProxy.class, "ourLease",
+                        new LandlordLease(ID, stub(Landlord.class, null), OTHER, Long.MAX_VALUE)),
+                "ourLease is not a ConstrainableLandlordLease");
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
