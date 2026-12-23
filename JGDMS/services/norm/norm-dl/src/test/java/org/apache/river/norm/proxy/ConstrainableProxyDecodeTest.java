@@ -23,18 +23,24 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.rmi.MarshalledObject;
 import java.util.Collections;
 import java.util.Objects;
 import net.jini.constraint.BasicMethodConstraints;
+import net.jini.core.constraint.ClientAuthentication;
+import net.jini.core.constraint.Delegation;
 import net.jini.core.constraint.Integrity;
+import net.jini.core.constraint.InvocationConstraint;
 import net.jini.core.constraint.InvocationConstraints;
 import net.jini.core.constraint.MarshallingFormat;
 import net.jini.core.constraint.MethodConstraints;
 import net.jini.core.constraint.RemoteMethodControl;
+import net.jini.core.event.RemoteEventListener;
 import net.jini.core.lease.Lease;
 import net.jini.id.Uuid;
 import net.jini.id.UuidFactory;
 import net.jini.io.MarshalledInstance;
+import net.jini.lease.LeaseRenewalSet;
 import org.apache.river.api.io.AtomicMarshalledInstance;
 import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
@@ -135,6 +141,39 @@ public class ConstrainableProxyDecodeTest {
     public void constraintsTheServerStubDoesNotCarryAreRefused() throws Exception {
         refused(with(set(), SetProxy.ConstrainableSetProxy.class, "methodConstraints", INTEGRITY),
                 "Inconsistent constraints on proxy");
+    }
+
+    /** Client constraints a peer could put in the serialized field: they hand the caller's identity on. */
+    private static final MethodConstraints DELEGATING = new BasicMethodConstraints(
+            new InvocationConstraints(
+                    new InvocationConstraint[] { ClientAuthentication.YES, Delegation.YES }, null));
+
+    /**
+     * {@code renewFor(Lease, long)} and the two clear methods go out through the second server
+     * stub. When the first stub already carries constraints the serialized field is checked against
+     * nothing, so it must not decide what the second stub carries: each of those calls has to be
+     * made under the constraints the proxy reports for it, which are the first stub's.
+     */
+    @Test
+    public void secondServerStubCarriesWhatTheProxyReports() throws Exception {
+        Method renew = LeaseRenewalSet.class.getMethod("renewFor", Lease.class, long.class);
+        Method serverRenew = NormServer.class.getMethod("renewFor",
+                Uuid.class, Lease.class, long.class, long.class);
+        Method clear = LeaseRenewalSet.class.getMethod("clearRenewalFailureListener");
+        Method serverClear = NormServer.class.getMethod("setRenewalFailureListener",
+                Uuid.class, RemoteEventListener.class, MarshalledObject.class);
+        for (boolean der : DER_THEN_JOSS) {
+            SetProxy sent = with((SetProxy) ((RemoteMethodControl) set()).setConstraints(INTEGRITY),
+                    SetProxy.ConstrainableSetProxy.class, "methodConstraints", DELEGATING);
+            SetProxy got = roundTrip(der, sent, SetProxy.ConstrainableSetProxy.class);
+            MethodConstraints reported = ((RemoteMethodControl) got).getConstraints();
+            MethodConstraints second = ((RemoteMethodControl) got.server2()).getConstraints();
+            assertNotNull(codec(der), second);
+            assertEquals(codec(der), reported.getConstraints(renew), second.getConstraints(serverRenew));
+            assertEquals(codec(der), reported.getConstraints(clear), second.getConstraints(serverClear));
+            assertEquals(codec(der), INTEGRITY.getConstraints(renew), second.getConstraints(serverRenew));
+            assertEquals(codec(der), INTEGRITY.getConstraints(clear), second.getConstraints(serverClear));
+        }
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
