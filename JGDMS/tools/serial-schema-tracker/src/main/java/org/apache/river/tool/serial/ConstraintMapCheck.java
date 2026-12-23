@@ -28,8 +28,11 @@ import java.nio.file.Paths;
 import java.rmi.Remote;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -64,11 +67,26 @@ import org.objectweb.asm.Type;
  *       methods of its superclass chain, of their nested classes, and of the
  *       classes those methods instantiate that hold a stub of the same type. A
  *       method overridden further down the chain is not live unless it is
- *       invoked with {@code super}.</li>
+ *       invoked with {@code super}. Also live: the default methods of the
+ *       scanned interfaces the chain implements, and a method or constructor
+ *       of another scanned class that a live method hands the stub to as an
+ *       argument declared with a {@code Remote} interface type.</li>
  * </ul>
  *
- * <p>Limit: a proxy with two stubs constrained from two maps is checked against
- * the union of the two, so this cannot tell which stub a call goes through.
+ * <p>Limits, each pinned by a test in {@code ConstraintMapCheckReachTest}
+ * (measured 2026-12-23). None of these is reported:
+ * <ul>
+ *   <li>A proxy with two stubs constrained from two maps is checked against
+ *       the union of the two, so this cannot tell which stub a call goes
+ *       through.</li>
+ *   <li>Only the server method of a pair is compared. A client method whose
+ *       server call is paired with a different client method passes, although
+ *       the call then goes out under that other method's constraints.</li>
+ *   <li>A class that holds a stub and has no map (a pass-through proxy) is not
+ *       a proxy here, whatever its methods are named.</li>
+ *   <li>A stub handed on as {@code Object}, kept in a field of a type that is
+ *       not a {@code Remote} interface, or called by reflection is lost.</li>
+ * </ul>
  *
  * <p>Also a failure, so that the check cannot pass by seeing nothing: no proxy
  * found, a proxy with no server call, or a map naming a {@code Remote} method
@@ -109,6 +127,7 @@ public final class ConstraintMapCheck {
     private static final class ClassInfo {
         String name;
         String superName;
+        String[] interfaces = new String[0];
         int access;
         final Map<String, MethodInfo> methods = new LinkedHashMap<String, MethodInfo>();
     }
@@ -254,12 +273,17 @@ public final class ConstraintMapCheck {
             Map<String, Set<Class<?>>> stubTypes, ClassLoader loader, Result result) {
         Set<Class<?>> stubs = stubTypes.get(proxy.name);
         Set<String> family = new HashSet<String>();
+        Set<String> own = new HashSet<String>();
+        ClassInfo top = null;
         for (ClassInfo k = classes.get(proxy.name); k != null; k = classes.get(k.superName)) {
             Class<?> c = load(k.name, loader, result);
             if (c != null && declaresAny(c, stubs)) {
                 family.add(k.name);
             }
+            own.add(k.name);
+            top = k;
         }
+        outsideScan(proxy, top, loader, result);
         Set<String> seen = new LinkedHashSet<String>();
         Deque<String> todo = new ArrayDeque<String>();
         todo.add(proxy.name);
@@ -269,10 +293,13 @@ public final class ConstraintMapCheck {
                 continue;
             }
             List<ClassInfo> chain = new ArrayList<ClassInfo>();
+            Set<String> rootChain = new HashSet<String>();
             for (ClassInfo k = classes.get(root); k != null; k = classes.get(k.superName)) {
                 chain.add(k);
+                rootChain.add(k.name);
             }
             List<MethodInfo> live = liveMethods(chain);
+            live.addAll(defaultMethods(chain, classes));
             for (ClassInfo k : chain) {
                 String prefix = new StringBuilder(k.name).append('$').toString();
                 for (ClassInfo nested : classes.values()) {
@@ -282,11 +309,39 @@ public final class ConstraintMapCheck {
                     }
                 }
             }
-            for (MethodInfo m : live) {
+            Set<MethodInfo> done =
+                    Collections.newSetFromMap(new IdentityHashMap<MethodInfo, Boolean>());
+            // live grows while it is read: a helper method is appended below.
+            for (int i = 0; i < live.size(); i++) {
+                MethodInfo m = live.get(i);
+                if (!done.add(m)) {
+                    continue;
+                }
                 for (Call call : m.calls) {
                     String server = serverCall(call, stubs, loader, result);
                     if (server != null) {
                         proxy.calls.add(server);
+                        continue;
+                    }
+                    // The stub handed to another scanned class as an argument.
+                    // The chain itself is already decided by liveMethods, and
+                    // another proxy is checked against its own maps.
+                    if (!classes.containsKey(call.owner) || own.contains(call.owner)
+                            || rootChain.contains(call.owner)
+                            || stubTypes.containsKey(call.owner)
+                            || !takesStub(call.desc, stubs, loader)) {
+                        continue;
+                    }
+                    if ("<init>".equals(call.name)) {
+                        if (!extendsAny(classes, call.owner, family)) {
+                            todo.add(call.owner);
+                        }
+                    } else {
+                        MethodInfo helper = find(classes, call.owner,
+                                new StringBuilder(call.name).append(call.desc).toString());
+                        if (helper != null) {
+                            live.add(helper);
+                        }
                     }
                 }
                 for (String created : m.news) {
@@ -302,6 +357,101 @@ public final class ConstraintMapCheck {
                 }
             }
         }
+    }
+
+    /**
+     * A superclass that was not scanned could make server calls nobody reads,
+     * so it fails the check rather than passing unseen.
+     */
+    private static void outsideScan(Proxy proxy, ClassInfo top, ClassLoader loader,
+            Result result) {
+        if (top == null || top.superName == null) {
+            return;
+        }
+        for (Class<?> k = load(top.superName, loader, result);
+                k != null && k != Object.class; k = k.getSuperclass()) {
+            if (!k.getName().startsWith("java.")) {
+                result.failures.add(new StringBuilder(proxy.name).append(" extends ")
+                        .append(k.getName())
+                        .append(", which was not scanned: its server calls cannot be checked")
+                        .toString());
+                return;
+            }
+        }
+    }
+
+    /**
+     * The default (and helper) methods of the scanned interfaces a chain
+     * implements, except a default the chain overrides and never invokes
+     * with {@code super}.
+     */
+    private static List<MethodInfo> defaultMethods(List<ClassInfo> chain,
+            Map<String, ClassInfo> classes) {
+        Set<String> declared = new HashSet<String>();
+        Set<String> viaSuper = new HashSet<String>();
+        Deque<String> todo = new ArrayDeque<String>();
+        for (ClassInfo k : chain) {
+            for (MethodInfo m : k.methods.values()) {
+                declared.add(m.sig);
+                for (Call call : m.calls) {
+                    if (call.special) {
+                        viaSuper.add(new StringBuilder(call.owner).append(' ')
+                                .append(call.name).append(call.desc).toString());
+                    }
+                }
+            }
+            todo.addAll(Arrays.asList(k.interfaces));
+        }
+        List<MethodInfo> found = new ArrayList<MethodInfo>();
+        Set<String> seen = new HashSet<String>();
+        while (!todo.isEmpty()) {
+            ClassInfo itf = classes.get(todo.remove());
+            if (itf == null || !seen.add(itf.name)) {
+                continue;
+            }
+            todo.addAll(Arrays.asList(itf.interfaces));
+            for (MethodInfo m : itf.methods.values()) {
+                if (!declared.contains(m.sig) || viaSuper.contains(
+                        new StringBuilder(itf.name).append(' ').append(m.sig).toString())) {
+                    found.add(m);
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Whether a method takes a parameter through which one of these stubs can pass. */
+    private static boolean takesStub(String desc, Set<Class<?>> stubs, ClassLoader loader) {
+        for (Type t : Type.getArgumentTypes(desc)) {
+            if (t.getSort() != Type.OBJECT) {
+                continue;
+            }
+            Class<?> c;
+            try {
+                c = Class.forName(t.getClassName(), false, loader);
+            } catch (ClassNotFoundException | LinkageError e) {
+                continue;
+            }
+            if (!c.isInterface() || !Remote.class.isAssignableFrom(c)) {
+                continue;
+            }
+            for (Class<?> stub : stubs) {
+                if (c.isAssignableFrom(stub)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static MethodInfo find(Map<String, ClassInfo> classes, String owner, String sig) {
+        for (ClassInfo k = classes.get(owner); k != null; k = classes.get(k.superName)) {
+            MethodInfo m = k.methods.get(sig);
+            if (m != null) {
+                return m;
+            }
+        }
+        return null;
     }
 
     private static boolean extendsAny(Map<String, ClassInfo> classes, String name,
@@ -503,6 +653,12 @@ public final class ConstraintMapCheck {
                     String superName, String[] interfaces) {
                 info.name = name.replace('/', '.');
                 info.superName = superName == null ? null : superName.replace('/', '.');
+                if (interfaces != null) {
+                    info.interfaces = new String[interfaces.length];
+                    for (int i = 0; i < interfaces.length; i++) {
+                        info.interfaces[i] = interfaces[i].replace('/', '.');
+                    }
+                }
                 info.access = access;
             }
 
