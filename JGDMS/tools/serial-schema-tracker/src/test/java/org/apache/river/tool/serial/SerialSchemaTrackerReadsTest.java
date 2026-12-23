@@ -99,6 +99,27 @@ public class SerialSchemaTrackerReadsTest {
         }
     }
 
+    /** A read chained on a call that returns the {@code GetArg}, as {@code validateInvariants} does. */
+    @AtomicSerial
+    @Stateless
+    static class ChainedRead extends Base {
+        static GetArg check(GetArg arg) throws IOException, ClassNotFoundException {
+            arg.validateInvariants(new String[] { "first" }, new Class[] { Object.class },
+                    new boolean[] { false }).get("chained", null);
+            check(arg).get("returned", null);
+            return arg;
+        }
+    }
+
+    /** A constant passed elsewhere must not be taken for the name of a later read. */
+    @AtomicSerial
+    static class ComputedNameAfterAConstant extends Base {
+        static void check(GetArg arg, String name) throws IOException, ClassNotFoundException {
+            name.concat("unrelated");
+            arg.get(name, null);
+        }
+    }
+
     @AtomicSerial
     static class ComputedName extends Base {
         static void check(GetArg arg, String name) throws IOException, ClassNotFoundException {
@@ -131,6 +152,20 @@ public class SerialSchemaTrackerReadsTest {
     public void everyReadMethodIsSeen() throws Exception {
         assertEquals(Arrays.asList("check: server", "check: other", "check: first", "check: second"),
                 scan(StatelessReads.class).get(new StringBuilder().append(PREFIX).append("StatelessReads").toString()).undeclaredReads);
+    }
+
+    @Test
+    public void chainedReadsAreSeen() throws Exception {
+        assertEquals(Arrays.asList("check: first", "check: chained", "check: returned"),
+                scan(ChainedRead.class).get(PREFIX + "ChainedRead").undeclaredReads);
+    }
+
+    @Test
+    public void aVariableNameIsNotTakenForAnEarlierConstant() throws Exception {
+        SerialSchemaTracker.Schema found = scan(ComputedNameAfterAConstant.class)
+                .get(PREFIX + "ComputedNameAfterAConstant");
+        assertEquals(Collections.<String>emptyList(), found.undeclaredReads);
+        assertEquals(Arrays.asList("check"), found.unresolvedReads);
     }
 
     @Test

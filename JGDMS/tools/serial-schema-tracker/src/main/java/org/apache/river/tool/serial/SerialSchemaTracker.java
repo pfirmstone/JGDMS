@@ -106,6 +106,8 @@ public final class SerialSchemaTracker {
     private static final String SERIAL_ENTRY  = "Lnet/jini/core/entry/SerialEntry;";
     private static final String ATOMIC_SERIAL = "Lorg/apache/river/api/io/AtomicSerial;";
     private static final String GET_ARG       = "org/apache/river/api/io/AtomicSerial$GetArg";
+    private static final String GET_ARG_TYPE  = "Lorg/apache/river/api/io/AtomicSerial$GetArg;";
+    private static final String RETURNS_GET_ARG = ")Lorg/apache/river/api/io/AtomicSerial$GetArg;";
 
     enum Kind { ENTRY, ATOMIC }
 
@@ -162,8 +164,11 @@ public final class SerialSchemaTracker {
 
     /**
      * Records the field names a method passes to {@code GetArg}. A constant name is the
-     * {@code LDC} that directly follows the load of the {@code GetArg} reference; for
-     * {@code validateInvariants} it is each string stored into the names array.
+     * {@code LDC} that directly follows the instruction pushing the {@code GetArg} reference: a
+     * local load, or a call or field read yielding a {@code GetArg}. For
+     * {@code validateInvariants} it is each string stored into the names array. A variable in
+     * the name position discards the constant seen before, so a read is never attributed to an
+     * earlier one.
      */
     static final class ReadCollector extends MethodVisitor {
         private final String method;
@@ -181,6 +186,7 @@ public final class SerialSchemaTracker {
         private void other() { afterLoad = false; inElement = false; }
 
         @Override public void visitVarInsn(int op, int var) {
+            if (afterLoad && op == Opcodes.ALOAD) pending = null;
             other();
             afterLoad = op == Opcodes.ALOAD;
         }
@@ -190,7 +196,11 @@ public final class SerialSchemaTracker {
             inElement = op == Opcodes.DUP || (inElement && constantIndex);
         }
         @Override public void visitIntInsn(int op, int operand) { afterLoad = false; }
-        @Override public void visitFieldInsn(int op, String owner, String name, String desc) { other(); }
+        @Override public void visitFieldInsn(int op, String owner, String name, String desc) {
+            if (afterLoad && op == Opcodes.GETSTATIC) pending = null;
+            other();
+            afterLoad = desc.equals(GET_ARG_TYPE);
+        }
         @Override public void visitTypeInsn(int op, String type) { other(); }
         @Override public void visitLdcInsn(Object cst) {
             if (cst instanceof String) {
@@ -201,6 +211,7 @@ public final class SerialSchemaTracker {
         }
         @Override public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
             other();
+            afterLoad = desc.endsWith(RETURNS_GET_ARG);
             if (!GET_ARG.equals(owner)) return;
             if ("validateInvariants".equals(name)) {
                 for (String field : arrayNames) out.add(new String[]{method, field});
