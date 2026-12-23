@@ -3125,7 +3125,7 @@ public final class ObjectCodec {
         }
         if (AnyCodec.ANY.equals(elemWT)) {
             // The self-describing Any element (memo §4): dispatch on the element's own context tag.
-            // AnyCodec.decode reads exactly one AnyElement TLV, advancing the reader, and enforces
+            // AnyCodec.decode reads exactly one AnyValue TLV, advancing the reader, and enforces
             // the four decoder fences (depth-thread, ATOMIC-gate reuse, hard-reject, canonical tag).
             return AnyCodec.decode(reader, depth, decodeUnit, resolution);
         }

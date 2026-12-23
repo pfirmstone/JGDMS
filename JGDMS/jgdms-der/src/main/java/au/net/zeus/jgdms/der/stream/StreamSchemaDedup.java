@@ -1765,7 +1765,7 @@ final class StreamSchemaDedup {
     // =========================================================================
 
     /**
-     * One {@code AnyElement} TLV: scalars {@code [0..9]} and NULL verbatim;
+     * One {@code AnyValue} TLV: NULL and the scalars {@code [0..9]} verbatim;
      * {@code [20]} unwraps to a nested site, which a verifying instance requires not to be NULL; {@code [30]}/{@code [31]} unwrap to an
      * inner SET/SEQUENCE of Any elements (map entries are bare inner SEQUENCEs of two
      * Any elements). Depth: a collection arm costs a level here, as it does in
