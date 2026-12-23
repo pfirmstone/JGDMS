@@ -143,8 +143,8 @@ public final class EndpointLocator {
         Ctx root = Ctx.root("$", 1);
         try {
             if (!MarshalledInstanceRecord.PAYLOAD_FORMAT.equals(record.payloadFormat())) {
-                throw fail(root, "record payloadFormat '" + record.payloadFormat()
-                        + "' is not " + MarshalledInstanceRecord.PAYLOAD_FORMAT);
+                throw fail(root, new StringBuilder("record payloadFormat '").append(record.payloadFormat())
+                        .append("' is not ").append(MarshalledInstanceRecord.PAYLOAD_FORMAT).toString());
             }
             List<AtomicSerialSchemaRecord> chain = w.chain(root, record.schemaBytes());
             if (!Arrays.equals(chain.get(0).schemaDigest(), record.schemaDigest())) {
@@ -182,8 +182,8 @@ public final class EndpointLocator {
         try {
             String fmt = payloadFormat == null ? JOSS : payloadFormat;
             if (!MarshalledInstanceRecord.PAYLOAD_FORMAT.equals(fmt)) {
-                throw fail(root, "payloadFormat '" + fmt + "' is not "
-                        + MarshalledInstanceRecord.PAYLOAD_FORMAT);
+                throw fail(root, new StringBuilder("payloadFormat '").append(fmt).append("' is not ")
+                        .append(MarshalledInstanceRecord.PAYLOAD_FORMAT).toString());
             }
             int len = payloadBytes.length;
             if (schemaBytes == null || schemaBytes.length == 0) {
@@ -264,19 +264,19 @@ public final class EndpointLocator {
     }
 
     private static DerException fail(Ctx c, String message) {
-        return new PathException("EndpointLocator: at " + c.path + ": " + message, null);
+        return new PathException(new StringBuilder("EndpointLocator: at ").append(c.path).append(": ").append(message).toString(), null);
     }
 
     private static DerException at(Ctx c, DerException e) {
         if (e instanceof PathException) {
             return e;
         }
-        return new PathException("EndpointLocator: at " + c.path + ": " + e.getMessage(), e);
+        return new PathException(new StringBuilder("EndpointLocator: at ").append(c.path).append(": ").append(e.getMessage()).toString(), e);
     }
 
     private static DerException internal(Ctx c, RuntimeException e) {
-        return new PathException("EndpointLocator: at " + c.path + ": refused, unexpected "
-                + e.getClass().getName() + ": " + e.getMessage(), e);
+        return new PathException(new StringBuilder("EndpointLocator: at ").append(c.path).append(": refused, unexpected ")
+                .append(e.getClass().getName()).append(": ").append(e.getMessage()).toString(), e);
     }
 
     /**
@@ -290,7 +290,7 @@ public final class EndpointLocator {
         }
 
         Ctx child(String suffix) {
-            return new Ctx(path + suffix, frames, depth, miLevel);
+            return new Ctx(new StringBuilder().append(path).append(suffix).toString(), frames, depth, miLevel);
         }
 
         Ctx push(Enclosing e) {
@@ -356,7 +356,7 @@ public final class EndpointLocator {
             }
             Tlv t = parse(start, end);
             if (t.end != end) {
-                throw fail(c, "trailing bytes after " + t.tag);
+                throw fail(c, new StringBuilder("trailing bytes after ").append(t.tag).toString());
             }
             return t;
         }
@@ -384,8 +384,8 @@ public final class EndpointLocator {
 
         private void checkDepth(Ctx c, int depth) throws DerException {
             if (depth > ObjectCodec.MAX_NESTING) {
-                throw fail(c, "nesting depth " + depth + " exceeds MAX_NESTING ("
-                        + ObjectCodec.MAX_NESTING + ")");
+                throw fail(c, new StringBuilder("nesting depth ").append(depth).append(" exceeds MAX_NESTING (")
+                        .append(ObjectCodec.MAX_NESTING).append(")").toString());
             }
         }
 
@@ -425,8 +425,8 @@ public final class EndpointLocator {
                     walkNestedRecord(t, c, required);
                     return;
                 }
-                throw fail(c, "unexpected tag " + t.tag
-                        + " in an object slot (expected NULL, [7], [8] or SEQUENCE)");
+                throw fail(c, new StringBuilder("unexpected tag ").append(t.tag)
+                        .append(" in an object slot (expected NULL, [7], [8] or SEQUENCE)").toString());
             } catch (DerException e) {
                 throw at(c, e);
             }
@@ -454,7 +454,7 @@ public final class EndpointLocator {
             }
             Tlv p = parse(seq.position(), t.end);
             if (!Tag.OCTET_STRING.equals(p.tag)) {
-                throw fail(c, "nested record payload is " + p.tag + ", not OCTET STRING");
+                throw fail(c, new StringBuilder("nested record payload is ").append(p.tag).append(", not OCTET STRING").toString());
             }
             if (p.end != t.end) {
                 throw fail(c, "nested record has trailing content after its payload");
@@ -462,8 +462,8 @@ public final class EndpointLocator {
             List<AtomicSerialSchemaRecord> records = chain(c, slice(chainStart, chainStart + chainLen));
             String leaf = records.get(0).className();
             if (required && !config.endpoints().containsKey(leaf)) {
-                throw fail(c, "required endpoint slot holds a record of unrecognised class '"
-                        + leaf + "'");
+                throw fail(c, new StringBuilder("required endpoint slot holds a record of unrecognised class '")
+                        .append(leaf).append("'").toString());
             }
             Ctx inner = c.push(frame(Kind.NESTED_RECORD, c, t))
                     .push(frame(Kind.RECORD_PAYLOAD, c, p))
@@ -499,8 +499,8 @@ public final class EndpointLocator {
                 throw fail(c, "[8] proxy interface count overflow");
             }
             if (count <= 0 || count > ProxyWireSupport.MAX_PROXY_INTERFACES) {
-                throw fail(c, "[8] proxy interface count " + count + " out of range (1.."
-                        + ProxyWireSupport.MAX_PROXY_INTERFACES + ")");
+                throw fail(c, new StringBuilder("[8] proxy interface count ").append(count).append(" out of range (1..")
+                        .append(ProxyWireSupport.MAX_PROXY_INTERFACES).append(")").toString());
             }
             List<String> names = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
@@ -519,7 +519,7 @@ public final class EndpointLocator {
                 checkDepth(c, c.depth);
                 Tlv h = exact(start, end, c);
                 if (!Tag.SEQUENCE.equals(h.tag)) {
-                    throw fail(c, "hierarchy payload is " + h.tag + ", not SEQUENCE");
+                    throw fail(c, new StringBuilder("hierarchy payload is ").append(h.tag).append(", not SEQUENCE").toString());
                 }
                 Ctx hc = c.push(frame(Kind.HIERARCHY, c, h));
                 int findingIndex = findings.size();
@@ -530,14 +530,14 @@ public final class EndpointLocator {
                 for (int i = leafFirst.size() - 1; i >= 0; i--) {
                     AtomicSerialSchemaRecord rec = leafFirst.get(i);
                     if (!hr.hasMore()) {
-                        throw fail(c, "hierarchy has no SEQUENCE for class '" + rec.className() + "'");
+                        throw fail(c, new StringBuilder("hierarchy has no SEQUENCE for class '").append(rec.className()).append("'").toString());
                     }
                     int cs = hr.position();
                     int ce = hr.skipTlv();
                     Tlv cls = parse(cs, ce);
                     if (!Tag.SEQUENCE.equals(cls.tag)) {
-                        throw fail(c, "fields of class '" + rec.className() + "' are " + cls.tag
-                                + ", not SEQUENCE");
+                        throw fail(c, new StringBuilder("fields of class '").append(rec.className()).append("' are ").append(cls.tag)
+                                .append(", not SEQUENCE").toString());
                     }
                     boolean isMi = MARSHALLED_INSTANCE.equals(rec.className());
                     DerFieldStore store = null;
@@ -568,17 +568,17 @@ public final class EndpointLocator {
             DerReader fr = new DerReader(buf, cls.contentStart, cls.end);
             for (AtomicSerialFieldDef def : rec.fields()) {
                 if (!fr.hasMore()) {
-                    throw fail(cc, "class '" + rec.className() + "' has no TLV for field '"
-                            + def.wireName() + "'");
+                    throw fail(cc, new StringBuilder("class '").append(rec.className()).append("' has no TLV for field '")
+                            .append(def.wireName()).append("'").toString());
                 }
                 int fs = fr.position();
                 int fe = fr.skipTlv();
                 ranges.put(def.wireName(), new int[] {fs, fe});
                 boolean required = config.isRequiredSlot(rec.className(), def.wireName());
-                walkField(fs, fe, def.wireType(), cc.child("." + def.wireName()), required);
+                walkField(fs, fe, def.wireType(), cc.child(new StringBuilder(".").append(def.wireName()).toString()), required);
             }
             if (fr.hasMore()) {
-                throw fail(cc, "class '" + rec.className() + "' has more TLVs than schema fields");
+                throw fail(cc, new StringBuilder("class '").append(rec.className()).append("' has more TLVs than schema fields").toString());
             }
             return ranges;
         }
@@ -587,12 +587,12 @@ public final class EndpointLocator {
                 throws DerException {
             try {
                 if (required && !NESTED.equals(wireType)) {
-                    throw fail(c, "required endpoint slot has wire type '" + wireType
-                            + "', not '" + NESTED + "'");
+                    throw fail(c, new StringBuilder("required endpoint slot has wire type '").append(wireType)
+                            .append("', not '").append(NESTED).append("'").toString());
                 }
                 if (NESTED.equals(wireType)) {
                     walkSlot(fs, fe, c, required);
-                } else if (wireType.startsWith("array:" + NESTED + ":")) {
+                } else if (wireType.startsWith(new StringBuilder("array:").append(NESTED).append(":").toString())) {
                     walkNestedArray(fs, fe, c);
                 } else if (CollectionWireTypes.isCollection(wireType)) {
                     walkCollection(fs, fe, wireType, c);
@@ -610,7 +610,7 @@ public final class EndpointLocator {
             DerReader r = new DerReader(buf, s, e);
             DerFieldStore.validateValueClassFree(r, wireType);
             if (r.hasMore()) {
-                throw fail(c, "trailing bytes after value of wire type '" + wireType + "'");
+                throw fail(c, new StringBuilder("trailing bytes after value of wire type '").append(wireType).append("'").toString());
             }
         }
 
@@ -620,7 +620,7 @@ public final class EndpointLocator {
                 return;
             }
             if (!Tag.SEQUENCE.equals(t.tag)) {
-                throw fail(c, "object array is " + t.tag + ", not SEQUENCE or NULL");
+                throw fail(c, new StringBuilder("object array is ").append(t.tag).append(", not SEQUENCE or NULL").toString());
             }
             Ctx ac = c.push(frame(Kind.ARRAY, c, t));
             DerReader r = new DerReader(buf, t.contentStart, t.end);
@@ -628,7 +628,7 @@ public final class EndpointLocator {
             while (r.hasMore()) {
                 int es = r.position();
                 int ee = r.skipTlv();
-                walkSlot(es, ee, ac.child("[" + i + "]"), false);
+                walkSlot(es, ee, ac.child(new StringBuilder("[").append(i).append("]").toString()), false);
                 i++;
             }
         }
@@ -642,7 +642,7 @@ public final class EndpointLocator {
             boolean canonical = CollectionWireTypes.isCanonicalise(token);
             Tag expected = canonical ? Tag.SET : Tag.SEQUENCE;
             if (!expected.equals(t.tag)) {
-                throw fail(c, "collection '" + token + "' is " + t.tag + ", not " + expected);
+                throw fail(c, new StringBuilder("collection '").append(token).append("' is ").append(t.tag).append(", not ").append(expected).toString());
             }
             Enclosing plain = frame(Kind.COLLECTION, c, t, false, null);
             Enclosing ordered = frame(Kind.COLLECTION, c, t, canonical, null);
@@ -654,14 +654,14 @@ public final class EndpointLocator {
                 String[] kv = CollectionWireTypes.mapKeyValueWireTypes(token);
                 while (body.hasMore()) {
                     if (++count > ObjectCodec.MAX_COLLECTION) {
-                        throw fail(c, "entry count exceeds MAX_COLLECTION ("
-                                + ObjectCodec.MAX_COLLECTION + ")");
+                        throw fail(c, new StringBuilder("entry count exceeds MAX_COLLECTION (")
+                                .append(ObjectCodec.MAX_COLLECTION).append(")").toString());
                     }
                     int i = count - 1;
                     int es = body.position();
                     Tlv entry = parse(es, body.skipTlv());
                     if (!Tag.SEQUENCE.equals(entry.tag)) {
-                        throw fail(c, "map entry is " + entry.tag + ", not SEQUENCE");
+                        throw fail(c, new StringBuilder("map entry is ").append(entry.tag).append(", not SEQUENCE").toString());
                     }
                     DerReader er = new DerReader(buf, entry.contentStart, entry.end);
                     if (!er.hasMore()) {
@@ -679,8 +679,8 @@ public final class EndpointLocator {
                     }
                     Ctx kc = c.push(ordered).push(frame(Kind.MAP_ENTRY, c, entry));
                     Ctx vc = c.push(plain).push(frame(Kind.MAP_ENTRY, c, entry));
-                    walkElement(ks, ke, kv[0], kc.child("[key " + i + "]"));
-                    walkElement(vs, ve, kv[1], vc.child("[value " + i + "]"));
+                    walkElement(ks, ke, kv[0], kc.child(new StringBuilder("[key ").append(i).append("]").toString()));
+                    walkElement(vs, ve, kv[1], vc.child(new StringBuilder("[value ").append(i).append("]").toString()));
                     if (canonical) {
                         checkOrder(c, prevStart, prevEnd, ks, ke, false);
                         prevStart = ks;
@@ -694,12 +694,12 @@ public final class EndpointLocator {
             Ctx ec = c.push(ordered);
             while (body.hasMore()) {
                 if (++count > ObjectCodec.MAX_COLLECTION) {
-                    throw fail(c, "element count exceeds MAX_COLLECTION ("
-                            + ObjectCodec.MAX_COLLECTION + ")");
+                    throw fail(c, new StringBuilder("element count exceeds MAX_COLLECTION (")
+                            .append(ObjectCodec.MAX_COLLECTION).append(")").toString());
                 }
                 int es = body.position();
                 int ee = body.skipTlv();
-                walkElement(es, ee, elemWT, ec.child("[" + (count - 1) + "]"));
+                walkElement(es, ee, elemWT, ec.child(new StringBuilder("[").append(count - 1).append("]").toString()));
                 if (canonical) {
                     checkOrder(c, prevStart, prevEnd, es, ee, multiset);
                     prevStart = es;
@@ -745,22 +745,22 @@ public final class EndpointLocator {
                 return;
             }
             if (t.tag.tagClass() != Tag.CLASS_CONTEXT) {
-                throw fail(c, "Any element has non-context tag " + t.tag);
+                throw fail(c, new StringBuilder("Any element has non-context tag ").append(t.tag).toString());
             }
             int n = t.tag.tagNumber();
             boolean constructed = t.tag.isConstructed();
             if (n <= 9) {
                 if (constructed) {
-                    throw fail(c, "scalar Any tag [" + n + "] must be primitive");
+                    throw fail(c, new StringBuilder("scalar Any tag [").append(n).append("] must be primitive").toString());
                 }
                 ObjectCodec.validateAnyScalarArm(n, slice(t.contentStart, t.end));
                 return;
             }
             if (n != 20 && n != 30 && n != 31) {
-                throw fail(c, "unregistered Any tag [" + n + "]");
+                throw fail(c, new StringBuilder("unregistered Any tag [").append(n).append("]").toString());
             }
             if (!constructed) {
-                throw fail(c, "Any tag [" + n + "] must be constructed");
+                throw fail(c, new StringBuilder("Any tag [").append(n).append("] must be constructed").toString());
             }
             Tlv inner = exact(t.contentStart, t.end, c);
             int next = c.depth + 1;
@@ -772,7 +772,7 @@ public final class EndpointLocator {
             }
             boolean canonical = n == 30;
             if (!(canonical ? Tag.SET : Tag.SEQUENCE).equals(inner.tag)) {
-                throw fail(c, "Any collection [" + n + "] holds " + inner.tag);
+                throw fail(c, new StringBuilder("Any collection [").append(n).append("] holds ").append(inner.tag).toString());
             }
             boolean map = false;
             if (inner.contentLength() > 0) {
@@ -793,7 +793,7 @@ public final class EndpointLocator {
             try {
                 for (String name : new String[] {"payloadBytes", "schemaBytes", "payloadFormat", "hash"}) {
                     if (!ranges.containsKey(name)) {
-                        throw fail(cc, "MarshalledInstance record has no '" + name + "' field");
+                        throw fail(cc, new StringBuilder("MarshalledInstance record has no '").append(name).append("' field").toString());
                     }
                 }
                 Object payload = store.get("payloadBytes", null);
@@ -809,32 +809,32 @@ public final class EndpointLocator {
                 int hashValue = (Integer) hash;
                 if (payload == null) {
                     if (hashValue != 13) {
-                        throw fail(cc, "MarshalledInstance with null payload has hash " + hashValue);
+                        throw fail(cc, new StringBuilder("MarshalledInstance with null payload has hash ").append(hashValue).toString());
                     }
                     return;
                 }
                 String fmt = format == null ? JOSS : (String) format;
                 if (!MarshalledInstanceRecord.PAYLOAD_FORMAT.equals(fmt)) {
-                    throw fail(cc, "MarshalledInstance carries a payload in format '" + fmt
-                            + "'; only " + MarshalledInstanceRecord.PAYLOAD_FORMAT
-                            + " payloads can be inspected");
+                    throw fail(cc, new StringBuilder("MarshalledInstance carries a payload in format '").append(fmt)
+                            .append("'; only ").append(MarshalledInstanceRecord.PAYLOAD_FORMAT)
+                            .append(" payloads can be inspected").toString());
                 }
                 int[] pr = ranges.get("payloadBytes");
                 Tlv p = parse(pr[0], pr[1]);
                 if (!Tag.OCTET_STRING.equals(p.tag)) {
-                    throw fail(cc, "MarshalledInstance payloadBytes is " + p.tag);
+                    throw fail(cc, new StringBuilder("MarshalledInstance payloadBytes is ").append(p.tag).toString());
                 }
                 int h = 0;
                 for (int i = p.contentStart; i < p.end; i++) {
                     h = 31 * h + buf[i];
                 }
                 if (h != hashValue) {
-                    throw fail(cc, "MarshalledInstance hash " + hashValue
-                            + " does not match its payload (" + h + ")");
+                    throw fail(cc, new StringBuilder("MarshalledInstance hash ").append(hashValue)
+                            .append(" does not match its payload (").append(h).append(")").toString());
                 }
                 int limit = DerInputLimits.DEFAULT.maxMarshalledInstanceNesting();
                 if (cc.miLevel >= limit) {
-                    throw fail(cc, "MarshalledInstance nesting exceeds " + limit);
+                    throw fail(cc, new StringBuilder("MarshalledInstance nesting exceeds ").append(limit).toString());
                 }
                 int[] hr = ranges.get("hash");
                 MarshalledInstanceHash mih = new MarshalledInstanceHash(hr[0], hr[1] - hr[0], hashValue);
@@ -861,7 +861,7 @@ public final class EndpointLocator {
             try {
                 Tlv t = exact(s, e, c);
                 if (t.tag.tagClass() != Tag.CLASS_CONTEXT) {
-                    throw fail(c, "object-stream item has non-context tag " + t.tag);
+                    throw fail(c, new StringBuilder("object-stream item has non-context tag ").append(t.tag).toString());
                 }
                 int n = t.tag.tagNumber();
                 boolean constructed = t.tag.isConstructed();
@@ -875,7 +875,7 @@ public final class EndpointLocator {
                         case 2, 3, 4, 5, 6, 10, 11, 12, 13, 14 -> {
                             // A primitive scalar item has no nested structure.
                         }
-                        default -> throw fail(c, "unexpected object-stream item " + t.tag);
+                        default -> throw fail(c, new StringBuilder("unexpected object-stream item ").append(t.tag).toString());
                     }
                     return;
                 }
@@ -883,9 +883,9 @@ public final class EndpointLocator {
                     case 1 -> walkStreamAtomic(t, c);
                     case 7 -> enumLeaf(t);
                     case 8 -> walkStreamProxy(t, c);
-                    case 9, 16 -> throw fail(c, "object-stream item " + t.tag
-                            + " (array or collection) is not walked by EndpointLocator");
-                    default -> throw fail(c, "unexpected object-stream item " + t.tag);
+                    case 9, 16 -> throw fail(c, new StringBuilder("object-stream item ").append(t.tag)
+                            .append(" (array or collection) is not walked by EndpointLocator").toString());
+                    default -> throw fail(c, new StringBuilder("unexpected object-stream item ").append(t.tag).toString());
                 }
             } catch (DerException ex) {
                 throw at(c, ex);
@@ -896,13 +896,13 @@ public final class EndpointLocator {
         private void walkStreamAtomic(Tlv t, Ctx c) throws DerException {
             Tlv rec = exact(t.contentStart, t.end, c);
             if (!Tag.SEQUENCE.equals(rec.tag)) {
-                throw fail(c, "[1] content is " + rec.tag + ", not SEQUENCE");
+                throw fail(c, new StringBuilder("[1] content is ").append(rec.tag).append(", not SEQUENCE").toString());
             }
             DerReader r = new DerReader(buf, rec.contentStart, rec.end);
             int ps = r.position();
             Tlv p = parse(ps, r.skipTlv());
             if (!Tag.OCTET_STRING.equals(p.tag)) {
-                throw fail(c, "[1] record payload is " + p.tag);
+                throw fail(c, new StringBuilder("[1] record payload is ").append(p.tag).toString());
             }
             byte[] schema = r.readOctetString();
             byte[] digest = r.readOctetString();
@@ -914,8 +914,8 @@ public final class EndpointLocator {
                 throw fail(c, "[1] record has trailing content");
             }
             if (!MarshalledInstanceRecord.PAYLOAD_FORMAT.equals(format)) {
-                throw fail(c, "[1] record payloadFormat '" + format + "' is not "
-                        + MarshalledInstanceRecord.PAYLOAD_FORMAT);
+                throw fail(c, new StringBuilder("[1] record payloadFormat '").append(format).append("' is not ")
+                        .append(MarshalledInstanceRecord.PAYLOAD_FORMAT).toString());
             }
             List<AtomicSerialSchemaRecord> records = chain(c, schema);
             if (!Arrays.equals(records.get(0).schemaDigest(), digest)) {
@@ -943,7 +943,7 @@ public final class EndpointLocator {
             }
             Tlv h = parse(hs, he);
             if (!CTX_ATOMIC.equals(h.tag)) {
-                throw fail(c, "[8] proxy handler is " + h.tag + ", not a [1] record");
+                throw fail(c, new StringBuilder("[8] proxy handler is ").append(h.tag).append(", not a [1] record").toString());
             }
             walkStreamAtomic(h, c.push(frame(Kind.PROXY, c, t)).child(".<handler>"));
         }
@@ -969,7 +969,7 @@ public final class EndpointLocator {
                     if (store.isNested(name) || store.isCollection(name) || store.isNestedArray(name)) {
                         continue;
                     }
-                    String key = nameCount.get(name) > 1 ? part.schema.className() + "#" + name : name;
+                    String key = nameCount.get(name) > 1 ? new StringBuilder().append(part.schema.className()).append("#").append(name).toString() : name;
                     fields.put(key, store.get(name, null));
                 }
             }
@@ -977,7 +977,7 @@ public final class EndpointLocator {
             if (spec.hostField() != null) {
                 Object v = valueOf(spec.hostField(), rootFirst, c);
                 if (v != null && !(v instanceof String)) {
-                    throw fail(c, "host field '" + spec.hostField() + "' is not a String");
+                    throw fail(c, new StringBuilder("host field '").append(spec.hostField()).append("' is not a String").toString());
                 }
                 host = (String) v;
             }
@@ -985,7 +985,7 @@ public final class EndpointLocator {
             if (spec.portField() != null) {
                 Object v = valueOf(spec.portField(), rootFirst, c);
                 if (!(v instanceof Integer)) {
-                    throw fail(c, "port field '" + spec.portField() + "' is not an int");
+                    throw fail(c, new StringBuilder("port field '").append(spec.portField()).append("' is not an int").toString());
                 }
                 port = (Integer) v;
             }
@@ -1000,14 +1000,14 @@ public final class EndpointLocator {
                     }
                 }
                 if (!NESTED.equals(wireType)) {
-                    throw fail(c, "socket factory field '" + name + "' has wire type '" + wireType
-                            + "', not '" + NESTED + "'");
+                    throw fail(c, new StringBuilder("socket factory field '").append(name).append("' has wire type '").append(wireType)
+                            .append("', not '").append(NESTED).append("'").toString());
                 }
                 int[] r = part.ranges.get(name);
                 sf = describeSlot(r[0], r[1], c);
                 if (sf != null && !config.socketFactoryPolicy().test(sf)) {
-                    throw fail(c.child("." + name), "socket factory " + sf.kind() + " "
-                            + sf.classNames() + " is not accepted by the socket factory policy");
+                    throw fail(c.child(new StringBuilder(".").append(name).toString()), new StringBuilder("socket factory ").append(sf.kind()).append(" ")
+                            .append(sf.classNames()).append(" is not accepted by the socket factory policy").toString());
                 }
             }
             List<String> chainNames = new ArrayList<>(leafFirst.size());
@@ -1025,7 +1025,7 @@ public final class EndpointLocator {
                     return rootFirst.get(i);
                 }
             }
-            throw fail(c, "recognised endpoint record has no field '" + name + "'");
+            throw fail(c, new StringBuilder("recognised endpoint record has no field '").append(name).append("'").toString());
         }
 
         private Object valueOf(String name, List<ClassPart> rootFirst, Ctx c) throws DerException {
