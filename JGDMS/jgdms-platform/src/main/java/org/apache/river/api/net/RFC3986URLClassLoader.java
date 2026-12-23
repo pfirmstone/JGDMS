@@ -37,7 +37,6 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
-import java.net.URLDecoder;
 import java.net.URLStreamHandlerFactory;
 import java.nio.ByteBuffer;
 import java.security.AccessControlContext;
@@ -803,11 +802,24 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             prefix = buf.toString();
         }
 
+        /**
+         * The directory as a file name: the {@code %XX} escapes of the URL
+         * decoded and a {@code +} kept, as {@link #isFileThatIsThere} reads a
+         * jar's.  {@code java.net.URLDecoder}, for form data, turns it into a
+         * space, so a directory with a {@code +} in its path gave nothing.
+         *
+         * @throws IllegalArgumentException if a {@code %} starts no escape
+         */
+        private String directory() throws UnsupportedEncodingException {
+            return URIEncoderDecoder.decode(prefix);
+        }
+
         @Override
         Class<?> findClass(String packageName, String name, String origName) {
-            String filename = new StringBuilder(prefix.length() + name.length()).append(prefix).append(name).toString();
+            String filename;
             try {
-                filename = URLDecoder.decode(filename, "UTF-8"); //$NON-NLS-1$
+                // the class name is no part of the URL and is not decoded
+                filename = new StringBuilder(directory()).append(name).toString();
             } catch (IllegalArgumentException e) {
                 return null;
             } catch (UnsupportedEncodingException e) {
@@ -850,7 +862,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             }
 
             try {
-                filename = new StringBuilder().append(URLDecoder.decode(prefix, "UTF-8")).append(name).toString(); //$NON-NLS-1$
+                filename = new StringBuilder(directory()).append(name).toString();
 
                 if (new File(filename).exists()) {
                     return targetURL(url, name);

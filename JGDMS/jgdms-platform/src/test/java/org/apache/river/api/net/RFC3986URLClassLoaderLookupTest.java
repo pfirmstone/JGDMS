@@ -249,6 +249,46 @@ public class RFC3986URLClassLoaderLookupTest {
         }
     }
 
+    /**
+     * A class directory's path is escaped as a URL is, not as form data: a
+     * {@code +} in it is a {@code +}, and {@code %41} in a name is three
+     * characters of the name.
+     */
+    @Test
+    public void aClassDirectoryWhoseNameHoldsASpaceAPlusAndAPercentGivesItsContents() throws Exception {
+        File dir = new File(directory(), "a b+c%41");
+        File classFile = new File(dir, ENTRY);
+        assertTrue(classFile.getParentFile().mkdirs());
+        Files.write(classFile.toPath(), presentBytes());
+        byte[] content = "a resource".getBytes(StandardCharsets.US_ASCII);
+        String resource = "r +%41.txt";
+        Files.write(new File(dir, resource).toPath(), content);
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ dir.toURI().toURL() }, null)) {
+            assertEquals(PRESENT, loader.loadClass(PRESENT).getName());
+            URL found = loader.getResource(resource);
+            assertNotNull(found);
+            try (InputStream in = found.openStream()) {
+                byte[] read = new byte[content.length + 1];
+                int n = in.read(read);
+                assertEquals("a resource", new String(read, 0, n, StandardCharsets.US_ASCII));
+            }
+        }
+    }
+
+    /** A class name is no part of the directory's URL, so it is not decoded as one. */
+    @Test
+    public void aClassNameIsNotDecodedWithTheDirectorysUrl() throws Exception {
+        File dir = directory();
+        File other = new File(dir, "QA.class");
+        other.deleteOnExit();
+        Files.write(other.toPath(), "not a class file".getBytes(StandardCharsets.US_ASCII));
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ dir.toURI().toURL() }, null)) {
+            assertNull("QA.class is not Q%41", causeOfNotFound(loader, "Q%41"));
+        }
+    }
+
     /** Which {@code file:} URLs name a file that is there: escapes, host forms and UNC names. */
     @Test
     public void aFileUrlIsReadAsTheJarHandlerReadsIt() throws Exception {
