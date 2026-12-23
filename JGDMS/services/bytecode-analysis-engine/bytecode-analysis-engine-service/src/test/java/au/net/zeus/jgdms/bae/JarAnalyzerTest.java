@@ -754,6 +754,23 @@ public class JarAnalyzerTest {
     // BLOCKING_DECLARED — guarded blocking sink + permission declared
     // =========================================================================
 
+
+    /**
+     * The list is read once, when the sink policy is made: the search asks of
+     * every guarded sink it reaches, and the list's length is the jar author's
+     * to choose.  Runtime tier: fast.
+     */
+    @Test
+    public void testSinkPolicy_readsThePermissionListOnceWhenItIsMade() {
+        String[] list = { "(java.net.SocketPermission \"example.com\" \"connect\")" };
+        ClinitBlockingVisitor.SinkPolicy policy = JarAnalyzer.sinkPolicy(list);
+        list[0] = "(java.io.FilePermission \"x\" \"read\")";
+        MethodKey connect = new MethodKey("java/net/Socket", "connect", "(Ljava/net/SocketAddress;)V");
+        assertEquals(ClinitVerdict.BLOCKING_DECLARED, policy.sinkVerdict(connect, true));
+        assertEquals("no guard on the way", ClinitVerdict.BLOCKING, policy.sinkVerdict(connect, false));
+        assertEquals("not declared", ClinitVerdict.BLOCKING_GUARDED, policy.sinkVerdict(
+                new MethodKey("java/lang/System", "load", "(Ljava/lang/String;)V"), true));
+    }
     /**
      * When a class's {@code <clinit>} contains a permission guard (e.g.
      * {@code SecurityManager.checkPermission}) before a blocking
@@ -939,7 +956,7 @@ public class JarAnalyzerTest {
         byte[] jar = jarOfClasses(entries);
 
         assertFalse("control: the analysis cannot index the class", ClinitBlockingVisitor.indexClass(
-                hidden, new HashMap<String, Set<String>>(), new HashMap<String, Boolean>(), new String[1]));
+                hidden, new HashMap<MethodKey, Set<MethodKey>>(), new HashMap<MethodKey, Boolean>(), new String[1]));
         assertTrue("control: a class loader defines it", aLoaderDefinesItAsSerializable(
                 jar, hiddenName.replace('/', '.')));
         assertEquals("control: alone, the class is refused", VerdictType.NON_COMPLIANT,

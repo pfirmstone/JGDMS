@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InvalidObjectException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -717,19 +718,46 @@ public final class JarAnalysisReport {
      *         nothing here (see {@link #whyNotCompliant})
      */
     public static boolean declaresPermission(String[] lines, String permEntry) {
-        int hash = permEntry.indexOf('#');
-        String type = hash < 0 ? permEntry : permEntry.substring(0, hash);
-        String value = hash < 0 ? null : permEntry.substring(hash + 1);
+        return !declaredAmong(lines, Collections.singleton(permEntry)).isEmpty();
+    }
+
+    /**
+     * Which of {@code permEntries} the lines of a
+     * {@code META-INF/PERMISSIONS.LIST} declare, each as
+     * {@link #declaresPermission} takes it.  The list is read once however
+     * many are asked for.
+     *
+     * @param lines       the recorded lines of the list
+     * @param permEntries the permissions asked for
+     * @return those the list declares
+     */
+    public static Set<String> declaredAmong(String[] lines, Collection<String> permEntries) {
+        List<AdvisoryPermissionParser.Entry> entries =
+                new ArrayList<AdvisoryPermissionParser.Entry>(lines.length);
         for (String line : lines) {
             if (!AdvisoryPermissionParser.isPermissionLine(line)) {
                 continue;
             }
-            final AdvisoryPermissionParser.Entry entry;
             try {
-                entry = AdvisoryPermissionParser.parseEntry(line);
+                entries.add(AdvisoryPermissionParser.parseEntry(line));
             } catch (IllegalArgumentException unreadable) {
-                continue;
+                // declares nothing here
             }
+        }
+        Set<String> declared = new HashSet<String>();
+        for (String permEntry : permEntries) {
+            if (declares(entries, permEntry)) {
+                declared.add(permEntry);
+            }
+        }
+        return declared;
+    }
+
+    private static boolean declares(List<AdvisoryPermissionParser.Entry> entries, String permEntry) {
+        int hash = permEntry.indexOf('#');
+        String type = hash < 0 ? permEntry : permEntry.substring(0, hash);
+        String value = hash < 0 ? null : permEntry.substring(hash + 1);
+        for (AdvisoryPermissionParser.Entry entry : entries) {
             if ("java.security.AllPermission".equals(entry.getType())) {
                 return true;
             }

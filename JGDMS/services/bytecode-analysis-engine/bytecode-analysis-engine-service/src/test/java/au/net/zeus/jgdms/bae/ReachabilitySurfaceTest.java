@@ -326,7 +326,7 @@ public class ReachabilitySurfaceTest {
             @Override public boolean isSafeNative(String o, String n, String d) {
                 return BlockingSinkRegistry.isSafeNative(o, n, d);
             }
-            @Override public ClinitVerdict sinkVerdict(List<MethodKey> path, Map<MethodKey, Set<MethodKey>> cgp) {
+            @Override public ClinitVerdict sinkVerdict(MethodKey sink, boolean guarded) {
                 return ClinitVerdict.BLOCKING; // reuse the enum as the "hit" shape
             }
         };

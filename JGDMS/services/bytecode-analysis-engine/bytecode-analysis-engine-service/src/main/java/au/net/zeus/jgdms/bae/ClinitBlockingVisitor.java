@@ -260,15 +260,15 @@ final class ClinitBlockingVisitor {
         boolean isSafeNative(String owner, String name, String descriptor);
 
         /**
-         * Maps a discovered sink hit to a verdict, given the reconstructed
-         * root-to-sink {@code path} and the whole {@code callGraph} (so a
-         * policy may inspect sibling calls, e.g. for permission-guard
-         * detection).
+         * Maps a discovered sink hit to a verdict.  No path is given: one is
+         * built only for a hit the search keeps.
          *
+         * @param sink    the sink reached
+         * @param guarded whether a method on the way to it, root included,
+         *                calls a permission guard
          * @return the verdict for this sink hit; never {@code null}
          */
-        ClinitVerdict sinkVerdict(List<MethodKey> path,
-                                  Map<MethodKey, Set<MethodKey>> callGraph);
+        ClinitVerdict sinkVerdict(MethodKey sink, boolean guarded);
     }
 
     /**
@@ -290,11 +290,8 @@ final class ClinitBlockingVisitor {
         }
 
         @Override
-        public ClinitVerdict sinkVerdict(List<MethodKey> path,
-                                         Map<MethodKey, Set<MethodKey>> callGraph) {
-            return hasPermissionGuardOnPath(path, callGraph)
-                    ? ClinitVerdict.BLOCKING_GUARDED
-                    : ClinitVerdict.BLOCKING;
+        public ClinitVerdict sinkVerdict(MethodKey sink, boolean guarded) {
+            return guarded ? ClinitVerdict.BLOCKING_GUARDED : ClinitVerdict.BLOCKING;
         }
     };
 
@@ -650,10 +647,10 @@ final class ClinitBlockingVisitor {
      * method — which has no body and therefore no out-edges for a callee-only
      * scan to discover — is still caught when it is a root.
      *
-     * <p>The parent-pointer path reconstruction from the prior hardening is
-     * preserved (each node records its parent once, at first-visit; the full
-     * path is rebuilt only on the single hit), so this remains O(V + E) memory
-     * rather than O(V·pathlen).
+     * <p>Each node records its parent once, at first-visit, and a path is built
+     * only for a hit that is returned or is the first weaker one, so this is
+     * O(V + E) in memory and, the guard question being answered once a node, in
+     * time: the budget counts edges, and no work per hit grows with them.
      *
      * @param rootMethodKeys the method keys to seed the BFS from; keys not
      *                       present in {@code callGraph} are ignored, and an
@@ -727,14 +724,13 @@ final class ClinitBlockingVisitor {
         ClinitAnalysisResult weaker = null;
         for (MethodKey root : roots) {
             visited.add(root);
-            ClinitAnalysisResult rootHit = evaluateNode(
-                    root, roots, parent, callGraph, isNativeMap, policy);
+            ClinitVerdict rootHit = evaluateNode(root, null, callGraph, isNativeMap, policy);
             if (rootHit != null) {
-                if (endsTheSearch(rootHit.verdict)) return rootHit;
-                if (weaker == null) weaker = rootHit;
+                if (endsTheSearch(rootHit)) return found(rootHit, root, roots, parent);
+                if (weaker == null) weaker = found(rootHit, root, roots, parent);
                 continue;
             }
-            queue.add(new BfsNode(root, 0));
+            queue.add(new BfsNode(root, 0, null));
         }
 
         while (!queue.isEmpty()) {
@@ -755,11 +751,10 @@ final class ClinitBlockingVisitor {
                 // path can be reconstructed if it turns out to be the hit.
                 parent.put(callee, current.key);
 
-                ClinitAnalysisResult hit = evaluateNode(
-                        callee, roots, parent, callGraph, isNativeMap, policy);
+                ClinitVerdict hit = evaluateNode(callee, current, callGraph, isNativeMap, policy);
                 if (hit != null) {
-                    if (endsTheSearch(hit.verdict)) return hit;
-                    if (weaker == null) weaker = hit;
+                    if (endsTheSearch(hit)) return found(hit, callee, roots, parent);
+                    if (weaker == null) weaker = found(hit, callee, roots, parent);
                     continue;
                 }
 
@@ -769,7 +764,7 @@ final class ClinitBlockingVisitor {
                 // status above, it is just not enqueued for further
                 // expansion beyond that.
                 if (callGraph.containsKey(callee) && current.depth < maxDepth) {
-                    queue.add(new BfsNode(callee, current.depth + 1));
+                    queue.add(new BfsNode(callee, current.depth + 1, current));
                 }
             }
         }
@@ -783,13 +778,14 @@ final class ClinitBlockingVisitor {
 
     /**
      * Evaluates a single already-visited node {@code key} against
-     * {@code policy}: returns a hit result if the node is a terminal sink or an
+     * {@code policy}: the verdict if the node is a terminal sink or an
      * unregistered (opaque) native method, otherwise {@code null}.
+     *
+     * @param from the node {@code key} was reached from, or {@code null} for a root
      */
-    private static ClinitAnalysisResult evaluateNode(
+    private static ClinitVerdict evaluateNode(
             MethodKey key,
-            Set<MethodKey> roots,
-            Map<MethodKey, MethodKey> parent,
+            BfsNode from,
             Map<MethodKey, Set<MethodKey>> callGraph,
             Map<MethodKey, Boolean> isNativeMap,
             SinkPolicy policy) {
@@ -797,20 +793,25 @@ final class ClinitBlockingVisitor {
         // Terminal sink?  The policy decides the verdict (e.g. BLOCKING vs
         // BLOCKING_GUARDED for the default blocking policy).
         if (policy.isSink(key.owner, key.name, key.descriptor)) {
-            List<MethodKey> path = reconstructPath(key, roots, parent);
-            return new ClinitAnalysisResult(
-                    policy.sinkVerdict(path, callGraph), joined(path));
+            return policy.sinkVerdict(key, from != null && from.guardOnPath(callGraph));
         }
 
         // Unregistered native — fail-secure default-deny.
         Boolean isNative = isNativeMap.get(key);
         if (Boolean.TRUE.equals(isNative)
                 && !policy.isSafeNative(key.owner, key.name, key.descriptor)) {
-            List<MethodKey> path = reconstructPath(key, roots, parent);
-            return new ClinitAnalysisResult(ClinitVerdict.NATIVE_OPACITY, joined(path));
+            return ClinitVerdict.NATIVE_OPACITY;
         }
 
         return null;
+    }
+
+    /** The result for a hit, with the path to it. */
+    private static ClinitAnalysisResult found(ClinitVerdict verdict,
+                                              MethodKey hit,
+                                              Set<MethodKey> roots,
+                                              Map<MethodKey, MethodKey> parent) {
+        return new ClinitAnalysisResult(verdict, joined(reconstructPath(hit, roots, parent)));
     }
 
     /**
@@ -855,40 +856,6 @@ final class ClinitBlockingVisitor {
             out.add(method.toString());
         }
         return out;
-    }
-
-    /**
-     * Returns {@code true} if any method on the given call path (excluding the
-     * final element, which is the blocking sink itself) has at least one
-     * direct callee that is a permission guard — a {@code SecurityManager}
-     * {@code check*} method or {@code AccessController.checkPermission}.
-     *
-     * <p>This is a conservative <em>sibling-call</em> heuristic: if method M
-     * on the path calls {@code sm.checkFoo()} <em>and</em> eventually reaches
-     * a blocking sink, the blocking path is considered guarded regardless of
-     * whether the check appears before or after the blocking call in execution
-     * order (which cannot be determined statically from a call graph alone).
-     *
-     * @param path      the BFS path from the root to the blocking sink
-     * @param callGraph the indexed call graph
-     * @return {@code true} if a permission guard is present on the path
-     */
-    private static boolean hasPermissionGuardOnPath(
-            List<MethodKey> path,
-            Map<MethodKey, Set<MethodKey>> callGraph) {
-
-        // Skip the last element (the blocking sink itself).
-        int limit = path.size() - 1;
-        for (int i = 0; i < limit; i++) {
-            Set<MethodKey> siblings = callGraph.get(path.get(i));
-            if (siblings == null) continue;
-            for (MethodKey sibling : siblings) {
-                if (BlockingSinkRegistry.isPermissionGuardKey(sibling)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     // -------------------------------------------------------------------------
@@ -963,10 +930,44 @@ final class ClinitBlockingVisitor {
     private static final class BfsNode {
         final MethodKey key;
         final int       depth;
+        private final BfsNode from;
+        private Boolean       guarded;
 
-        BfsNode(MethodKey key, int depth) {
+        BfsNode(MethodKey key, int depth, BfsNode from) {
             this.key   = key;
             this.depth = depth;
+            this.from  = from;
+        }
+
+        /**
+         * Whether a method on the path from the root to this one, both
+         * included, calls a permission guard: a {@code SecurityManager}
+         * {@code check*} method or {@code AccessController.checkPermission}.
+         *
+         * <p>A conservative <em>sibling-call</em> heuristic: a sink reached
+         * through a method that also calls a guard counts as guarded whichever
+         * call comes first, which a call graph cannot tell.
+         *
+         * <p>Asked once a node and kept, so the methods on a path are not read
+         * again for every sink below them.
+         */
+        boolean guardOnPath(Map<MethodKey, Set<MethodKey>> callGraph) {
+            if (guarded == null) {
+                guarded = Boolean.valueOf((from != null && from.guardOnPath(callGraph))
+                        || callsGuard(callGraph.get(key)));
+            }
+            return guarded.booleanValue();
+        }
+
+        private static boolean callsGuard(Set<MethodKey> callees) {
+            if (callees != null) {
+                for (MethodKey callee : callees) {
+                    if (BlockingSinkRegistry.isPermissionGuardKey(callee)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
     }
 

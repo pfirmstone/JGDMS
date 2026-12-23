@@ -564,42 +564,6 @@ final class BlockingSinkRegistry {
         return SAFE_NATIVES.contains(new MethodKey(owner, name, descriptor).toString());
     }
 
-    /**
-     * Returns the set of permission entries that the JDK (or DirtyChai) checks
-     * internally immediately before executing the blocking operation identified
-     * by {@code sinkKey}, or {@code null} if the sink carries no such per-call
-     * guard.
-     *
-     * <p>Most sinks return a singleton set.  Sinks with dual guards (e.g.
-     * {@code SocketChannel.connect}, which checks {@code SocketPermission} for
-     * TCP addresses and {@code NetPermission("accessUnixDomainSocket")} for
-     * Unix-domain addresses) return a two-element set.
-     *
-     * <p>Each string in the returned set uses one of two encodings:
-     * <ul>
-     *   <li><em>{@code "className"}</em> — any declaration of that permission
-     *       class in {@code META-INF/PERMISSIONS.LIST} qualifies (e.g.
-     *       {@code "java.net.SocketPermission"}).</li>
-     *   <li><em>{@code "className#action"}</em> — one {@code PERMISSIONS.LIST}
-     *       line must declare the class with that action or target name (e.g.
-     *       {@code "java.lang.RuntimePermission#createVirtualThread"}).
-     *       This prevents false positives from unrelated grants of the same
-     *       broad permission class.</li>
-     * </ul>
-     *
-     * <p>This is used by {@link JarAnalyzer} to detect the
-     * {@link au.net.zeus.jgdms.api.codebase.ClinitVerdict#BLOCKING_DECLARED}
-     * condition: the verdict is promoted when <em>any</em> entry in the
-     * returned set is declared in {@code META-INF/PERMISSIONS.LIST}.
-     *
-     * @param sinkKey the composite key {@code "owner/name/descriptor"}
-     * @return the set of permission entries (see encoding above),
-     *         or {@code null} if no guard is mapped
-     */
-    static Set<String> getRequiredPermissionClasses(String sinkKey) {
-        return SINK_TO_PERMISSION_CLASS.get(sinkKey);
-    }
-
     /** Builds an immutable singleton permission-guard set. */
     private static Set<String> singleton(String permEntry) {
         return Collections.singleton(permEntry);

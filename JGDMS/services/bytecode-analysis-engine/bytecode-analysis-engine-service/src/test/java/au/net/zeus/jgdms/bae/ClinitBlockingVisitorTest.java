@@ -914,8 +914,7 @@ public class ClinitBlockingVisitorTest {
                     }
 
                     @Override
-                    public ClinitVerdict sinkVerdict(java.util.List<MethodKey> path,
-                            java.util.Map<MethodKey, java.util.Set<MethodKey>> calls) {
+                    public ClinitVerdict sinkVerdict(MethodKey sink, boolean guarded) {
                         return ClinitVerdict.BLOCKING;
                     }
                 });

@@ -563,9 +563,13 @@ final class JarAnalyzer {
      * permission is not (Fable review round 5, 2026-12-23; measured,
      * JarAnalyzerTest).
      */
-    private static ClinitBlockingVisitor.SinkPolicy sinkPolicy(final String[] declaredPermissions) {
+    static ClinitBlockingVisitor.SinkPolicy sinkPolicy(String[] declaredPermissions) {
         final ClinitBlockingVisitor.SinkPolicy blocking = ClinitBlockingVisitor.BLOCKING_SINK_POLICY;
-        if (declaredPermissions.length == 0) {
+        // Worked out here, once: the search asks of every guarded sink it
+        // reaches, and the list, whose length the jar's author chooses, was
+        // read again for each (Opus review 2026-12-23).
+        final Set<String> declaredSinks = declaredSinks(declaredPermissions);
+        if (declaredSinks.isEmpty()) {
             return blocking;
         }
         return new ClinitBlockingVisitor.SinkPolicy() {
@@ -580,22 +584,28 @@ final class JarAnalyzer {
             }
 
             @Override
-            public ClinitVerdict sinkVerdict(List<MethodKey> path, Map<MethodKey, Set<MethodKey>> callGraph) {
-                ClinitVerdict verdict = blocking.sinkVerdict(path, callGraph);
-                if (verdict == ClinitVerdict.BLOCKING_GUARDED && !path.isEmpty()) {
-                    Set<String> guards = BlockingSinkRegistry.getRequiredPermissionClasses(
-                            path.get(path.size() - 1).toString());
-                    if (guards != null) {
-                        for (String permEntry : guards) {
-                            if (JarAnalysisReport.declaresPermission(declaredPermissions, permEntry)) {
-                                return ClinitVerdict.BLOCKING_DECLARED;
-                            }
-                        }
-                    }
-                }
-                return verdict;
+            public ClinitVerdict sinkVerdict(MethodKey sink, boolean guarded) {
+                ClinitVerdict verdict = blocking.sinkVerdict(sink, guarded);
+                return verdict == ClinitVerdict.BLOCKING_GUARDED && declaredSinks.contains(sink.toString())
+                        ? ClinitVerdict.BLOCKING_DECLARED : verdict;
             }
         };
+    }
+
+    /** The guarded sinks one of whose permissions these {@code PERMISSIONS.LIST} lines declare. */
+    private static Set<String> declaredSinks(String[] declaredPermissions) {
+        Set<String> guards = new HashSet<String>();
+        for (Set<String> sinkGuards : BlockingSinkRegistry.SINK_TO_PERMISSION_CLASS.values()) {
+            guards.addAll(sinkGuards);
+        }
+        Set<String> declared = JarAnalysisReport.declaredAmong(declaredPermissions, guards);
+        Set<String> sinks = new HashSet<String>();
+        for (Map.Entry<String, Set<String>> sink : BlockingSinkRegistry.SINK_TO_PERMISSION_CLASS.entrySet()) {
+            if (!Collections.disjoint(sink.getValue(), declared)) {
+                sinks.add(sink.getKey());
+            }
+        }
+        return sinks;
     }
 
     /** At most 200 characters of a line the jar's author wrote, without control characters. */
