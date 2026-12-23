@@ -37,19 +37,21 @@
  * "/tmp/*" covers.  The copy is made with this domain's permissions; the
  * engine's JAR needs only the right to ask for it, and getClassLoader to ask
  * the JDK whether a super type is Serializable.  Codebase grants cannot
- * wildcard part of a file name: jgdms.version is set by the container image
- * (JDK_JAVA_OPTIONS in the Dockerfile).  Measured on DirtyChai, Windows
+ * wildcard part of a file name, so the container image installs these two JARs
+ * under names without a version and the grants name them literally: a property
+ * that is not defined would drop the codebase and leave a grant that is no
+ * longer limited to that JAR.  Measured on DirtyChai, Windows
  * (2026-12-23); the POSIX branch of the copy, which this host takes, was not
  * run.  Without shutdownHooks a copy not closed outlives the JVM.
  */
-grant codebase "file:/opt/jgdms/lib/jgdms-platform-${jgdms.version}.jar" {
+grant codebase "file:/opt/jgdms/lib/jgdms-platform.jar" {
     permission java.lang.RuntimePermission "createPrivateJarCopy";
     permission java.util.PropertyPermission "java.io.tmpdir", "read";
     permission java.io.FilePermission "${java.io.tmpdir}${/}-", "read,write,delete";
     permission java.lang.RuntimePermission "shutdownHooks";
 };
 
-grant codebase "file:/opt/jgdms/lib/bytecode-analysis-engine-service-${jgdms.version}.jar" {
+grant codebase "file:/opt/jgdms/lib/bytecode-analysis-engine-service.jar" {
     permission java.lang.RuntimePermission "createPrivateJarCopy";
     permission java.lang.RuntimePermission "getClassLoader";
 };
