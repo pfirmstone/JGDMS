@@ -99,8 +99,8 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
     public static TxnMgrAdminProxy create(TxnManager txnMgr, Uuid id) {
         if (!(txnMgr instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableTxnMgrAdminProxy(txnMgr, id, null);
     }
@@ -122,15 +122,11 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
     
 	/* Verify server */
         if(server == null) {
-            throw new InvalidObjectException("TxnMgrAdminProxy.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("TxnMgrAdminProxy.readObject failure - server field is null");
         }//endif//endif
         /* Verify proxyID */
         if(proxyID == null) {
-            throw new InvalidObjectException("TxnMgrAdminProxy.proxyID "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("TxnMgrAdminProxy.proxyID failure - proxyID field is null");
 	}
 	return server;
     }
@@ -266,8 +262,7 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
 	    // Verify that the server implements RemoteMethodControl
             if( !(server instanceof RemoteMethodControl) ) {
                 throw new InvalidObjectException
-                              ("TxnMgrAdminProxy.readObject failure - server "
-                               +"does not implement RemoteMethodControl");
+                              ("TxnMgrAdminProxy.readObject failure - server does not implement RemoteMethodControl");
 	    }
 	    return arg;
 	}

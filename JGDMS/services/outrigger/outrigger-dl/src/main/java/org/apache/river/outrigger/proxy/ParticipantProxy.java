@@ -129,8 +129,8 @@ public abstract class ParticipantProxy implements TransactionParticipant, Refere
 
     @Override
     public String toString() {
-	return getClass().getName() + " for " + spaceUuid + 
-	    " (through " + space + ")";
+	return new StringBuilder().append(getClass().getName()).append(" for ").append(spaceUuid).append(" (through ")
+	        .append(space).append(")").toString();
     }
 
     @Override

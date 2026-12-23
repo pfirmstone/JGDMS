@@ -109,8 +109,8 @@ public abstract class TxnMgrProxy implements TransactionManager, Administrable,
     public static TxnMgrProxy create(TxnManager txnMgr, Uuid id) {
         if (!(txnMgr instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableTxnMgrProxy(check(txnMgr, id), id, null);
     }
@@ -260,8 +260,7 @@ public abstract class TxnMgrProxy implements TransactionManager, Administrable,
 	    // Verify that the server implements RemoteMethodControl
             if( !(backend instanceof RemoteMethodControl) ) {
                 throw new InvalidObjectException(
-		    "ConstrainableTxnMgrProxy failure - backend " +
-		    "does not implement constrainable functionality ");
+		    "ConstrainableTxnMgrProxy failure - backend does not implement constrainable functionality ");
             }//endif
 	    return arg;
 	}

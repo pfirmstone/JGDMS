@@ -113,8 +113,8 @@ public abstract class FiddlerProxy implements Administrable, LookupDiscoveryServ
         // concrete wire form (this class is abstract).
         if(!(server instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }//endif
         return new ConstrainableFiddlerProxy(server, proxyID, null);
     }//end createServiceProxy
@@ -276,15 +276,11 @@ public abstract class FiddlerProxy implements Administrable, LookupDiscoveryServ
     private static Fiddler check(Fiddler server, Uuid proxyID) throws InvalidObjectException{
         /* Verify server */
         if(server == null) {
-            throw new InvalidObjectException("FiddlerProxy.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerProxy.readObject failure - server field is null");
         }//endif
         /* Verify proxyID */
         if(proxyID == null) {
-            throw new InvalidObjectException("FiddlerProxy.readObject "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerProxy.readObject failure - proxyID field is null");
         }//endif
 	return server;
     }

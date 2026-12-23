@@ -96,8 +96,8 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
         // concrete wire form (this class is abstract).
         if (!(mailbox instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableMailboxAdminProxy(mailbox, id, null);
     }
@@ -110,15 +110,11 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
 	MailboxBackEnd server = arg.get("server", null, MailboxBackEnd.class);
 	/* Verify server */
         if(server == null)
-            throw new InvalidObjectException("MailboxProxy.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.readObject failure - server field is null");
 	Uuid proxyID = arg.get("proxyID", null, Uuid.class);
 	 /* Verify proxyID */
         if(proxyID == null)
-            throw new InvalidObjectException("MailboxProxy.proxyID "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.proxyID failure - proxyID field is null");
 	return server;
     }
 
@@ -257,8 +253,8 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
 	    // Verify that the server implements RemoteMethodControl
             if( !(server instanceof RemoteMethodControl) )
                 throw new InvalidObjectException
-                              ("MailboxAdminProxy.readObject failure - server "
-                               +"does not implement RemoteMethodControl");
+                              (new StringBuilder("MailboxAdminProxy.readObject failure - server does not implement ")
+                                      .append("RemoteMethodControl").toString());
 	    return arg;
 	}
 

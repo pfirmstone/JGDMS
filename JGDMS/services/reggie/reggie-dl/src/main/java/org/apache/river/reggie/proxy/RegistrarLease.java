@@ -163,9 +163,9 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
     @Override
     public String toString() {
 	String className = getClass().getName();
-	return className + "[registrar=" + registrarID + " " + server
-	    + ", lease=" + leaseID + ", " + getLeaseType() + "=" + getRegID() 
-	    + "]";
+	return new StringBuilder().append(className).append("[registrar=").append(registrarID).append(" ")
+	        .append(server).append(", lease=").append(leaseID).append(", ").append(getLeaseType()).append("=")
+	        .append(getRegID()).append("]").toString();
     }
 
 

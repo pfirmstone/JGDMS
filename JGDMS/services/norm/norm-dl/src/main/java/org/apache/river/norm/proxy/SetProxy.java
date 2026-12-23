@@ -89,8 +89,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableSetProxy(server, id, lease, null);
     }
@@ -221,8 +220,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setExpirationWarningListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setExpirationWarningListener:Must pass a non-null listener");
 	}
 
 	try {
@@ -247,8 +245,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setExpirationWarningListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setExpirationWarningListener:Must pass a non-null listener");
 	}
 
 	try {
@@ -283,8 +280,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setRenewalFailureListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setRenewalFailureListener:Must pass a non-null listener");
 	}
 
 	try {
@@ -307,8 +303,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	// Do some client side error checking
 	if (listener == null) {
 	    throw new NullPointerException(
-	        "LeaseRenewalSet.setRenewalFailureListener:Must " +
-		"pass a non-null listener");
+	        "LeaseRenewalSet.setRenewalFailureListener:Must pass a non-null listener");
 	}
 
 	try {

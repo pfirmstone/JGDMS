@@ -230,7 +230,8 @@ public final class SerialSchemaTracker {
         @Override public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
             if (op == Opcodes.INVOKESPECIAL && "<init>".equals(name)
                     && (owner.endsWith("EntryWireField") || owner.endsWith("SerialForm"))) {
-                if (pendName != null) out.add(pendName + ":" + (pendType == null ? "?" : pendType));
+                if (pendName != null) out.add(new StringBuilder().append(pendName).append(":")
+                        .append((pendType == null ? "?" : pendType)).toString());
                 pendName = null; pendType = null;
             }
         }
@@ -364,7 +365,8 @@ public final class SerialSchemaTracker {
                 try {
                     cr = new ClassReader(b);
                 } catch (RuntimeException e) {
-                    System.err.println("  (skip unreadable " + p + ": " + e.getMessage() + ")");
+                    System.err.println(new StringBuilder("  (skip unreadable ").append(p).append(": ").append(e.getMessage())
+                            .append(")").toString());
                     continue;
                 }
                 Scan s = new Scan();
@@ -388,7 +390,7 @@ public final class SerialSchemaTracker {
                 s.hash = registrarHash(Class.forName(s.fqcn));
                 s.hasHash = true;
             } catch (Throwable t) {
-                s.note = "no-registrar-hash (" + rootMsg(t) + ")";
+                s.note = new StringBuilder("no-registrar-hash (").append(rootMsg(t)).append(")").toString();
             }
         }
     }
@@ -396,15 +398,18 @@ public final class SerialSchemaTracker {
     static String rootMsg(Throwable t) {
         Throwable r = t;
         while (r.getCause() != null) r = r.getCause();
-        return r.getClass().getSimpleName() + (r.getMessage() != null ? ": " + r.getMessage() : "");
+        StringBuilder sb = new StringBuilder(r.getClass().getSimpleName());
+        if (r.getMessage() != null) sb.append(": ").append(r.getMessage());
+        return sb.toString();
     }
 
     static String line(Schema s) {
         String fields = String.join(", ", s.fields);
         if (s.kind == Kind.ENTRY) {
-            return "ENTRY  " + s.fqcn + "  " + (s.hasHash ? Long.toString(s.hash) : "?") + "  | " + fields;
+            return new StringBuilder("ENTRY  ").append(s.fqcn).append("  ")
+                    .append((s.hasHash ? Long.toString(s.hash) : "?")).append("  | ").append(fields).toString();
         }
-        return "ATOMIC " + s.fqcn + "  -  | " + fields;
+        return new StringBuilder("ATOMIC ").append(s.fqcn).append("  -  | ").append(fields).toString();
     }
 
     static void writeGolden(Path f, Map<String, Schema> m) throws IOException {
@@ -481,12 +486,12 @@ public final class SerialSchemaTracker {
                 case "--scan":          scan.add(Paths.get(args[++i])); break;
                 case "--fail-on-change": failOnChange = true; break;
                 case "--allow-reads":    allowedReads.addAll(readAllowed(Paths.get(args[++i]))); break;
-                default: System.err.println("unknown arg: " + args[i]); System.exit(2);
+                default: System.err.println(new StringBuilder("unknown arg: ").append(args[i]).toString()); System.exit(2);
             }
         }
         if (golden == null || scan.isEmpty() || (!"generate".equals(mode) && !"check".equals(mode))) {
-            System.err.println("usage: (generate|check) --golden <file> --scan <dir> [--scan <dir>]..."
-                    + " [--fail-on-change] [--allow-reads <file>]");
+            System.err.println(new StringBuilder("usage: (generate|check) --golden <file> --scan <dir> [--scan <dir>]... ")
+                    .append("[--fail-on-change] [--allow-reads <file>]").toString());
             System.exit(2);
         }
 
@@ -498,7 +503,8 @@ public final class SerialSchemaTracker {
             writeGolden(golden, cur);
             int entries = 0, atomic = 0;
             for (Schema s : cur.values()) { if (s.kind == Kind.ENTRY) entries++; else atomic++; }
-            System.out.println("Wrote " + golden + ": " + entries + " @SerialEntry, " + atomic + " @AtomicSerial.");
+            System.out.println(new StringBuilder("Wrote ").append(golden).append(": ").append(entries)
+                    .append(" @SerialEntry, ").append(atomic).append(" @AtomicSerial.").toString());
             System.exit(0);
         }
 
@@ -514,10 +520,13 @@ public final class SerialSchemaTracker {
             Schema c = cur.get(fqcn);
             boolean isEntry = (c != null && c.kind == Kind.ENTRY) || (o != null && o.startsWith("ENTRY"));
             if (o == null) {
-                System.out.println("  + ADDED   " + fqcn + (isEntry ? " (new @SerialEntry — ok)" : " (new @AtomicSerial)"));
+                System.out.println(new StringBuilder("  + ADDED   ").append(fqcn)
+                        .append((isEntry ? " (new @SerialEntry — ok)" : " (new @AtomicSerial)")).toString());
             } else if (c == null) {
-                System.out.println("  - REMOVED " + fqcn + (isEntry ? "  *** ENTRY removed"
-                        : "  (informative - class deleted or module not built)"));
+                System.out.println(new StringBuilder("  - REMOVED ").append(fqcn)
+                        .append((isEntry ? "  *** ENTRY removed"
+                        : "  (informative - class deleted or module not built)"))
+                        .toString());
                 if (isEntry) gateFailures++;
             } else {
                 String oldHash = hashOf(o);
@@ -525,35 +534,41 @@ public final class SerialSchemaTracker {
                 String oldFields = o.contains("|") ? o.substring(o.indexOf('|') + 1).trim() : "";
                 String newFields = String.join(", ", c.fields);
                 if (c.kind == Kind.ENTRY && !oldHash.equals(newHash)) {
-                    System.out.println("  ! HASH    " + fqcn + "  " + oldHash + " -> " + newHash
-                            + "  *** BREAKING (stored entries invisible)  [" + oldFields + " -> " + newFields + "]");
+                    System.out.println(new StringBuilder("  ! HASH    ").append(fqcn).append("  ").append(oldHash)
+                            .append(" -> ").append(newHash).append("  *** BREAKING (stored entries invisible)  [")
+                            .append(oldFields).append(" -> ").append(newFields).append("]").toString());
                     gateFailures++;
                 } else if (!oldFields.equals(newFields)) {
                     List<FieldChange> changes = diffFields(oldFields, newFields);
                     if (c.kind == Kind.ENTRY || changes.isEmpty()) {
                         // ENTRY wire compatibility is governed by the hash (unchanged here).
-                        System.out.println("  ~ SCHEMA  " + fqcn + "  [" + oldFields + " -> " + newFields
-                                + "]  (informative)");
+                        System.out.println(new StringBuilder("  ~ SCHEMA  ").append(fqcn).append("  [").append(oldFields)
+                                .append(" -> ").append(newFields).append("]  (informative)").toString());
                         infoChanges++;
                     } else {
                         boolean breaking = false;
                         for (FieldChange fc : changes) if (fc.breaking()) breaking = true;
-                        System.out.println((breaking ? "  ! SCHEMA  " : "  ~ SCHEMA  ") + fqcn);
+                        System.out.println(new StringBuilder(breaking ? "  ! SCHEMA  " : "  ~ SCHEMA  ").append(fqcn).toString());
                         for (FieldChange fc : changes) {
                             switch (fc.kind) {
                                 case ADD:
-                                    System.out.println("      + ADD     " + fc.name + ":" + fc.newType
-                                            + "  (informative - evolves via defaulted GetArg.get)");
+                                    System.out.println(new StringBuilder("      + ADD     ").append(fc.name).append(":")
+                                            .append(fc.newType)
+                                            .append("  (informative - evolves via defaulted GetArg.get)")
+                                            .toString());
                                     break;
                                 case RETYPE:
-                                    System.out.println("      ! RETYPE  " + fc.name + "  " + fc.oldType
-                                            + " -> " + fc.newType
-                                            + "  *** BREAKING (typed GetArg.get of old streams fails)");
+                                    System.out.println(new StringBuilder("      ! RETYPE  ").append(fc.name).append("  ")
+                                            .append(fc.oldType).append(" -> ").append(fc.newType)
+                                            .append("  *** BREAKING (typed GetArg.get of old streams fails)")
+                                            .toString());
                                     gateFailures++;
                                     break;
                                 case REMOVE:
-                                    System.out.println("      ! REMOVE  " + fc.name + ":" + fc.oldType
-                                            + "  *** BREAKING (readers requiring the field break)");
+                                    System.out.println(new StringBuilder("      ! REMOVE  ").append(fc.name).append(":")
+                                            .append(fc.oldType)
+                                            .append("  *** BREAKING (readers requiring the field break)")
+                                            .toString());
                                     gateFailures++;
                                     break;
                                 case REORDER:
@@ -567,7 +582,7 @@ public final class SerialSchemaTracker {
             }
         }
         for (Schema s : cur.values()) if (s.kind == Kind.ENTRY && !s.hasHash)
-            System.out.println("  ? NOHASH  " + s.fqcn + "  " + s.note);
+            System.out.println(new StringBuilder("  ? NOHASH  ").append(s.fqcn).append("  ").append(s.note).toString());
 
         System.out.println();
         System.out.println(new StringBuilder("Summary: ").append(gateFailures).append(" breaking (gate), ")

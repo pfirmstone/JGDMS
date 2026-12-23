@@ -138,8 +138,7 @@ public abstract class Registration implements MailboxPullRegistration,
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableRegistration(id, server, lease, null);
     }
@@ -167,27 +166,22 @@ public abstract class Registration implements MailboxPullRegistration,
 	Lease lease = arg.get("lease", null, Lease.class);
 	/* Verify server */
         if(mailbox == null) {
-            throw new InvalidObjectException("Registration.readObject "
-                                             +"failure - mailbox "
-                                             +"field is null");
+            throw new InvalidObjectException("Registration.readObject failure - mailbox field is null");
         }//endif
         /* Verify registrationID */
         if(registrationID == null) {
             throw new InvalidObjectException
-                                  ("Registration.readObject "
-                                   +"failure - registrationID field is null");
+                                  ("Registration.readObject failure - registrationID field is null");
         }//endif
         /* Verify regLease */
         if(lease == null) {
             throw new InvalidObjectException
-                                        ("Registration.readObject "
-                                         +"failure - lease field is null");
+                                        ("Registration.readObject failure - lease field is null");
         }//endif
         /* Verify listener */
         if(listener == null) {
             throw new InvalidObjectException
-                                        ("Registration.readObject "
-                                         +"failure - listener field is null");
+                                        ("Registration.readObject failure - listener field is null");
         }//endif
 	return registrationID;
     }
@@ -209,8 +203,7 @@ public abstract class Registration implements MailboxPullRegistration,
         // Prevent resubmission of this registration's listener
 	if ((target instanceof ListenerProxy) &&
 	    (listener.equals((ListenerProxy)target))) {
-	    throw new IllegalArgumentException("Cannot resubmit " +
-		"a target that was provided by the EventMailbox service");
+	    throw new IllegalArgumentException("Cannot resubmit a target that was provided by the EventMailbox service");
 	} else { // OK to make the call, now
 	    try {
 	        mailbox.enableDelivery(registrationID, target);
@@ -377,16 +370,14 @@ public abstract class Registration implements MailboxPullRegistration,
 	    }
             if( !(rLease instanceof ConstrainableLandlordLease) ) {
                 throw new InvalidObjectException
-                                ("Registration.readObject failure - "
-                                 +"lease is not an instance of "
-                                 +"ConstrainableLandlordLease");
+                                (new StringBuilder("Registration.readObject failure - lease is not an instance of ")
+                                        .append("ConstrainableLandlordLease").toString());
             }//endif
 
             if( !(rListener instanceof ListenerProxy.ConstrainableListenerProxy) ) {
                 throw new InvalidObjectException
-                                ("Registration.readObject failure - "
-                                 +"listener is not an instance of "
-                                 +"ListenerProxy.ConstrainableListenerProxy");
+                                (new StringBuilder("Registration.readObject failure - listener is not an instance of ")
+                                        .append("ListenerProxy.ConstrainableListenerProxy").toString());
             }//endif
 
             if (rRegistrationID == null) {
@@ -399,10 +390,7 @@ public abstract class Registration implements MailboxPullRegistration,
 	       ((ListenerProxy.ConstrainableListenerProxy)rListener).registrationID))
             {
                 throw new InvalidObjectException
-                                        ("Registration.readObject "
-                                         +"failure - listener ID "
-                                         +"is not equal to "
-                                         +"proxy ID");
+                                        ("Registration.readObject failure - listener ID is not equal to proxy ID");
             }
 	    return methodConstraints;
 	}

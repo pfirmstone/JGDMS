@@ -111,8 +111,8 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
         // concrete wire form (this class is abstract).
         if(!(server instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }//endif
         return new ConstrainableFiddlerAdminProxy(server, proxyID, null);
     }//end createAdminProxy
@@ -149,15 +149,11 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
     {
         /* Verify server */
         if(server == null) {
-            throw new InvalidObjectException("FiddlerAdminProxy.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerAdminProxy.readObject failure - server field is null");
         }//endif
         /* Verify proxyID */
         if(proxyID == null) {
-            throw new InvalidObjectException("FiddlerAdminProxy.readObject "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerAdminProxy.readObject failure - proxyID field is null");
         }//endif
 	return server;
     }

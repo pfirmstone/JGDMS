@@ -140,8 +140,8 @@ public abstract class FiddlerLease extends AbstractLease
         // concrete wire form (this class is abstract).
         if(!(server instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }//endif
         return new ConstrainableFiddlerLease(server,
                                              serverID,
@@ -421,21 +421,15 @@ public abstract class FiddlerLease extends AbstractLease
 {
         /* Verify server */
         if(server == null) {
-            throw new InvalidObjectException("FiddlerLease.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerLease.readObject failure - server field is null");
         }//endif
         /* Verify serverID */
         if(serverID == null) {
-            throw new InvalidObjectException("FiddlerLease.readObject "
-                                             +"failure - serverID "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerLease.readObject failure - serverID field is null");
         }//endif
         /* Verify registrationID */
         if(registrationID == null) {
-            throw new InvalidObjectException("FiddlerLease.readObject "
-                                             +"failure - registrationID "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerLease.readObject failure - registrationID field is null");
         }//endif
 	return true;
     }

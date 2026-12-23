@@ -107,8 +107,8 @@ public abstract class MailboxProxy implements PullEventMailbox,
         // abstract).
         if (!(mailbox instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableMailboxProxy(mailbox, id, null);
     }
@@ -128,15 +128,11 @@ public abstract class MailboxProxy implements PullEventMailbox,
 	Uuid proxyID = arg.get("proxyID", null, Uuid.class);
 	/* Verify server */
         if(mailbox == null) {
-            throw new InvalidObjectException("MailboxProxy.readObject "
-                                             +"failure - mailbox "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.readObject failure - mailbox field is null");
         }//endif
         /* Verify proxyID */
         if(proxyID == null) {
-            throw new InvalidObjectException("MailboxProxy.proxyID "
-                                             +"failure - proxyID "
-                                             +"field is null");
+            throw new InvalidObjectException("MailboxProxy.proxyID failure - proxyID field is null");
         }//endif
 	return mailbox;
     }
@@ -225,8 +221,7 @@ public abstract class MailboxProxy implements PullEventMailbox,
 	    // Verify that the server implements RemoteMethodControl
             if( !(mailbox instanceof RemoteMethodControl) ) {
                 throw new InvalidObjectException(
-		    "MailboxAdminProxy.readObject failure - mailbox " +
-		    "does not implement constrainable functionality ");
+		    "MailboxAdminProxy.readObject failure - mailbox does not implement constrainable functionality ");
             }//endif
 	    return arg;
 	}

@@ -260,8 +260,8 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
 	Object raw = arg.get("entryFormat", ENTRY_FORMAT_ABSENT);
 	if (raw == ENTRY_FORMAT_ABSENT) return MarshallingFormat.JOSS;
 	if (raw == null || raw instanceof MarshallingFormat) return (MarshallingFormat) raw;
-	throw new InvalidObjectException("entryFormat field is a "
-	    + raw.getClass().getName() + ", not assignable to MarshallingFormat");
+	throw new InvalidObjectException(new StringBuilder("entryFormat field is a ").append(raw.getClass().getName())
+	        .append(", not assignable to MarshallingFormat").toString());
     }
 
     /**
@@ -279,8 +279,8 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
 	if (spaceUuid == null)
 	    throw new InvalidObjectException("null Uuid");
 	if (serverMaxServerQueryTimeout <= 0)
-	    throw new InvalidObjectException("Bad serverMaxServerQueryTimeout " +
-		"value:" + serverMaxServerQueryTimeout);
+	    throw new InvalidObjectException(new StringBuilder("Bad serverMaxServerQueryTimeout value:")
+	            .append(serverMaxServerQueryTimeout).toString());
 	if (entryFormat == null)
 	    throw new InvalidObjectException("null entryFormat");
 	return true;
@@ -288,8 +288,8 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
 
     @Override
     public String toString() {
-	return getClass().getName() + " for " + spaceUuid + 
-	    " (through " + space + ")";
+	return new StringBuilder().append(getClass().getName()).append(" for ").append(spaceUuid).append(" (through ")
+	        .append(space).append(")").toString();
     }
 
     // inherit doc comment
@@ -368,8 +368,7 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
     private static long setMaxServerQueryTimeout(long serverMaxServerQueryTimeout) {
 	if (serverMaxServerQueryTimeout <= 0)
 	    throw new 
-		IllegalArgumentException("serverMaxServerQueryTimeout " +
-					 "must be positive");
+		IllegalArgumentException("serverMaxServerQueryTimeout must be positive");
 	/* If the org.apache.river.outrigger.maxServerQueryTimeout property
 	 * was set in this VM, override the value set by the server
 	 * when we were created.
@@ -385,8 +384,8 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
 	     * serverMaxServerQueryTimeout is positive.
 	     */
 	    throw new
-	        AssertionError("serverMaxServerQueryTimeout invalid:" + 
-			       serverMaxServerQueryTimeout);
+	        AssertionError(new StringBuilder("serverMaxServerQueryTimeout invalid:").append(serverMaxServerQueryTimeout)
+	                .toString());
 
 	if (logger.isLoggable(Level.CONFIG)) {
 	    logger.log(Level.CONFIG, 
@@ -643,13 +642,11 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
     {
 	if (handback != null) {
 	    throw new UnsupportedOperationException(
-		"The MarshalledObject handback overload of notify has been "
-		+ "withdrawn: this space is ATOMIC_DER-only (JGDMS 4.0.0) "
-		+ "and a java.rmi.MarshalledObject can only carry a JOSS "
-		+ "payload. Use the MarshalledInstance overload with a "
-		+ "handback built as new MarshalledInstance(obj, "
-		+ "Collections.EMPTY_SET, new InvocationConstraints("
-		+ "MarshallingFormat.ATOMIC_DER, null)).");
+		new StringBuilder("The MarshalledObject handback overload of notify has been withdrawn: this space is ")
+		        .append("ATOMIC_DER-only (JGDMS 4.0.0) and a java.rmi.MarshalledObject can only carry a JOSS payload. ")
+		        .append("Use the MarshalledInstance overload with a handback built as new MarshalledInstance(obj, ")
+		        .append("Collections.EMPTY_SET, new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null)).")
+		        .toString());
 	}
 	return space.notify(repFor(tmpl, entryFormat), txn, listener, lease,
 		(MarshalledInstance) null);
@@ -821,14 +818,11 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
     {
 	if (handback != null) {
 	    throw new UnsupportedOperationException(
-		"The MarshalledObject handback overload of "
-		+ "registerForAvailabilityEvent has been withdrawn: this "
-		+ "space is ATOMIC_DER-only (JGDMS 4.0.0) and a "
-		+ "java.rmi.MarshalledObject can only carry a JOSS payload. "
-		+ "Use the MarshalledInstance overload with a handback "
-		+ "built as new MarshalledInstance(obj, "
-		+ "Collections.EMPTY_SET, new InvocationConstraints("
-		+ "MarshallingFormat.ATOMIC_DER, null)).");
+		new StringBuilder("The MarshalledObject handback overload of registerForAvailabilityEvent has been withdrawn: this ")
+		        .append("space is ATOMIC_DER-only (JGDMS 4.0.0) and a java.rmi.MarshalledObject can only carry a JOSS ")
+		        .append("payload. Use the MarshalledInstance overload with a handback built as new ")
+		        .append("MarshalledInstance(obj, Collections.EMPTY_SET, new ")
+		        .append("InvocationConstraints(MarshallingFormat.ATOMIC_DER, null)).").toString());
 	}
 	return space.registerForAvailabilityEvent(
 	    repFor(tmpls, "tmpls", entryFormat), txn, visibilityOnly, listener,
@@ -1170,7 +1164,7 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
 	    final Object e = i.next();
 	    if (!(e == null || e instanceof Entry))
 		throw new IllegalArgumentException(
-		    argName + " contatins an element which is not an Entry");
+		    new StringBuilder().append(argName).append(" contatins an element which is not an Entry").toString());
 
 	    reps[j++] = repFor((Entry)e, format);
 	}
@@ -1210,9 +1204,9 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
 			  OutriggerServer.QueryCookie cookie, long remaining) 
     {
 	if (logger.isLoggable(Level.FINER)) {
-	    logger.log(Level.FINER, "Outrigger calling {0} on server with " +
-		"timeout of {1} ms for serverTimeout, using QueryCookie " +
-		"{2}, {3} ms remaining on query",
+	    logger.log(Level.FINER, new StringBuilder("Outrigger calling {0} on server with timeout of {1} ms ")
+	            .append("for serverTimeout, using QueryCookie ")
+	            .append("{2}, {3} ms remaining on query").toString(),
 		new Object[] {op, Long.valueOf(serverTimeout), cookie,
 			      Long.valueOf(remaining)});
 	    }

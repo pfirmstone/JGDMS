@@ -167,8 +167,8 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
         // concrete wire form (this class is abstract).
         if(!(server instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }//endif
         return new ConstrainableFiddlerRegistration
                                 (server, registrationID, eventReg, null);
@@ -910,42 +910,36 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
 	/* Verify server */
         if(server == null) {
             throw new InvalidObjectException
-                                          ("FiddlerRegistration.readObject "
-                                           +"failure - server field is null");
+                                          ("FiddlerRegistration.readObject failure - server field is null");
         }//endif
 
         /* Verify registrationID */
         if(registrationID == null) {
             throw new InvalidObjectException
-                                  ("FiddlerRegistration.readObject "
-                                   +"failure - registrationID field is null");
+                                  ("FiddlerRegistration.readObject failure - registrationID field is null");
         }//endif
 
         /* Verify eventReg and its contents */
         if(eventReg == null) {
             throw new InvalidObjectException
-                                        ("FiddlerRegistration.readObject "
-                                         +"failure - eventReg field is null");
+                                        ("FiddlerRegistration.readObject failure - eventReg field is null");
         }//endif
         /* Verify eventReg is not a subclass EventRegistration */
         if( !((EventRegistration.class).equals(eventReg.getClass())) ) {
             throw new InvalidObjectException
-                              ("ConstrainableFiddlerRegistration.readObject "
-                               +"failure - eventReg class is not "
-                               +"EventRegistration");
+                              (new StringBuilder("ConstrainableFiddlerRegistration.readObject failure - eventReg ")
+                                      .append("class is not EventRegistration").toString());
         }//endif
         /* Verify eventReg.source */
         Object source = eventReg.getSource();
         if(source == null) {
             throw new InvalidObjectException
-                                        ("FiddlerRegistration.readObject "
-                                         +"failure - eventReg source is null");
+                                        ("FiddlerRegistration.readObject failure - eventReg source is null");
         }//endif
         if( !(source instanceof FiddlerProxy) ) {
             throw new InvalidObjectException
-                                ("FiddlerRegistration.readObject failure - "
-                                 +"eventReg source is not an instance of "
-                                 +"FiddlerProxy");
+                                (new StringBuilder("FiddlerRegistration.readObject failure - eventReg source is not ")
+                                        .append("an instance of FiddlerProxy").toString());
         }//endif
         /* source.server != null was verified in FiddlerProxy.readObject() */
 
@@ -953,9 +947,8 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
         Object lease = eventReg.getLease();
         if( !(lease instanceof FiddlerLease) ) {
             throw new InvalidObjectException
-                                ("FiddlerRegistration.readObject failure - "
-                                 +"eventReg lease is not an instance of "
-                                 +"FiddlerLease");
+                                (new StringBuilder("FiddlerRegistration.readObject failure - eventReg lease is not an ")
+                                        .append("instance of FiddlerLease").toString());
         }//endif
         /* lease.server != null was verified in FiddlerLease.readObject() */
 
@@ -1266,17 +1259,16 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
             Object source = frEventReg.getSource();
             if( !(source instanceof FiddlerProxy.ConstrainableFiddlerProxy) ) {
                 throw new InvalidObjectException
-                              ("ConstrainableFiddlerRegistration.readObject "
-                               +"failure - eventReg source is not an instance "
-                               +" of ConstrainableFiddlerProxy");
+                              (new StringBuilder("ConstrainableFiddlerRegistration.readObject failure - eventReg ")
+                                      .append("source is not an instance  of ConstrainableFiddlerProxy")
+                                      .toString());
             }//endif
             /* Verify server4 constraints */
             Object lease = frEventReg.getLease();
             if( !(lease instanceof FiddlerLease.ConstrainableFiddlerLease) ) {
                 throw new InvalidObjectException
-                              ("ConstrainableFiddlerRegistration.readObject "
-                               +"failure - eventReg lease is not an instance "
-                               +" of ConstrainableFiddlerLease");
+                              (new StringBuilder("ConstrainableFiddlerRegistration.readObject failure - eventReg ")
+                                      .append("lease is not an instance  of ConstrainableFiddlerLease").toString());
             }//endif
 	    return methodConstraints;
 	}

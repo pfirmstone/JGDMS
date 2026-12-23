@@ -43,7 +43,7 @@ import static org.junit.Assert.assertEquals;
  */
 public class SerialSchemaTrackerReadsTest {
 
-    private static final String PREFIX = SerialSchemaTrackerReadsTest.class.getName() + "$";
+    private static final String PREFIX = new StringBuilder().append(SerialSchemaTrackerReadsTest.class.getName()).append("$").toString();
 
     @Rule
     public final TemporaryFolder dir = new TemporaryFolder();
@@ -123,14 +123,14 @@ public class SerialSchemaTrackerReadsTest {
     public void aSubclassReadingASuperclassFieldIsReported() throws Exception {
         Map<String, SerialSchemaTracker.Schema> found = scan(Base.class, ReadsSuperclassField.class);
         assertEquals(Arrays.asList("check: server"),
-                found.get(PREFIX + "ReadsSuperclassField").undeclaredReads);
+                found.get(new StringBuilder().append(PREFIX).append("ReadsSuperclassField").toString()).undeclaredReads);
         assertEquals(1, SerialSchemaTracker.printReads(found, Collections.<String>emptySet()));
     }
 
     @Test
     public void everyReadMethodIsSeen() throws Exception {
         assertEquals(Arrays.asList("check: server", "check: other", "check: first", "check: second"),
-                scan(StatelessReads.class).get(PREFIX + "StatelessReads").undeclaredReads);
+                scan(StatelessReads.class).get(new StringBuilder().append(PREFIX).append("StatelessReads").toString()).undeclaredReads);
     }
 
     @Test
@@ -142,7 +142,7 @@ public class SerialSchemaTrackerReadsTest {
     @Test
     public void aComputedNameIsListedAndDoesNotFail() throws Exception {
         Map<String, SerialSchemaTracker.Schema> found = scan(ComputedName.class);
-        assertEquals(Arrays.asList("check"), found.get(PREFIX + "ComputedName").unresolvedReads);
+        assertEquals(Arrays.asList("check"), found.get(new StringBuilder().append(PREFIX).append("ComputedName").toString()).unresolvedReads);
         assertEquals(0, SerialSchemaTracker.printReads(found, Collections.<String>emptySet()));
     }
 
@@ -150,8 +150,9 @@ public class SerialSchemaTrackerReadsTest {
     public void anAllowedSiteDoesNotCountAndAllowsNoOther() throws Exception {
         Path list = dir.newFile("allow.txt").toPath();
         Files.write(list, Arrays.asList("# reason", "",
-                PREFIX + "ReadsSuperclassField.check: server   # accepted"));
-        assertEquals(new HashSet<String>(Arrays.asList(PREFIX + "ReadsSuperclassField.check: server")),
+                new StringBuilder().append(PREFIX)
+                        .append("ReadsSuperclassField.check: server   # accepted").toString()));
+        assertEquals(new HashSet<String>(Arrays.asList(new StringBuilder().append(PREFIX).append("ReadsSuperclassField.check: server").toString())),
                 SerialSchemaTracker.readAllowed(list));
         assertEquals(4, SerialSchemaTracker.printReads(
                 scan(Base.class, ReadsSuperclassField.class, StatelessReads.class),

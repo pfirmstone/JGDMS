@@ -142,8 +142,8 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
 	Object raw = arg.get("entryFormat", ENTRY_FORMAT_ABSENT);
 	if (raw == ENTRY_FORMAT_ABSENT) return MarshallingFormat.JOSS;
 	if (raw == null || raw instanceof MarshallingFormat) return (MarshallingFormat) raw;
-	throw new InvalidObjectException("entryFormat field is a "
-	    + raw.getClass().getName() + ", not assignable to MarshallingFormat");
+	throw new InvalidObjectException(new StringBuilder("entryFormat field is a ").append(raw.getClass().getName())
+	        .append(", not assignable to MarshallingFormat").toString());
     }
 
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException {
@@ -186,8 +186,7 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableRegistration(
 	    server, lease, entryFormat, initialConstraints, true);
@@ -207,8 +206,7 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
 	    // concrete wire form (this class is abstract).
 	    if (!(server instanceof RemoteMethodControl)) {
 		throw new IllegalArgumentException(
-		    "service must be exported with a constrainable endpoint: "
-		    + "server does not implement RemoteMethodControl");
+		    "service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	    }
 	    ConstrainableProxyUtil.verifyConsistentConstraints(
 	    constraints, server, methodMappings);
@@ -313,6 +311,6 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
      */
     @Override
     public String toString() {
-	return getClass().getName() + "[" + lease + "]";
+	return new StringBuilder().append(getClass().getName()).append("[").append(lease).append("]").toString();
     }
 }

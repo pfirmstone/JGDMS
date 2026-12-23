@@ -139,8 +139,8 @@ public abstract class AdminProxy implements JavaSpaceAdmin, ReferentUuid {
 	Object raw = arg.get("entryFormat", ENTRY_FORMAT_ABSENT);
 	if (raw == ENTRY_FORMAT_ABSENT) return MarshallingFormat.JOSS;
 	if (raw == null || raw instanceof MarshallingFormat) return (MarshallingFormat) raw;
-	throw new InvalidObjectException("entryFormat field is a "
-	    + raw.getClass().getName() + ", not assignable to MarshallingFormat");
+	throw new InvalidObjectException(new StringBuilder("entryFormat field is a ").append(raw.getClass().getName())
+	        .append(", not assignable to MarshallingFormat").toString());
     }
 
     private AdminProxy(boolean check, OutriggerAdmin admin, Uuid spaceUuid, MarshallingFormat entryFormat){
@@ -266,8 +266,8 @@ public abstract class AdminProxy implements JavaSpaceAdmin, ReferentUuid {
     }
 
     public String toString() {
-	return getClass().getName() + " for " + spaceUuid + 
-	    " (through " + admin + ")";
+	return new StringBuilder().append(getClass().getName()).append(" for ").append(spaceUuid).append(" (through ")
+	        .append(admin).append(")").toString();
     }
 
     public boolean equals(Object other) {
