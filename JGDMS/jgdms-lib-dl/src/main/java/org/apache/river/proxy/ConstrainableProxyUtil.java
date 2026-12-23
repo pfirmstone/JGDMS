@@ -247,12 +247,12 @@ public class ConstrainableProxyUtil {
      * @param proxy the proxy to test, must implement 
      *        <code>RemoteMethodControl</code>.
      * @param mappings the method to method mapping     
-     * @throws NullPointerException if <code>mappings</code> or
-     *         <code>proxy</code> is <code>null</code> or if
-     *         <code>mapping</code> contains <code>null</code> elements
+     * @throws NullPointerException if <code>mappings</code> is
+     *         <code>null</code> or contains <code>null</code> elements
      * @throws IllegalArgumentException if <code>mappings</code> contains an
      *	       odd number of elements
-     * @throws InvalidObjectException if <code>proxy</code> does
+     * @throws InvalidObjectException if <code>proxy</code> is
+     *         <code>null</code>, does
      *         not implement <code>RemoteMethodControl</code>, or if
      *         the constraints on <code>proxy</code> are not
      *         equivalent to <code>methodConstraints</code>.  
