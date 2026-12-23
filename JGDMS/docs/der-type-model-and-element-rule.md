@@ -467,7 +467,7 @@ That shift is safe **only** behind four decoder fences. Each is a MUST for every
   error), but it is stated **normatively** so no implementation "tolerantly" skips. *Conformance test:*
   an element with an unknown or reserved context tag (and a tag that mismatches its payload) is rejected.
 - **(d) Canonical minimal tag encoding + deterministic value→category mapping.** The context tag MUST
-  be in **minimal (definite short/long-form) DER tag encoding**, and every value MUST map to **exactly
+  be in **minimal (definite short/long-form) DER tag encoding**, and every non-null value MUST map to **exactly
   one** category tag (a `String` value is *always* `[8]`, never `[9]`; an `int` is always `[3]`; a
   canonicalise collection is always `[30]`, an ordered one always `[31]`). *Rationale:* in the CHOICE
   form the context tag **is** the discriminator that octet-sort and value-equality depend on; a

@@ -260,8 +260,8 @@ entry is never partially built, and a template for a class the client lacks cann
   (`List`, arrays, `SortedSet`/`TreeSet`, `SortedMap`/`TreeMap`, `EnumSet`/`EnumMap`, `LinkedHashSet`,
   `LinkedHashMap`); otherwise the elements are **canonicalised** by octet-sorting their encodings (X.690
   section 11.6). A `Map` is ~~`SEQUENCE OF SEQUENCE { key, value }`~~ `SET OF SEQUENCE { key, value }` in the ordering memo's section 2 ("Option A resolved: outer `SET OF` tag `0x31`", lines 335-336), sorted by the encoded key. **The source is internally inconsistent:** its open question 3 (lines 837-840) recommends keeping tag `0x30`. Corrected after the Fable seat (finding 6); the tag is unresolved. No `hashCode`
-  is ever used. A duplicate element in a canonicalised set is rejected. Nulls use the `CHOICE { absent NULL,
-  present ... }` form.
+  is ever used. A duplicate element in a canonicalised set is rejected. A null is the DER `NULL`
+  (`05 00`) in its place (STD-006 section 3.12).
 - **Entry matching** is by byte equality of field values (STD-006 section 7.7.2). For content matching use the
   canonicalised types; `LinkedHashSet`/`LinkedHashMap` make byte equality stricter than `.equals` (the memo's
   section 3a). Fields meant to be matched should therefore be `Set`/`Map` (canonicalised), not the linked types.

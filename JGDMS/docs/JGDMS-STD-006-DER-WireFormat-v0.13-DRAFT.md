@@ -975,7 +975,7 @@ AnyElement ::= CHOICE {
   its octets like any other, so among `any` encodings it comes first (`05` is below every
   context tag). It need not come first in a typed collection: `BOOLEAN` (`01`), `INTEGER`
   (`02`) and `OCTET STRING` (`04`) encodings sort before it. An encoder MUST NOT write
-  `NULL` inside a context tag: not inside `[20]` (`B4 02 05 00`), and not inside `[30]` or `[31]`
+  `NULL` directly inside a context tag: not inside `[20]` (`B4 02 05 00`), and not inside `[30]` or `[31]`
   (`BE 02 05 00`, `BF 1F 02 05 00`), whose inner value is always the `SET OF` or
   `SEQUENCE OF`. A decoder MUST reject those forms wherever it decodes the value. It need not
   inspect a value it never decodes, such as a field the receiving class does not read, but a
@@ -1038,7 +1038,7 @@ four fences, each a MUST for every conformant decoder (JVM and non-JVM):
    "tolerantly" skips a reserved or out-of-range tag.
 4. **Canonical minimal tag encoding + deterministic value-to-category mapping.**
    The context tag MUST be in minimal (definite short/long-form) DER tag
-   encoding, and every value MUST map to exactly one category tag (a `String`
+   encoding, and every non-null value MUST map to exactly one category tag (a `String`
    value is always `[8]`, never `[9]`; an `int` is always `[3]`; a canonicalise
    collection is always `[30]`, an ordered one always `[31]`). A non-minimal tag
    encoding or a value encodable under two tags would give two byte forms for one

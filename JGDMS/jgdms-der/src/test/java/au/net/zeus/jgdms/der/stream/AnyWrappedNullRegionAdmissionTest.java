@@ -230,17 +230,22 @@ class AnyWrappedNullRegionAdmissionTest {
         assertRefusedByTheWalk(0xA1, new Idle(1, proxyOver(N)));
     }
 
-    /** {@code [30]} and {@code [31]} never hold NULL: admission refuses both in a field nothing reads. */
+    /** {@code [30]} and {@code [31]} never hold NULL: admission refuses both in a field nothing reads, in a record and in a region. */
     @Test
     void aNullInsideACollectionWrapperInAnUnreadField() throws Exception {
         // the Integer each NULL replaces is as long as its wrapper
-        assertCollectionWrapperRefused(N, SHORT_MARKER, new byte[] { (byte) 0xBE, 0x02, 0x05, 0x00 });
-        assertCollectionWrapperRefused(0x5A5A5A, new byte[] { (byte) 0x83, 0x03, 0x5A, 0x5A, 0x5A },
-                new byte[] { (byte) 0xBF, 0x1F, 0x02, 0x05, 0x00 });
+        byte[] canonical = { (byte) 0xBE, 0x02, 0x05, 0x00 };
+        assertCollectionWrapperRefused(new Idle(1, N), SHORT_MARKER, canonical);
+        assertCollectionWrapperRefused(proxyOver(N), SHORT_MARKER, canonical);
+        Integer longer = 0x5A5A5A;
+        byte[] longMarker = { (byte) 0x83, 0x03, 0x5A, 0x5A, 0x5A };
+        byte[] ordered = { (byte) 0xBF, 0x1F, 0x02, 0x05, 0x00 };
+        assertCollectionWrapperRefused(new Idle(1, longer), longMarker, ordered);
+        assertCollectionWrapperRefused(proxyOver(longer), longMarker, ordered);
     }
 
-    private static void assertCollectionWrapperRefused(Integer value, byte[] marker, byte[] wrapper) throws Exception {
-        byte[] good = streamOf(new Idle(1, value));
+    private static void assertCollectionWrapperRefused(Object item, byte[] marker, byte[] wrapper) throws Exception {
+        byte[] good = streamOf(item);
         open(good).close();
         byte[] bad = withReplaced(good, marker, wrapper);
         AnyFieldStreamAdmissionTest.BUILT.set(0);
