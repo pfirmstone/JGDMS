@@ -146,7 +146,7 @@ final class JarAnalyzer {
 
     private final PrivateKey enginePrivateKey;
     private final String     sigAlgorithm;
-    private final long       maxEdgesExamined;
+    final long               maxEdgesExamined;
 
     /**
      * Creates a new {@code JarAnalyzer}.

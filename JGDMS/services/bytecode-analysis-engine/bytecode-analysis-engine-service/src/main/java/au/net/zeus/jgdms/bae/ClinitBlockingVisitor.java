@@ -450,7 +450,7 @@ final class ClinitBlockingVisitor {
      * opaque native call one hop from the initialiser hid an unguarded
      * {@code Thread.sleep} two hops from it, and the jar derived INCONCLUSIVE
      * where it is NON_COMPLIANT (Fable review round 5, 2026-12-23; measured,
-     * ClinitBlockingVisitorTest).  A constant added later ends the search
+     * JarAnalyzerTest).  A constant added later ends the search
      * until it is named here.
      */
     private static boolean endsTheSearch(ClinitVerdict verdict) {

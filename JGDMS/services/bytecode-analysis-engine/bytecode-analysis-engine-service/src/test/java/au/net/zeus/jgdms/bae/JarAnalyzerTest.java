@@ -1323,6 +1323,35 @@ public class JarAnalyzerTest {
     }
 
     /**
+     * The opaque native call is found first, the guarded route next, and the
+     * unguarded route to the same sink is a hop longer.  A class that is only
+     * NATIVE_OPACITY is searched again too.  Runtime tier: fast.
+     */
+    @Test
+    public void testUnguardedRouteBehindAnOpaqueCallAndAGuardedOne_isBlocking() throws Exception {
+        ClassWriter cw = routesClass();
+        cw.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "n", "()V", null, null).visitEnd();
+        route(cw, "a", true, "sleep");
+        route(cw, "b", false, "c");
+        route(cw, "c", false, "sleep");
+        route(cw, "<clinit>", false, "n", "a", "b");
+        assertEquals(ClinitVerdict.BLOCKING, routes(cw, null).getClinitVerdict());
+
+        ClassWriter control = routesClass();
+        control.visitMethod(Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "n", "()V", null, null).visitEnd();
+        route(control, "a", true, "sleep");
+        route(control, "<clinit>", false, "n", "a");
+        assertEquals("control: no unguarded route", ClinitVerdict.NATIVE_OPACITY,
+                routes(control, null).getClinitVerdict());
+    }
+
+    /** The analyzer the engine makes is bounded by the class's own constant.  Runtime tier: fast. */
+    @Test
+    public void testTheTwoArgumentConstructorBoundsTheSearches() {
+        assertEquals(ClinitBlockingVisitor.MAX_EDGES_EXAMINED, analyzer.maxEdgesExamined);
+    }
+
+    /**
      * A guarded {@code Thread.sleep}, which no permission of the list guards,
      * one hop nearer than a guarded {@code Socket.connect}, whose
      * {@code SocketPermission} the list declares.  Only the first sink was
