@@ -261,6 +261,76 @@ public class RFC3986URLClassLoaderLookupTest {
         assertTrue(RFC3986URLClassLoader.isFileThatIsThere(new URL("file", "127.0.0.1", share)));
     }
 
+    /**
+     * A jar holding only {@code META-INF/INDEX.LIST}, which sends the package of
+     * {@link Present} to each of {@code jars} in turn.
+     */
+    private static File indexJar(File dir, String... jars) throws IOException {
+        String pkg = ENTRY.substring(0, ENTRY.lastIndexOf('/'));
+        StringBuilder index = new StringBuilder("JarIndex-Version: 1.0\n\n");
+        for (String jar : jars) {
+            index.append(jar).append('\n').append(pkg).append("\n\n");
+        }
+        File file = new File(dir, "indexed.jar");
+        file.deleteOnExit();
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(file.toPath()))) {
+            out.putNextEntry(new JarEntry("META-INF/INDEX.LIST"));
+            out.write(index.toString().getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return file;
+    }
+
+    /** A jar that opens and lists {@link Present}, whose data cannot be inflated. */
+    private static File unreadableJar(File dir, String name) throws IOException {
+        File file = jar(dir, name, null);
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        // the class is the last local entry, its data follows the 30 byte header, the name and the extra field
+        int header = lastLocalHeader(bytes);
+        int data = header + 30 + littleEndian(bytes, header + 26) + littleEndian(bytes, header + 28);
+        bytes[data] = 0x07; // no such deflate block type
+        Files.write(file.toPath(), bytes);
+        return file;
+    }
+
+    private static int lastLocalHeader(byte[] zip) {
+        for (int i = zip.length - 30; i >= 0; i--) {
+            if (zip[i] == 'P' && zip[i + 1] == 'K' && zip[i + 2] == 3 && zip[i + 3] == 4) {
+                return i;
+            }
+        }
+        throw new AssertionError("no local header");
+    }
+
+    private static int littleEndian(byte[] bytes, int at) {
+        return (bytes[at] & 0xFF) | ((bytes[at + 1] & 0xFF) << 8);
+    }
+
+    @Test
+    public void theIndexIsAskedPastAJarThatCannotGiveTheClass() throws Exception {
+        File dir = directory();
+        unreadableJar(dir, "bad.jar");
+        jar(dir, "good.jar", null);
+        File main = indexJar(dir, "bad.jar", "good.jar");
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ main.toURI().toURL() }, null)) {
+            assertEquals(PRESENT, loader.loadClass(PRESENT).getName());
+        }
+    }
+
+    @Test
+    public void aClassOnlyAnUnreadableJarOfTheIndexHasIsReportedWithItsCause() throws Exception {
+        File dir = directory();
+        unreadableJar(dir, "bad.jar");
+        jar(dir, "other.jar", null).delete();
+        File main = indexJar(dir, "bad.jar", "other.jar");
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ main.toURI().toURL() }, null)) {
+            Throwable cause = causeOfNotFound(loader, PRESENT);
+            assertTrue(String.valueOf(cause), cause instanceof IOException);
+        }
+    }
+
     private static boolean opens(File file) {
         try (InputStream in = new FileInputStream(file)) {
             return true;

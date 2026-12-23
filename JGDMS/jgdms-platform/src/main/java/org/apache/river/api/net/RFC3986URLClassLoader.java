@@ -533,7 +533,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             // ".class" for the jar's classes (the bytecode analysis behind a
             // codebase verdict) never saw it (Fable review 2026-12-23; measured,
             // CodebaseVerificationResolveTest in jgdms-pref-class-loader).
-            IOException unread = null;
+            UnreadableClassException unread = null;
             if (entry != null && entryName.equals(entry.getName())) {
                 /**
                  * Avoid recursive load class, especially the class
@@ -546,7 +546,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 } catch (IOException e) {
                     // The jar has the class and it could not be read: the
                     // index is still tried, then the failure is reported.
-                    unread = e;
+                    unread = new UnreadableClassException(e);
                 }
             }
             if (index != null) {
@@ -564,16 +564,23 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     for (URL u : urls) {
                         URLHandler h = getSubHandler(u);
                         if (h != null) {
-                            Class<?> res = h.findClass(packageName, name, origName);
-                            if (res != null) {
-                                return res;
+                            try {
+                                Class<?> res = h.findClass(packageName, name, origName);
+                                if (res != null) {
+                                    return res;
+                                }
+                            } catch (UnreadableClassException e) {
+                                // A later jar of the index may still have the class.
+                                if (unread == null) {
+                                    unread = e;
+                                }
                             }
                         }
                     }
                 }
             }
             if (unread != null) {
-                throw new UnreadableClassException(unread);
+                throw unread;
             }
             return null;
         }
