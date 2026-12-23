@@ -982,6 +982,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * ({@code URLClassPath.getLoader}) report nothing, and every type in such a
      * jar reads as absent from then on.
      *
+     * <p>Which loader answers.  The starter's loader asks its parent first, and
+     * its parent is the JDK's application loader, so a type in a jar of the
+     * JVM's class path is answered by the JDK's loader whatever JGDMS's loader
+     * reports.  Where the engine's own jar is on the JVM's class path as well
+     * (the {@code host2-bae} image: {@code -cp /opt/jgdms/lib/*}), the loader
+     * asked here is the JDK's and none of the reports above is made (Fable
+     * review round 6, 2026-12-23; read in the start configuration, the image
+     * was not run).
+     *
      * @throws UnresolvableSupertypeException if the class cannot be linked, or
      *         the loader reports a failure and not an absence
      */

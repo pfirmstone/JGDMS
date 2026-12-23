@@ -1489,8 +1489,18 @@ After the migration window, JOSS is removed from the wire entirely:
   needed is dropped for the life of the loader. `RFC3986URLClassLoader` reports that: every later
   "no such class" from it carries the failure as its cause, so the analysis of a jar with a super
   type it does not find fails; a jar that does not exist is an ordinary absence, and a `file:` jar
-  that exists and will not open is not one (Opus review 2026-12-23). Still not seen: the same fault
-  in the JDK's own loaders, where the types of such a jar read as absent. **Which entries are
+  that exists and will not open is not one (Opus review 2026-12-23). It reports in the same way a
+  jar it was refused when opening it (a `SecurityException`) and a jar whose `Class-Path` or index
+  it could not read, whose jars it does not search (Fable review 2026-12-23, round 6). Still not
+  seen: the same fault in the JDK's own loaders, where the types of such a jar read as absent.
+  **Which loader answers in a deployed engine:** the service starter's loader asks its parent
+  first, and its parent is the JDK's application loader, so a type in a jar of the JVM's class path
+  is found, or read as absent, by the JDK's loader whatever the starter's loader reports. The
+  `host2-bae` image puts every jar on the JVM's class path (`-cp /opt/jgdms/lib/*`), the engine's
+  and the platform's included: there the engine is defined by the JDK's loader, and nothing that
+  `RFC3986URLClassLoader` reports reaches the analysis (round 6; read in the start configuration
+  and the loaders, the image was not run). What that loader reports holds for the jars that are on
+  the service's class path and not on the JVM's. **Which entries are
   classes:** the analysis reads every entry of
   the jar's central directory and takes those whose name ends in `.class` for classes. An entry
   named as a directory (`p/C.class/`) that holds data makes the jar `NON_COMPLIANT`:
