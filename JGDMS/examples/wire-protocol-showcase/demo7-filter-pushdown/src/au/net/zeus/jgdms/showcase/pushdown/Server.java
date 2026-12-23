@@ -40,20 +40,11 @@ import org.apache.river.start.lifecycle.LifeCycle;
 /**
  * demo7 orchestrator (design memo B3 &sect;8).
  *
- * <h3>Why one JVM with two class loaders (deviation from a two-process split)</h3>
+ * <h3>One JVM with two class loaders</h3>
  * The class-free headline needs the Outrigger space to run where
  * {@code WeatherReading} is <b>absent</b>, and the client to run where it is
- * <b>present</b>. The natural realisation is two OS processes handing the space
- * proxy over a file. That founders on the JGDMS&nbsp;4.0 smart-proxy transport:
- * a smart proxy marshals as a <em>bootstrap proxy</em> whose real service proxy
- * is fetched with <b>codebase-integrity verification on</b> and resolved through
- * a lookup service; a bare same-host file hand-off with no class server / no
- * lookup service leaves the nested server reference unresolved. Standing up an
- * httpmd class server + registrar purely to move a proxy between two local JVMs
- * is exactly the machinery this "no download needed" demo is arguing you do not
- * need.
- *
- * <p>So demo7 keeps <b>one</b> JVM and splits the class space with a class
+ * <b>present</b>.
+ * <p>demo7 keeps <b>one</b> JVM and splits the class space with a class
  * loader instead of a process boundary — which is <em>strictly stronger</em> for
  * the class-free claim, because the proxy is shared as a live object (no
  * marshalling can smuggle the class in):
@@ -130,9 +121,10 @@ public final class Server {
             cnfe = expected.toString();
         }
         check(cnfe != null,
-              "the space's class loader provably LACKS WeatherReading -> " + cnfe);
-        System.out.println("  The space will filter temperatureCelsius > 20.0 && "
-                + "stationName.startsWith(\"North\") class-free, over each candidate's");
+              new StringBuilder("the space's class loader provably LACKS WeatherReading -> ")
+                      .append(cnfe).toString());
+        System.out.println(new StringBuilder("  The space will filter temperatureCelsius > 20.0 && ")
+                .append("stationName.startsWith(\"North\") class-free, over each candidate's"));
         System.out.println("  own DER v2 schema, without ever loading that class.");
         System.out.println();
 
@@ -157,9 +149,9 @@ public final class Server {
             System.out.println("  Starting transient Outrigger (JavaSpace) ...");
             Object space = startService(
                     "org.apache.river.outrigger.TransientOutriggerImpl", args[1]);
-            System.out.println("  Exported over plaintext TCP JERI (TcpServerEndpoint, no constraints -- "
-                    + "plaintext cannot satisfy Integrity.YES): Outrigger=AtomicDerILFactory, "
-                    + "Mahalo=AtomicILFactory; no TLS.");
+            System.out.println(new StringBuilder("  Exported over plaintext TCP JERI (TcpServerEndpoint, no ")
+                    .append("constraints -- plaintext cannot satisfy Integrity.YES): Outrigger=AtomicDerILFactory, ")
+                    .append("Mahalo=AtomicILFactory; no TLS."));
             System.out.println();
 
             // --------------------------------------------------------------
@@ -182,9 +174,10 @@ public final class Server {
                 long dExF  = delta(S1, B0, "filter.excludedFalse");
                 long dFail = delta(S1, B0, "filter.failClosedExclusions");
                 System.out.println("---- §8.2 class-free filtering (server-side counter deltas) ----");
-                System.out.println("  filter.evaluated += " + dEval + ", filter.passed += " + dPass
-                        + ", filter.excludedFalse += " + dExF
-                        + ", filter.failClosedExclusions += " + dFail);
+                System.out.println(new StringBuilder("  filter.evaluated += ").append(dEval)
+                        .append(", filter.passed += ").append(dPass)
+                        .append(", filter.excludedFalse += ").append(dExF)
+                        .append(", filter.failClosedExclusions += ").append(dFail));
                 check(dEval > dPass, "§8.2 candidates were EVALUATED and cleanly rejected (evaluated > passed)");
                 check(dPass > 0, "§8.2 at least one candidate PASSED the predicate");
                 check(dFail == 0, "§8.2 happy path: ZERO fail-closed exclusions (every candidate decoded)");
@@ -206,111 +199,77 @@ public final class Server {
                     Thread.sleep(50);
                 } while (System.nanoTime() < deadline);
                 System.out.println("---- §8.4c projection-budget bound (>64 KiB candidate) ----");
-                System.out.println("  filter.rejected.projectionBudget delta = " + budgetDelta
-                        + ", a PROJECTION_BUDGET FilterEvaluation event appeared = " + budgetEvent);
+                System.out.println(new StringBuilder("  filter.rejected.projectionBudget delta = ")
+                        .append(budgetDelta)
+                        .append(", a PROJECTION_BUDGET FilterEvaluation event appeared = ").append(budgetEvent));
                 check(budgetDelta >= 1,
                       "§8.4c the >64 KiB candidate was EXCLUDED and counted in filter.rejected.projectionBudget");
                 check(budgetEvent, "§8.4c a PROJECTION_BUDGET FilterEvaluation event was recorded");
                 check(cBudget, "§8.4c client's targeted filtered read on the oversized candidate returned null");
                 System.out.println();
 
-                // §8.3 confused-deputy (INV-1): BEST EFFORT, NON-GATING. The
-                // end-to-end demonstration marshals two exported proxies to the
-                // space -- P's RemoteEventListener stub and Mahalo's transaction-
-                // manager proxy (embedded in the ServerTransaction) -- and those
-                // must be reconstructed at the Outrigger endpoint. The JGDMS 4.0
-                // smart-proxy transport reconstructs them by resolving a bootstrap
-                // proxy through an integrity-verified codebase (a lookup service /
-                // httpmd class server); this minimal same-host demo deliberately
-                // has neither, so the reconstruction fails. This is TRANSPORT-
-                // INDEPENDENT (identical over tcp and ssl) and orthogonal to the
-                // CEL filter -- so we ATTEMPT it and report a [LIMITATION] rather
-                // than fail the demo. The INV-1 gate itself (entitlement precedes
-                // FilterEval) is covered by SiteFStructuralTest + the watcher unit
-                // tests, and demonstrated server-side below by the zero-evaluated /
-                // zero-JFR-event observation while Q's transaction is uncommitted.
-                runConfusedDeputyBestEffort(child, client);
+                confusedDeputy(child, client);
 
+                // JFR delivers asynchronously; stop() hands over the rest first.
+                rs.stop();
                 printFinal();
             }
         }
 
         System.out.println();
         System.out.println(allHeld
-                ? "RESULT: demo7 succeeded (class-free, value-expressive, fail-closed; §8.3 attempted, see note)."
+                ? "RESULT: demo7 succeeded (class-free, value-expressive, fail-closed, confused-deputy-safe)."
                 : "RESULT: demo7 FAILED - see the [FAIL] line(s) above.");
         return allHeld ? 0 : 1;
     }
 
     /**
-     * Attempt the §8.3 confused-deputy demonstration; on the known
-     * codebase-download-infrastructure limitation report it as a [LIMITATION]
-     * WITHOUT affecting the demo's pass/fail (non-gating). If the environment
-     * ever supplies a lookup service / codebase server the live observations
-     * (zero evaluation while uncommitted, then evaluation + PASSED after commit)
-     * are printed as [INFO] evidence.
+     * §8.3, INV-1: P's filter is not evaluated against Q's entry while Q's
+     * transaction is open, and is evaluated when it commits. "Not evaluated" is read
+     * after a public marker entry, written after Q's, has reached P: the journal
+     * thread has then finished with Q's write, and P's event numbers leave no gap for
+     * an event not yet delivered. The counters are one per VM and nothing else
+     * filters during this section.
+     * <p>
+     * The wider matrix (notify, waiting reads and takes, abort, a client under its
+     * own transaction) is outrigger-service's FilterEntitlementLiveTest.
      */
-    private static void runConfusedDeputyBestEffort(ClassLoader child, Object client) {
-        System.out.println("---- §8.3 confused-deputy (INV-1), best effort (non-gating) ----");
-        try {
-            invokeStrict(child, client, "registerP");
-            Thread.sleep(2_500); // settle async JFR delivery before snapshot
-            final long[] m0 = FilterAdmission.metrics();
-            final int e0 = events.size();
+    private static void confusedDeputy(ClassLoader child, Object client) throws Exception {
+        System.out.println("---- §8.3 confused-deputy (INV-1) ----");
+        invokeVoid(child, client, "registerP");
+        final long[] m0 = FilterAdmission.metrics();
 
-            invokeStrict(child, client, "qWriteUncommitted");
-            final long[] m1 = FilterAdmission.metrics();
-            final int e1 = events.size();
-            System.out.println("  [INFO] while Q's transaction is UNCOMMITTED: filter.evaluated delta = "
-                    + delta(m1, m0, "filter.evaluated") + ", FilterEvaluation events = " + (e1 - e0)
-                    + " (expected 0/0 - the entitlement gate precedes evaluation)");
+        invokeVoid(child, client, "qWriteUncommitted");
+        check(invokeBool(child, client, "pReadWhileUncommitted"),
+              "§8.3 P's filtered read does not return Q's txn-private entry");
+        checkEvaluations(m0, 0,
+              "§8.3 P's read did not evaluate the filter against Q's entry");
+        check(invokeBool(child, client, "writePublicMarker"),
+              "§8.3 P's next event is the public marker's: none was generated for Q's entry");
+        checkEvaluations(m0, 1,
+              "§8.3 while Tq is open P's filter ran on the marker only");
 
-            invokeStrict(child, client, "qCommit");
-            long evalAfter = 0; boolean passedAfter = false;
-            long deadline = System.nanoTime() + 5_000L * 1_000_000L;
-            do {
-                evalAfter = delta(FilterAdmission.metrics(), m1, "filter.evaluated");
-                passedAfter = containsOutcomeSince(e1, "PASSED");
-                if (evalAfter >= 1 && passedAfter) break;
-                Thread.sleep(50);
-            } while (System.nanoTime() < deadline);
-            System.out.println("  [INFO] after Q COMMITS: filter.evaluated delta = " + evalAfter
-                    + ", PASSED event appeared = " + passedAfter
-                    + " (expected >=1/true - the predicate runs exactly when P becomes entitled)");
-            System.out.println("  [INFO] §8.3 end-to-end demonstration completed.");
-        } catch (Throwable t) {
-            System.out.println("  [LIMITATION] the confused-deputy end-to-end flow could not be demonstrated"
-                    + " in this minimal, no-download environment.");
-            System.out.println("               §8.3 marshals two exported proxies to the space -- P's"
-                    + " RemoteEventListener stub and Mahalo's");
-            System.out.println("               transaction-manager proxy (embedded in the ServerTransaction) --"
-                    + " which must be reconstructed at the");
-            System.out.println("               Outrigger endpoint via a bootstrap proxy resolved through an"
-                    + " integrity-verified codebase (a lookup");
-            System.out.println("               service / httpmd class server) that this demo omits. This is"
-                    + " TRANSPORT-INDEPENDENT (identical over");
-            System.out.println("               tcp and ssl) and orthogonal to the CEL filter. INV-1 is covered"
-                    + " by SiteFStructuralTest + the watcher");
-            System.out.println("               unit tests + the server-side observation above; NOT a filter"
-                    + " defect, does not affect the result below.");
-            System.out.println("               root cause: " + t);
-        }
+        final long[] m1 = FilterAdmission.metrics();
+        check(invokeBool(child, client, "qCommit"),
+              "§8.3 after commit P receives Q's entry");
+        check(invokeBool(child, client, "writePublicMarker"),
+              "§8.3 and receives it once: the next event is the second marker's");
+        checkEvaluations(m1, 2,
+              "§8.3 after commit P's filter ran once on Q's entry and once on the marker");
+        invokeVoid(child, client, "closeP");
         System.out.println();
     }
 
-    private static Object invokeStrict(ClassLoader child, Object client, String method)
-            throws Throwable {
-        Method m = client.getClass().getMethod(method);
-        Thread t = Thread.currentThread();
-        ClassLoader prev = t.getContextClassLoader();
-        t.setContextClassLoader(child);
-        try {
-            return m.invoke(client);
-        } catch (java.lang.reflect.InvocationTargetException e) {
-            throw e.getCause() != null ? e.getCause() : e;
-        } finally {
-            t.setContextClassLoader(prev);
-        }
+    /** No candidate failed closed either: that is a run not counted as evaluated. */
+    private static void checkEvaluations(long[] since, long expected, String label) {
+        final long[] now = FilterAdmission.metrics();
+        final long evaluated = delta(now, since, "filter.evaluated");
+        final long failClosed = delta(now, since, "filter.failClosedExclusions");
+        check(evaluated == expected && failClosed == 0,
+              new StringBuilder(label).append(" (filter.evaluated += ").append(evaluated)
+                      .append(", expected ").append(expected)
+                      .append("; failClosedExclusions += ").append(failClosed).append(')')
+                      .toString());
     }
 
     // ---------------------------------------------------------------------
@@ -336,7 +295,7 @@ public final class Server {
             return m.invoke(client);
         } catch (java.lang.reflect.InvocationTargetException e) {
             Throwable c = e.getCause();
-            System.out.println("  [FAIL] client method " + method + " threw:");
+            System.out.println(new StringBuilder("  [FAIL] client method ").append(method).append(" threw:"));
             (c != null ? c : e).printStackTrace(System.out);
             allHeld = false;
             return Boolean.FALSE;
@@ -368,10 +327,12 @@ public final class Server {
         } else if (svc instanceof ProxyAccessor) {
             proxy = ((ProxyAccessor) svc).getProxy();
         } else {
-            throw new IllegalStateException(implClassName + " exposes no proxy accessor");
+            throw new IllegalStateException(new StringBuilder().append(implClassName)
+                    .append(" exposes no proxy accessor").toString());
         }
         if (proxy == null) {
-            throw new IllegalStateException("service " + implClassName + " produced a null proxy");
+            throw new IllegalStateException(new StringBuilder("service ").append(implClassName)
+                    .append(" produced a null proxy").toString());
         }
         return proxy;
     }
@@ -384,7 +345,7 @@ public final class Server {
         for (int i = 0; i < names.length; i++) {
             if (names[i].equals(name)) return snap[i];
         }
-        throw new IllegalStateException("no such metric: " + name);
+        throw new IllegalStateException(new StringBuilder("no such metric: ").append(name).toString());
     }
     private static long delta(long[] after, long[] before, String name) {
         return metric(after, name) - metric(before, name);
@@ -417,12 +378,11 @@ public final class Server {
             }
         }
         System.out.println("---- FilterEvaluation JFR events by outcome ----");
-        System.out.printf("    PASSED=%d EXCLUDED_FALSE=%d FAIL_CLOSED=%d "
-                + "PROJECTION_BUDGET=%d other=%d (total=%d)%n",
+        System.out.printf("    PASSED=%d EXCLUDED_FALSE=%d FAIL_CLOSED=%d PROJECTION_BUDGET=%d other=%d (total=%d)%n",
                 passed, exFalse, failClosed, budget, other, events.size());
     }
     private static void check(boolean condition, String label) {
-        System.out.println("  " + (condition ? "[PASS] " : "[FAIL] ") + label);
+        System.out.println(new StringBuilder("  ").append(condition ? "[PASS] " : "[FAIL] ").append(label));
         if (!condition) allHeld = false;
     }
 }

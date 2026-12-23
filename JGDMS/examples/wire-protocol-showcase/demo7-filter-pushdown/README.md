@@ -48,35 +48,34 @@ The program checks each claim and exits non-zero if any fails:
    genuine warm-northern reading arrives — proving the wait path evaluates the
    rule too, and never falls open.
 
-## The confused-deputy step (§8.3) is best-effort
+4. **The rule never runs on an entry the client may not see (§8.3).** See below.
 
-The design's security headline (§8.3) is the *confused-deputy* invariant: a
-standing filtered query registered by a client **P** must never even have the
-rule *evaluated* against an entry written under another client **Q**'s
-uncommitted transaction, because P is not entitled to see it; the rule runs
-exactly when — and not before — P becomes entitled (on commit).
+## The confused-deputy step (§8.3)
 
-That invariant **is enforced** by the server: the watcher's transactional
-entitlement gate runs *before* `FilterEval` ever evaluates a candidate. It is
-covered by `SiteFStructuralTest` and the availability-/event-watcher unit tests,
-and demo7 additionally shows it **server-side** — during the attempt below the
-orchestrator observes a **zero `filter.evaluated` delta and zero
-`FilterEvaluation` JFR events** while Q's transaction is uncommitted.
+The design's security headline is the *confused-deputy* invariant: a standing
+filtered query registered by a client **P** must never even have the rule
+*evaluated* against an entry written under another client **Q**'s uncommitted
+transaction, because P is not entitled to see it. The rule runs when, and not
+before, P becomes entitled (on commit).
 
-Demonstrating the *client-observable* end-to-end flow additionally requires
-handing two **exported proxies** to the space — client P's `RemoteEventListener`
-stub (for the standing query callback) and Mahalo's transaction-manager proxy
-(embedded in the `ServerTransaction`). Both must be reconstructed at the space's
-endpoint, which the JGDMS 4.0 smart-proxy transport does by resolving a bootstrap
-proxy through an **integrity-verified codebase** — a lookup service or an httpmd
-class server. This demonstration deliberately runs without that download
-infrastructure (its whole point is that *filtering* needs none), so the live §8.3
-step cannot complete: the program **attempts** it and prints a clear
-`[LIMITATION]` note with the root cause, and this does **not** affect the exit
-code. The failure is **transport-independent** (identical over plaintext tcp and
-ssl) and orthogonal to the CEL filter. Standing up a class server / lookup
-service purely to move those proxies between two in-JVM endpoints is out of scope
-for a "no download needed" filtering demo.
+Filtering out the result would not be enough: a rule that ran and was then
+ignored delivers the same events. So the demonstration checks the space's
+`filter.evaluated` counter as well as what P receives. While Q's transaction is
+open:
+
+- P's filtered read of Q's entry returns nothing, and evaluates nothing;
+- Q's write evaluates nothing for P's standing query;
+- a public *marker* entry written afterwards reaches P as its **next** event
+  (the event numbers have no gap) with exactly one evaluation, the marker's own.
+  This is how "nothing happened" is known without waiting a while and hoping.
+
+After Q commits, P receives Q's entry once, and the rule has run once for it.
+
+The demonstration covers one standing availability query and one read. The wider
+matrix — plain `notify`, waiting `read` / `take` / `readIfExists` /
+`takeIfExists` / bulk `take`, a client working under its own transaction, an
+aborted writer, and the writer's own view — is the test
+`services/outrigger/outrigger-service/src/test/java/org/apache/river/outrigger/FilterEntitlementLiveTest.java`.
 
 ## How to run it
 
@@ -114,9 +113,7 @@ the client.
 
 **Entitlement precedes evaluation.** The rule is only ever evaluated against a
 record the requesting client is already entitled to observe (INV-1, §8.3),
-enforced as a *mechanism* in the watcher — the gate runs before the rule. See
-the best-effort note above for why the live end-to-end demonstration of this
-needs infrastructure beyond this demo.
+enforced as a *mechanism* — the entitlement gate runs before the rule.
 
 ## A note on what the checks read
 
