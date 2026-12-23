@@ -449,6 +449,11 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	 * client methods, because {@code server2} is then built from what it returns: with
 	 * {@code methodMap1} alone the three client methods of {@code methodMap2} would be
 	 * reported, and sent, with no constraints.
+	 * <p>
+	 * A stub holds one value per server method, so a client that gave
+	 * {@code renewFor(Lease, long)} and {@code renewFor(Lease, long, long)} different
+	 * constraints has one after a decode, the longer method's (accepted 2026-12-23 rather
+	 * than let the serialized field, which the peer writes, choose the second stub's).
 	 */
 	private static final Method[] methodMap1And2;
 	static {

@@ -188,11 +188,81 @@ public class ConstrainableProxyDecodeTest {
                 "ourLease is not a ConstrainableLandlordLease");
     }
 
+    /**
+     * A client's constraints have to survive being passed on twice: the second decode builds its
+     * second stub from what the first one reported. Before 2026-12-23 the first decode stopped
+     * reporting them for the three methods of the second stub, and after the second those calls
+     * went out without them.
+     */
+    @Test
+    public void constraintsAreStillReportedAndSentAfterTwoTrips() throws Exception {
+        for (boolean der : DER_THEN_JOSS) {
+            SetProxy sent = constrained(set(), INTEGRITY);
+            SetProxy once = roundTrip(der, sent, SetProxy.ConstrainableSetProxy.class);
+            SetProxy twice = roundTrip(der, once, SetProxy.ConstrainableSetProxy.class);
+            for (SetProxy got : new SetProxy[] { once, twice }) {
+                assertSentAsReported(codec(der), got, INTEGRITY);
+                assertEquals(codec(der), stubConstraints(sent.server2()), stubConstraints(got.server2()));
+            }
+        }
+    }
+
+    /**
+     * renewFor(Lease, long) and renewFor(Lease, long, long) are one server method. Constraints a
+     * client sets on the shorter one alone go with it and not with the longer one. A decoded proxy
+     * holds one value for the server method, the longer one's: the difference is lost on the way
+     * (accepted 2026-12-23, so that a peer cannot choose what the second stub carries), and what is
+     * reported is still what is sent.
+     */
+    @Test
+    public void constraintsSetOnTheShorterRenewForGoWithItAlone() throws Exception {
+        MethodConstraints shorter = new BasicMethodConstraints(new BasicMethodConstraints.MethodDesc[] {
+            new BasicMethodConstraints.MethodDesc("renewFor", new Class[] { Lease.class, long.class },
+                    new InvocationConstraints(Integrity.YES, null)) });
+        SetProxy sent = constrained(set(), shorter);
+        assertSentAsReported("as set", sent, shorter);
+        sent.renewFor(lease(), 1L, 1L);
+        assertEquals(InvocationConstraints.EMPTY, StubHandler.sent);
+        for (boolean der : DER_THEN_JOSS) {
+            SetProxy got = roundTrip(der, sent, SetProxy.ConstrainableSetProxy.class);
+            assertSentAsReported(codec(der), got, new BasicMethodConstraints(InvocationConstraints.EMPTY));
+        }
+    }
+
+    private static SetProxy constrained(SetProxy proxy, MethodConstraints constraints) {
+        return (SetProxy) ((RemoteMethodControl) proxy).setConstraints(constraints);
+    }
+
+    private static MethodConstraints stubConstraints(NormServer server) {
+        return ((RemoteMethodControl) server).getConstraints();
+    }
+
+    /** Makes each call that goes through the second stub and sees what it went out under. */
+    private static void assertSentAsReported(String label, SetProxy proxy, MethodConstraints expected)
+            throws Exception {
+        MethodConstraints reported = ((RemoteMethodControl) proxy).getConstraints();
+        Method renew = LeaseRenewalSet.class.getMethod("renewFor", Lease.class, long.class);
+        proxy.renewFor(lease(), 1L);
+        assertEquals(label, expected.getConstraints(renew), reported.getConstraints(renew));
+        assertEquals(label, reported.getConstraints(renew), StubHandler.sent);
+        Method clearExpiration = LeaseRenewalSet.class.getMethod("clearExpirationWarningListener");
+        proxy.clearExpirationWarningListener();
+        assertEquals(label, expected.getConstraints(clearExpiration), reported.getConstraints(clearExpiration));
+        assertEquals(label, reported.getConstraints(clearExpiration), StubHandler.sent);
+        Method clearFailure = LeaseRenewalSet.class.getMethod("clearRenewalFailureListener");
+        proxy.clearRenewalFailureListener();
+        assertEquals(label, expected.getConstraints(clearFailure), reported.getConstraints(clearFailure));
+        assertEquals(label, reported.getConstraints(clearFailure), StubHandler.sent);
+    }
+
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
 
     /** Handler of a stand-in server stub. An exported JERI stub is likewise a dynamic proxy. */
     @AtomicSerial
     public static final class StubHandler implements InvocationHandler {
+        /** What the last call to a server method went out under. */
+        static InvocationConstraints sent;
+
         public static SerialForm[] serialForm() {
             return new SerialForm[] { new SerialForm("constraints", MethodConstraints.class) };
         }
@@ -226,6 +296,11 @@ public class ConstrainableProxyDecodeTest {
             }
             if (name.equals("hashCode")) return proxy.getClass().hashCode();
             if (name.equals("toString")) return "stub";
+            if (name.equals("renewFor") || name.equals("setExpirationWarningListener")
+                    || name.equals("setRenewalFailureListener")) {
+                sent = constraints == null ? InvocationConstraints.EMPTY : constraints.getConstraints(method);
+                return null;
+            }
             throw new UnsupportedOperationException(name);
         }
     }
