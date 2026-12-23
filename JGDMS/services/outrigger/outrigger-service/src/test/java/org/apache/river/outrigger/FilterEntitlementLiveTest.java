@@ -128,6 +128,8 @@ public class FilterEntitlementLiveTest {
     private static final long LEASE = TimeUnit.MINUTES.toMillis(5);
     private static final boolean COMMIT = true;
     private static final boolean ABORT = false;
+    /** Entries in one batch of a contents query, set small so that a query continues. */
+    private static final int BATCH = 4;
 
     /** The five queries that wait for an entry. */
     private enum Op {
@@ -209,6 +211,7 @@ public class FilterEntitlementLiveTest {
             /* Blank: an empty codebase, so proxy classes come from the class path. */
             .append("    Codebase_Annotation = \" \";\n")
             .append("    initialLookupGroups = new String[]{};\n")
+            .append("    iteratorBatchSize = ").append(BATCH).append(";\n")
             .append("    discoveryManager = DerOnlyConfigRejectTest.inertDiscoveryManager();\n")
             .append("    serverExporter = new BasicJeriExporter(\n")
             .append("        TcpServerEndpoint.getInstance(\"127.0.0.1\", 0),\n")
@@ -340,8 +343,11 @@ public class FilterEntitlementLiveTest {
     }
 
     private List<String> contents(Transaction txn) throws Exception {
-        final MatchSet matches = filtered.contents(
-                Collections.singletonList(new Item()), txn, LEASE, 100L, filter);
+        return names(filtered.contents(
+                Collections.singletonList(new Item()), txn, LEASE, 100L, filter));
+    }
+
+    private static List<String> names(MatchSet matches) throws Exception {
         final List<String> names = new ArrayList<String>();
         for (Entry entry = matches.next(); entry != null; entry = matches.next()) {
             names.add(nameOf(entry));
@@ -842,6 +848,97 @@ public class FilterEntitlementLiveTest {
             items.add(new Item(name));
         }
         space.write(items, txn, Collections.nCopies(names.length, Long.valueOf(LEASE)));
+    }
+
+    // ---- a contents query that continues ---------------------------------------
+
+    /**
+     * A contents query with more matches than one batch continues in later calls, which
+     * resume the query the server retained. They filter public entries only, too.
+     */
+    private void contentsInBatches(boolean underTp) throws Exception {
+        final Transaction tq = transaction();
+        final Set<String> matching = new HashSet<String>();
+        final int rounds = 3 * BATCH;
+        for (int i = 0; i < rounds; i++) {
+            final String hot = new StringBuilder("hot-").append(i).toString();
+            matching.add(hot);
+            write(hot, null);
+            write("cold-public", null);
+            write("hot-private", tq);
+            write("cold-private", tq);
+        }
+        final Transaction tp = underTp ? transaction() : null;
+
+        mark();
+        final MatchSet matches = filtered.contents(
+                Collections.singletonList(new Item()), tp, LEASE, 100L, filter);
+        final long inFirstBatch = FilterAdmission.EVALUATED.get() - evaluatedBefore;
+        assertTrue("the first call covered every entry, so nothing was continued",
+                inFirstBatch < 2 * rounds);
+        final List<String> found = names(matches);
+        assertEquals(rounds, found.size());
+        assertEquals(matching, new HashSet<String>(found));
+        assertEvaluations("every public entry once, and no private one", 2 * rounds);
+
+        tq.abort(WAIT_MILLIS);
+        if (tp != null) {
+            tp.abort(WAIT_MILLIS);
+        }
+    }
+
+    @Test
+    public void contentsContinued() throws Exception {
+        contentsInBatches(false);
+    }
+
+    @Test
+    public void contentsContinuedUnderAnotherTransaction() throws Exception {
+        contentsInBatches(true);
+    }
+
+    // ---- registrations for visibility events only -------------------------------
+
+    /**
+     * {@code visibilityOnly} is a second condition in the availability watchers, tested
+     * after the entitlement gate. P registers once with no transaction and once under
+     * its own.
+     */
+    @Test
+    public void visibilityOnlyRegistrations() throws Exception {
+        final Transaction tp = transaction();
+        final Inbox alone = new Inbox();
+        final Inbox underTp = new Inbox();
+        final long first = registerVisibilityOnly(null, alone).getSequenceNumber() - 1;
+        final long firstUnderTp = registerVisibilityOnly(tp, underTp).getSequenceNumber() - 1;
+
+        mark();
+        write("cold-public", null);
+        write("hot-public", null);
+        barrier();
+        expect(alone, false, "hot-public", first + 1);
+        expect(underTp, false, "hot-public", firstUnderTp + 1);
+        assertEvaluations("both public entries, both registrations", 4);
+
+        mark();
+        final Transaction tq = transaction();
+        write("hot-private", tq);
+        write("cold-private", tq);
+        barrier();
+        assertEvaluations("INV-1: the filter ran on an entry private to Tq", 0);
+
+        tq.commit(WAIT_MILLIS);
+        barrier();
+        expect(alone, false, "hot-private", first + 2);
+        expect(underTp, false, "hot-private", firstUnderTp + 2);
+        assertEvaluations("Tq's two entries, once for each registration", 4);
+        tp.abort(WAIT_MILLIS);
+    }
+
+    private EventRegistration registerVisibilityOnly(Transaction txn, Inbox inbox)
+            throws Exception {
+        return filtered.registerForAvailabilityEvent(Collections.singletonList(new Item()),
+                txn, true, export(inbox), LEASE, null, filter);
     }
 
     // ---- the writer's own view --------------------------------------------------
