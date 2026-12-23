@@ -58,7 +58,9 @@ public abstract class ServiceEvent extends net.jini.core.event.RemoteEvent {
     public static SerialForm[] serialForm(){
         return new SerialForm[]{
             new SerialForm(SERVICE_ID, ServiceID.class),
-            new SerialForm(TRANSITION, Long.TYPE)
+            // int, not long: it matches the field, the put and the get, and is what a
+            // 3.x stream (default serialization of the int field) carries.
+            new SerialForm(TRANSITION, Integer.TYPE)
         };
     }
 
