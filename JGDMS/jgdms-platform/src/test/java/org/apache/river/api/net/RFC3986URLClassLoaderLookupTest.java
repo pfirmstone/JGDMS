@@ -41,8 +41,11 @@ import java.util.EnumSet;
 import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.apache.river.api.security.ForkedJvm;
 import org.junit.Assume;
 import org.junit.Test;
@@ -286,9 +289,14 @@ public class RFC3986URLClassLoaderLookupTest {
 
     /** A jar that opens and lists {@link Present}, whose data cannot be inflated. */
     private static File unreadableJar(File dir, String name) throws IOException {
-        File file = jar(dir, name, null);
+        // the class is the last local entry
+        return corruptLastEntry(jar(dir, name, null));
+    }
+
+    /** Makes the data of the last entry of {@code file} impossible to inflate; the jar still opens and lists it. */
+    private static File corruptLastEntry(File file) throws IOException {
         byte[] bytes = Files.readAllBytes(file.toPath());
-        // the class is the last local entry, its data follows the 30 byte header, the name and the extra field
+        // the data follows the 30 byte header, the name and the extra field
         int header = lastLocalHeader(bytes);
         int data = header + 30 + littleEndian(bytes, header + 26) + littleEndian(bytes, header + 28);
         bytes[data] = 0x07; // no such deflate block type
@@ -327,6 +335,47 @@ public class RFC3986URLClassLoaderLookupTest {
         unreadableJar(dir, "bad.jar");
         jar(dir, "other.jar", null).delete();
         File main = indexJar(dir, "bad.jar", "other.jar");
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ main.toURI().toURL() }, null)) {
+            Throwable cause = causeOfNotFound(loader, PRESENT);
+            assertTrue(String.valueOf(cause), cause instanceof IOException);
+        }
+    }
+
+    /**
+     * A jar whose manifest cannot be read may name other jars in its
+     * {@code Class-Path}; they are not searched, so a class nobody found is not
+     * known to be absent.
+     */
+    @Test
+    public void aJarWhoseManifestCannotBeReadIsReportedAsTheCause() throws Exception {
+        File file = new File(directory(), "manifest-unread.jar");
+        file.deleteOnExit();
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(file.toPath()))) {
+            out.putNextEntry(new ZipEntry("META-INF/MANIFEST.MF"));
+            // the second header has no colon
+            out.write("Manifest-Version: 1.0\r\nClass-Path other.jar\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        try (JarFile control = new JarFile(file)) {
+            control.getManifest();
+            fail("control: the manifest was read");
+        } catch (IOException expected) {
+            // the control: the jar opens and its manifest does not read
+        }
+        try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                new URL[]{ file.toURI().toURL() }, null)) {
+            Throwable cause = causeOfNotFound(loader, "p.NoSuchClass");
+            assertTrue(String.valueOf(cause), cause instanceof IOException);
+        }
+    }
+
+    /** The same for a jar whose index cannot be read: the jar it sends the package to is not searched. */
+    @Test
+    public void aJarWhoseIndexCannotBeReadIsReportedAsTheCause() throws Exception {
+        File dir = directory();
+        jar(dir, "good.jar", null);
+        File main = corruptLastEntry(indexJar(dir, "good.jar"));
         try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
                 new URL[]{ main.toURI().toURL() }, null)) {
             Throwable cause = causeOfNotFound(loader, PRESENT);

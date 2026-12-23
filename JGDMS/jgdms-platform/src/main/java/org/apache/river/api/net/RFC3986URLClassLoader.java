@@ -173,7 +173,9 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
      * while every element tried so far either opened or is not there.  The
      * element is not tried again, so from then on a class it holds cannot be
      * told from a class that does not exist, except by this cause.  An element
-     * whose opening was refused or failed in another way is remembered here too.
+     * whose opening was refused or failed in another way is remembered here
+     * too, and so is a jar whose {@code Class-Path} or index could not be read:
+     * the jars it names are not searched.
      */
     private volatile IOException unopenedElement;
 
@@ -247,7 +249,12 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         //private URLClassLoader host;
 
 
-        static IndexFile readIndexFile(JarFile jf, JarEntry indexEntry, URL url) {
+        /**
+         * @return the index, or {@code null} if the entry names no jar
+         * @throws IOException if the entry cannot be read or names something
+         *         that is no URL: the jars it sends packages to are then unknown
+         */
+        static IndexFile readIndexFile(JarFile jf, JarEntry indexEntry, URL url) throws IOException {
             BufferedReader in = null;
             InputStream is = null;
             try {
@@ -289,12 +296,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 if (!pre_map.isEmpty()) {
                     return new IndexFile(pre_map);
                 }
-            } catch (MalformedURLException e) {
-                // Ignore this jar's index
-            } catch (IOException e) {
-                // Ignore this jar's index
-            }
-            finally {
+            } finally {
                 if (in != null) {
                     try {
                         in.close();
@@ -479,8 +481,15 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             this.jf = jf;
             this.prefixName = prefixName;
             final JarEntry je = jf.getJarEntry("META-INF/INDEX.LIST"); //$NON-NLS-1$
-            this.index = (je == null || !loader.followsEmbeddedJarReferences()
-                    ? null : IndexFile.readIndexFile(jf, je, url));
+            IndexFile read = null;
+            if (je != null && loader.followsEmbeddedJarReferences()) {
+                try {
+                    read = IndexFile.readIndexFile(jf, je, url);
+                } catch (IOException e) {
+                    loader.referencesUnread(url, e);
+                }
+            }
+            this.index = read;
         }
 
         public URLJarHandler(URL url, URL jarURL, JarFile jf, String prefixName, IndexFile index, RFC3986URLClassLoader loader) {
@@ -1552,6 +1561,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                         }
                     }
                 } catch (IOException e) {
+                    referencesUnread(url, e);
                 }
             }
             return jarH;
@@ -1574,6 +1584,21 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     new Object[]{url, e});
             unopenedElement = e;
         }
+    }
+
+    /**
+     * Remembers that the jars a jar of the search path names, in its
+     * {@code Class-Path} or its index, are unknown because that could not be
+     * read.  They are not searched.  The loader used to go on as if the jar
+     * named none, so a class one of them holds read as a class that does not
+     * exist (Fable review round 6, 2026-12-23; measured,
+     * RFC3986URLClassLoaderLookupTest).  The jar's own classes are still served.
+     */
+    private void referencesUnread(URL url, IOException e) {
+        logger.log(Level.WARNING,
+                "The jars that a jar of the search path names cannot be read and are not searched: {0}: {1}",
+                new Object[]{url, e});
+        unopenedElement = e;
     }
 
     /**
