@@ -974,8 +974,8 @@ AnyElement ::= CHOICE {
   octets of its own. As a `set:` or `bag:` element, or a `map:` key, the `NULL` is ordered by
   its octets like any other, so among `any` encodings it comes first (`05` is below every
   context tag). It need not come first in a typed collection: `BOOLEAN` (`01`), `INTEGER`
-  (`02`) and `OCTET STRING` (`04`) encodings sort before it. An encoder MUST NOT write `NULL` inside a
-  context tag: not inside `[20]` (`B4 02 05 00`), and not inside `[30]` or `[31]`
+  (`02`) and `OCTET STRING` (`04`) encodings sort before it. An encoder MUST NOT write
+  `NULL` inside a context tag: not inside `[20]` (`B4 02 05 00`), and not inside `[30]` or `[31]`
   (`BE 02 05 00`, `BF 1F 02 05 00`), whose inner value is always the `SET OF` or
   `SEQUENCE OF`. A decoder MUST reject those forms wherever it decodes the value. It need not
   inspect a value it never decodes, such as a field the receiving class does not read, but a
