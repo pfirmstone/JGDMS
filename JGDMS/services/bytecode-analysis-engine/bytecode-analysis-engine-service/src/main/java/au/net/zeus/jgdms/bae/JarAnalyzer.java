@@ -195,14 +195,14 @@ final class JarAnalyzer {
         int    maxDepth    = request.getMaxBfsDepth();
 
         // ---- Phase 1: Index all class bytes ---------------------------------
-        // callGraph:   methodKey → set of call-site keys
-        // isNativeMap: methodKey → true  (only for native methods)
+        // callGraph:   method → the calls it makes
+        // isNativeMap: method → true  (only for native methods)
         // rawClasses:  className → raw class bytes (for Phase 2 AtomicSerial check)
         // parseFailures: set of className strings that ASM could not parse
         // permissionLines: lines from META-INF/PERMISSIONS.LIST (if present)
 
-        Map<String, Set<String>> callGraph    = new HashMap<String, Set<String>>();
-        Map<String, Boolean>     isNativeMap  = new HashMap<String, Boolean>();
+        Map<MethodKey, Set<MethodKey>> callGraph = new HashMap<MethodKey, Set<MethodKey>>();
+        Map<MethodKey, Boolean> isNativeMap = new HashMap<MethodKey, Boolean>();
         Map<String, byte[]>      rawClasses   = new LinkedHashMap<String, byte[]>();
         Set<String>              parseFailures = new HashSet<String>();
         List<String>             permissionLines = new ArrayList<String>();
@@ -292,8 +292,8 @@ final class JarAnalyzer {
                             // only when the class is accepted below, so no
                             // entry can replace or remove what another class
                             // put there.
-                            Map<String, Set<String>> ownCalls = new HashMap<String, Set<String>>();
-                            Map<String, Boolean> ownNatives = new HashMap<String, Boolean>();
+                            Map<MethodKey, Set<MethodKey>> ownCalls = new HashMap<MethodKey, Set<MethodKey>>();
+                            Map<MethodKey, Boolean> ownNatives = new HashMap<MethodKey, Boolean>();
                             boolean indexed = ClinitBlockingVisitor.indexClass(
                                     classBytes, ownCalls, ownNatives, clinitOwner);
                             String className = clinitOwner[0];
@@ -317,17 +317,10 @@ final class JarAnalyzer {
                                 // lands here too.
                                 rawClasses.remove(className);
                                 parseFailures.add(className);
-                            } else if (!Collections.disjoint(callGraph.keySet(), ownCalls.keySet())) {
-                                // A method is keyed owner/name/descriptor, so
-                                // two classes of different names share a key
-                                // only if a name holds a slash, which a JVM
-                                // refuses and ASM reads.  Such a class file
-                                // replaced another class's blocking <clinit>
-                                // with its own empty one, and the jar derived
-                                // COMPLIANT (measured, round 5, 2026-12-23,
-                                // JarAnalyzerTest).
-                                parseFailures.add(className);
                             } else {
+                                // A method's key holds its class's name apart,
+                                // so a class can add no method of another
+                                // (see MethodKey).
                                 callGraph.putAll(ownCalls);
                                 isNativeMap.putAll(ownNatives);
                                 rawClasses.put(className, classBytes);
@@ -395,7 +388,7 @@ final class JarAnalyzer {
         ClinitBlockingVisitor.SinkPolicy sinks = sinkPolicy(declaredPermissions);
         ClinitBlockingVisitor.SearchBudget searchBudget =
                 new ClinitBlockingVisitor.SearchBudget(maxEdgesExamined);
-        Map<String, Set<String>> unguarded = null;
+        Map<MethodKey, Set<MethodKey>> unguarded = null;
 
         // ---- Phase 2b: Per-class analysis ------------------------------------
         Map<String, ClassAnalysisResult> results =
@@ -587,11 +580,11 @@ final class JarAnalyzer {
             }
 
             @Override
-            public ClinitVerdict sinkVerdict(List<String> path, Map<String, Set<String>> callGraph) {
+            public ClinitVerdict sinkVerdict(List<MethodKey> path, Map<MethodKey, Set<MethodKey>> callGraph) {
                 ClinitVerdict verdict = blocking.sinkVerdict(path, callGraph);
                 if (verdict == ClinitVerdict.BLOCKING_GUARDED && !path.isEmpty()) {
                     Set<String> guards = BlockingSinkRegistry.getRequiredPermissionClasses(
-                            path.get(path.size() - 1));
+                            path.get(path.size() - 1).toString());
                     if (guards != null) {
                         for (String permEntry : guards) {
                             if (JarAnalysisReport.declaresPermission(declaredPermissions, permEntry)) {

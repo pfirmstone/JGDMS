@@ -549,7 +549,7 @@ final class BlockingSinkRegistry {
      * @return {@code true} if the call site is a known blocker
      */
     static boolean isBlocking(String owner, String name, String descriptor) {
-        return BLOCKING_SINKS.contains(owner + "/" + name + "/" + descriptor);
+        return BLOCKING_SINKS.contains(new MethodKey(owner, name, descriptor).toString());
     }
 
     /**
@@ -561,7 +561,7 @@ final class BlockingSinkRegistry {
      * @return {@code true} if the native is known to be non-blocking
      */
     static boolean isSafeNative(String owner, String name, String descriptor) {
-        return SAFE_NATIVES.contains(owner + "/" + name + "/" + descriptor);
+        return SAFE_NATIVES.contains(new MethodKey(owner, name, descriptor).toString());
     }
 
     /**
@@ -643,34 +643,19 @@ final class BlockingSinkRegistry {
             return true;
         }
         // Explicit AccessController.checkPermission
-        return PERMISSION_GUARD_SINKS.contains(owner + "/" + name + "/" + descriptor);
+        // A method name holds no '/' in a class a JVM loads; one that does must
+        // not spell a guard of another class out of the joined form.
+        return name.indexOf('/') < 0
+                && PERMISSION_GUARD_SINKS.contains(new MethodKey(owner, name, descriptor).toString());
     }
 
     /**
-     * Returns {@code true} if the given <em>full callee key</em>
-     * ({@code "owner/name/descriptor"}) constitutes a permission guard.
+     * Whether the call {@code callee} is a permission guard.
      *
-     * <p>This variant is used internally when the key has not yet been
-     * decomposed.  Because method descriptors can themselves contain {@code /}
-     * characters (for object-type parameters), decomposition is performed by
-     * locating the {@code "/("}  boundary that separates the {@code name}
-     * component from the descriptor.
-     *
-     * @param calleeKey the composite key {@code "owner/name/descriptor"}
+     * @param callee a call site of the graph
      * @return {@code true} if the call site is a permission guard
      */
-    static boolean isPermissionGuardKey(String calleeKey) {
-        // Method descriptors always start with '(', so the separator between
-        // "name" and "descriptor" in the key is the last "/(" sequence.
-        // Using lastIndexOf handles any edge-cases in malformed keys.
-        int descSlash = calleeKey.lastIndexOf("/(");
-        if (descSlash < 0) return false;
-        String ownerAndName = calleeKey.substring(0, descSlash);
-        int lastSep = ownerAndName.lastIndexOf('/');
-        if (lastSep < 0) return false;
-        String owner = ownerAndName.substring(0, lastSep);
-        String name  = ownerAndName.substring(lastSep + 1);
-        String descriptor = calleeKey.substring(descSlash + 1); // includes the '('
-        return isPermissionGuard(owner, name, descriptor);
+    static boolean isPermissionGuardKey(MethodKey callee) {
+        return isPermissionGuard(callee.owner, callee.name, callee.descriptor);
     }
 }

@@ -162,9 +162,9 @@ public class ClinitBlockingVisitorTest {
     }
 
     private static ClinitVerdict analyze(byte[] classBytes) throws Exception {
-        java.util.Map<String, java.util.Set<String>> callGraph =
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> callGraph =
                 new java.util.HashMap<>();
-        java.util.Map<String, Boolean> isNativeMap = new java.util.HashMap<>();
+        java.util.Map<MethodKey, Boolean> isNativeMap = new java.util.HashMap<>();
         String[] clinitOwner = { null };
         ClinitBlockingVisitor.indexClass(classBytes, callGraph, isNativeMap, clinitOwner);
         if (clinitOwner[0] == null) {
@@ -393,9 +393,9 @@ public class ClinitBlockingVisitorTest {
         cw.visitEnd();
         byte[] bBytes = cw.toByteArray();
 
-        java.util.Map<String, java.util.Set<String>> callGraph =
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> callGraph =
                 new java.util.HashMap<>();
-        java.util.Map<String, Boolean> isNativeMap = new java.util.HashMap<>();
+        java.util.Map<MethodKey, Boolean> isNativeMap = new java.util.HashMap<>();
         ClinitBlockingVisitor.indexClass(aBytes, callGraph, isNativeMap, new String[]{null});
         ClinitBlockingVisitor.indexClass(bBytes, callGraph, isNativeMap, new String[]{null});
 
@@ -434,9 +434,9 @@ public class ClinitBlockingVisitorTest {
         cw.visitEnd();
         byte[] bBytes = cw.toByteArray();
 
-        java.util.Map<String, java.util.Set<String>> callGraph =
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> callGraph =
                 new java.util.HashMap<>();
-        java.util.Map<String, Boolean> isNativeMap = new java.util.HashMap<>();
+        java.util.Map<MethodKey, Boolean> isNativeMap = new java.util.HashMap<>();
         ClinitBlockingVisitor.indexClass(aBytes, callGraph, isNativeMap, new String[]{null});
         ClinitBlockingVisitor.indexClass(bBytes, callGraph, isNativeMap, new String[]{null});
 
@@ -552,9 +552,9 @@ public class ClinitBlockingVisitorTest {
     public void testIndexClass_ThrowableAfterVisit_FailsSecure() {
         byte[] corrupted = buildClassThatThrowsMidClinitBody();
 
-        java.util.Map<String, java.util.Set<String>> callGraph =
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> callGraph =
                 new java.util.HashMap<>();
-        java.util.Map<String, Boolean> isNativeMap = new java.util.HashMap<>();
+        java.util.Map<MethodKey, Boolean> isNativeMap = new java.util.HashMap<>();
         String[] clinitOwner = { null };
 
         boolean indexed = ClinitBlockingVisitor.indexClass(
@@ -648,9 +648,9 @@ public class ClinitBlockingVisitorTest {
         cw.visitEnd();
         byte[] bBytes = cw.toByteArray();
 
-        java.util.Map<String, java.util.Set<String>> callGraph =
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> callGraph =
                 new java.util.HashMap<>();
-        java.util.Map<String, Boolean> isNativeMap = new java.util.HashMap<>();
+        java.util.Map<MethodKey, Boolean> isNativeMap = new java.util.HashMap<>();
         ClinitBlockingVisitor.indexClass(aBytes, callGraph, isNativeMap, new String[]{null});
         ClinitBlockingVisitor.indexClass(bBytes, callGraph, isNativeMap, new String[]{null});
 
@@ -660,8 +660,8 @@ public class ClinitBlockingVisitorTest {
 
         assertEquals(ClinitVerdict.BLOCKING, result.verdict);
         java.util.List<String> expectedPath = java.util.Arrays.asList(
-                classA + "/<clinit>/()V",
-                classB + "/<clinit>/()V",
+                MethodKey.initialiser(classA).toString(),
+                MethodKey.initialiser(classB).toString(),
                 "java/lang/Thread/sleep/(J)V");
         assertEquals(expectedPath, result.callPath);
     }
@@ -708,9 +708,9 @@ public class ClinitBlockingVisitorTest {
         cwC.visitEnd();
         byte[] cBytes = cwC.toByteArray();
 
-        java.util.Map<String, java.util.Set<String>> callGraph =
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> callGraph =
                 new java.util.HashMap<>();
-        java.util.Map<String, Boolean> isNativeMap = new java.util.HashMap<>();
+        java.util.Map<MethodKey, Boolean> isNativeMap = new java.util.HashMap<>();
         ClinitBlockingVisitor.indexClass(aBytes, callGraph, isNativeMap, new String[]{null});
         ClinitBlockingVisitor.indexClass(bBytes, callGraph, isNativeMap, new String[]{null});
         ClinitBlockingVisitor.indexClass(cBytes, callGraph, isNativeMap, new String[]{null});
@@ -803,10 +803,15 @@ public class ClinitBlockingVisitorTest {
 
     /** A class whose {@code <clinit>} calls the static {@code other.m} of the given descriptor (object parameters only). */
     private static byte[] initialiserCalling(String self, String other, String descriptor) {
+        return initialiserCalling(self, other, "m", descriptor);
+    }
+
+    /** The same through a method of the given name. */
+    private static byte[] initialiserCalling(String self, String other, String name, String descriptor) {
         ClassWriter cw = new ClassWriter(0);
         cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, self, null, "java/lang/Object", null);
         int parameters = org.objectweb.asm.Type.getArgumentTypes(descriptor).length;
-        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, "m", descriptor, null, null);
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_STATIC, name, descriptor, null, null);
         mv.visitCode();
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(0, parameters);
@@ -816,7 +821,7 @@ public class ClinitBlockingVisitorTest {
         for (int i = 0; i < parameters; i++) {
             mv.visitInsn(Opcodes.ACONST_NULL);
         }
-        mv.visitMethodInsn(Opcodes.INVOKESTATIC, other, "m", descriptor, false);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, other, name, descriptor, false);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(parameters, 0);
         mv.visitEnd();
@@ -826,9 +831,9 @@ public class ClinitBlockingVisitorTest {
 
     /** The classes in a cycle when c/A and c/B call each other's {@code m} from their initialisers. */
     private static java.util.Set<String> cycleThrough(String descriptor) {
-        java.util.Map<String, java.util.Set<String>> graph =
-                new java.util.HashMap<String, java.util.Set<String>>();
-        java.util.Map<String, Boolean> natives = new java.util.HashMap<String, Boolean>();
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> graph =
+                new java.util.HashMap<MethodKey, java.util.Set<MethodKey>>();
+        java.util.Map<MethodKey, Boolean> natives = new java.util.HashMap<MethodKey, Boolean>();
         assertTrue(ClinitBlockingVisitor.indexClass(
                 initialiserCalling("c/A", "c/B", descriptor), graph, natives, new String[1]));
         assertTrue(ClinitBlockingVisitor.indexClass(
@@ -852,14 +857,86 @@ public class ClinitBlockingVisitorTest {
                 cycleThrough("(Ljava/lang/String;Ljava/util/List;)V"));
     }
 
-    /** {@link ClinitBlockingVisitor#ownerOf}: the owner is everything before the method name, whatever the descriptor holds. */
+    /** The classes in a cycle when c/A and c/B call each other's method of this name from their initialisers. */
+    private static java.util.Set<String> cycleThroughMethodNamed(String name) {
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> graph =
+                new java.util.HashMap<MethodKey, java.util.Set<MethodKey>>();
+        java.util.Map<MethodKey, Boolean> natives = new java.util.HashMap<MethodKey, Boolean>();
+        assertTrue(ClinitBlockingVisitor.indexClass(
+                initialiserCalling("c/A", "c/B", name, "()V"), graph, natives, new String[1]));
+        assertTrue(ClinitBlockingVisitor.indexClass(
+                initialiserCalling("c/B", "c/A", name, "()V"), graph, natives, new String[1]));
+        return new java.util.TreeSet<String>(ClinitBlockingVisitor.detectClinitCycles(graph));
+    }
+
+    /**
+     * A method name may hold {@code '('}: Kotlin's {@code fun `load (all)`()}.
+     * The owner of a call was cut out of its joined key at the first
+     * {@code '('}, so such a cycle was not found.  A slash in a name is refused
+     * by a JVM and read by ASM; the owner is still the call's own.  Runtime
+     * tier: fast.
+     */
     @Test
-    public void testOwnerOf() {
-        assertEquals("p/C", ClinitBlockingVisitor.ownerOf("p/C/m/()V"));
-        assertEquals("p/C", ClinitBlockingVisitor.ownerOf("p/C/<init>/(Ljava/lang/String;I)V"));
-        assertEquals("C", ClinitBlockingVisitor.ownerOf("C/<clinit>/()V"));
-        assertNull(ClinitBlockingVisitor.ownerOf("no descriptor"));
-        assertNull(ClinitBlockingVisitor.ownerOf("m/()V"));
+    public void testClinitCycle_throughAMethodWhoseNameHoldsAParenthesisOrASlash_isFound() {
+        java.util.Set<String> both = new java.util.TreeSet<String>(java.util.Arrays.asList("c/A", "c/B"));
+        assertEquals("load (all)", both, cycleThroughMethodNamed("load (all)"));
+        assertEquals("a/b", both, cycleThroughMethodNamed("a/b"));
+        assertEquals("a/(b", both, cycleThroughMethodNamed("a/(b"));
+    }
+
+    /**
+     * A sink policy is told the owner, name and descriptor of a call as the
+     * class file has them.  Cutting the joined key gave
+     * {@code java/net/Socket/connect/(Ljava} as the owner of
+     * {@code Socket.connect(SocketAddress)}.  Runtime tier: fast.
+     */
+    @Test
+    public void testSinkPolicy_isToldTheOwnerNameAndDescriptorOfACall() {
+        String descriptor = "(Ljava/net/SocketAddress;)V";
+        java.util.Map<MethodKey, java.util.Set<MethodKey>> graph =
+                new java.util.HashMap<MethodKey, java.util.Set<MethodKey>>();
+        java.util.Map<MethodKey, Boolean> natives = new java.util.HashMap<MethodKey, Boolean>();
+        assertTrue(ClinitBlockingVisitor.indexClass(
+                initialiserCalling("c/A", "java/net/Socket", "connect", descriptor), graph, natives, new String[1]));
+        final java.util.Set<String> asked = new java.util.HashSet<String>();
+        ClinitBlockingVisitor.analyzeReachability(
+                java.util.Collections.singleton(MethodKey.initialiser("c/A")), graph, natives, 5,
+                new ClinitBlockingVisitor.SinkPolicy() {
+                    @Override
+                    public boolean isSink(String owner, String name, String desc) {
+                        asked.add(String.join(" ", owner, name, desc));
+                        return false;
+                    }
+
+                    @Override
+                    public boolean isSafeNative(String owner, String name, String desc) {
+                        return true;
+                    }
+
+                    @Override
+                    public ClinitVerdict sinkVerdict(java.util.List<MethodKey> path,
+                            java.util.Map<MethodKey, java.util.Set<MethodKey>> calls) {
+                        return ClinitVerdict.BLOCKING;
+                    }
+                });
+        assertEquals("the root and the call it makes",
+                new java.util.HashSet<String>(java.util.Arrays.asList("c/A <clinit> ()V",
+                        String.join(" ", "java/net/Socket", "connect", descriptor))),
+                asked);
+    }
+
+    /**
+     * The permission guard is recognised in the joined form, which a method
+     * name holding a slash (no JVM loads one) must not spell out of another
+     * class.  Runtime tier: fast.
+     */
+    @Test
+    public void testPermissionGuard_isNotSpelledByAMethodNameHoldingASlash() {
+        String descriptor = "(Ljava/security/Permission;)V";
+        assertEquals("control", true, BlockingSinkRegistry.isPermissionGuardKey(
+                new MethodKey("java/security/AccessController", "checkPermission", descriptor)));
+        assertEquals(false, BlockingSinkRegistry.isPermissionGuardKey(
+                new MethodKey("java/security", "AccessController/checkPermission", descriptor)));
     }
 
     // -------------------------------------------------------------------------
