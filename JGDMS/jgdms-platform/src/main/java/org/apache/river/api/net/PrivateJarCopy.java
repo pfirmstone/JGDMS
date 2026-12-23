@@ -166,6 +166,27 @@ public final class PrivateJarCopy implements Closeable {
     }
 
     /**
+     * As {@link #create(byte[], String, boolean)}, keeping the date of the jar
+     * the bytes were read from, so that whoever serves the copy under the
+     * original URL can give the date that URL would.
+     *
+     * @param sourceLastModified the source's last modification time as
+     *        {@link java.net.URLConnection#getLastModified()} counts it, or
+     *        {@code 0} if the source gave none
+     */
+    public static PrivateJarCopy create(byte[] jarBytes, String namePrefix,
+            boolean verifySignatures, long sourceLastModified) throws IOException {
+        PrivateJarCopy copy = create(jarBytes, namePrefix, verifySignatures);
+        copy.state.sourceLastModified = sourceLastModified;
+        return copy;
+    }
+
+    /** The date given to {@link #create}, {@code 0} if none was. */
+    public long sourceLastModified() {
+        return state.sourceLastModified;
+    }
+
+    /**
      * The body of {@link #create(byte[], String, boolean)}, with the bytes that
      * are vouched for ({@code expectedBytes}, hashed) separate from the bytes
      * written.  They are the same for every caller; a test supplies different
@@ -448,6 +469,7 @@ public final class PrivateJarCopy implements Closeable {
         volatile HeldJarFile jar;
         /** SHA-256 of the bytes this copy was made to hold. */
         volatile byte[] verifiedHash;
+        volatile long sourceLastModified;
         /** Set once this copy made the directory: nothing is deleted from a directory somebody else made. */
         volatile boolean dirCreated;
 

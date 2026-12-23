@@ -1035,6 +1035,16 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * @throws IOException if the connection cannot be established or times out
      */
     private static InputStream openUrlWithTimeout(final URL url) throws IOException {
+        return openUrlWithTimeout(url, new long[1]);
+    }
+
+    /**
+     * As {@link #openUrlWithTimeout(URL)}; {@code lastModified[0]} is set to
+     * what the {@code jar:} handler of the JDK would give as this jar's date
+     * from the same answer.
+     */
+    private static InputStream openUrlWithTimeout(final URL url, final long[] lastModified)
+            throws IOException {
         // doPrivileged stops the stack-walk at this trusted frame so that
         // unprivileged proxy/deserialisation frames above us do not cause
         // AccessController.doPrivilegedWithCombiner (inside HttpURLConnection)
@@ -1059,6 +1069,7 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
                                     .append(" for ").append(url).append("; only 200 is accepted").toString());
                         }
                     }
+                    lastModified[0] = conn.getHeaderFieldDate("last-modified", 0L); //$NON-NLS-1$
                     return stream;
                 } catch (IOException ex) {
                     throw new RuntimeException(ex);
@@ -1210,10 +1221,11 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
         VerifiedCodebase result = new VerifiedCodebase(false, jarFiles);
         try {
             for (int index = 0; index < codebase.length; index++) {
-                byte[] jarBytes = readJarBytesBounded(codebase[index]);
+                long[] lastModified = new long[1];
+                byte[] jarBytes = readJarBytesBounded(codebase[index], lastModified);
                 String contentHash = sha256Hex(jarBytes);
                 inconclusive |= checkVerdictForJar(vr, contentHash, path);
-                jarFiles.put(codebase[index].toExternalForm(), createVerifiedCopy(jarBytes));
+                jarFiles.put(codebase[index].toExternalForm(), createVerifiedCopy(jarBytes, lastModified[0]));
             }
         } catch (IOException | RuntimeException | Error ex) {
             // An Error as well (Fable review 2026-12-23): these copies are in
@@ -1231,12 +1243,13 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * permission: it is all the provider has to lend, since the copy does its
      * file operations in its own domain.
      */
-    private static PrivateJarCopy createVerifiedCopy(final byte[] jarBytes) throws IOException {
+    private static PrivateJarCopy createVerifiedCopy(final byte[] jarBytes, final long lastModified)
+            throws IOException {
         try {
             return AccessController.doPrivileged(new PrivilegedExceptionAction<PrivateJarCopy>() {
                 @Override
                 public PrivateJarCopy run() throws IOException {
-                    return PrivateJarCopy.create(jarBytes, "jgdms-verified-", true);
+                    return PrivateJarCopy.create(jarBytes, "jgdms-verified-", true, lastModified);
                 }
             }, null, new RuntimePermission("createPrivateJarCopy"));
         } catch (PrivilegedActionException e) {
@@ -1254,8 +1267,12 @@ public class PreferredProxyCodebaseProvider implements ProxyCodebaseSpi {
      * @throws IOException if the JAR cannot be read or exceeds the size cap
      */
     private static byte[] readJarBytesBounded(URL jarUrl) throws IOException {
+        return readJarBytesBounded(jarUrl, new long[1]);
+    }
+
+    private static byte[] readJarBytesBounded(URL jarUrl, long[] lastModified) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (InputStream in = openUrlWithTimeout(jarUrl)) {
+        try (InputStream in = openUrlWithTimeout(jarUrl, lastModified)) {
             byte[] buf = new byte[8192];
             int n;
             long totalRead = 0L;

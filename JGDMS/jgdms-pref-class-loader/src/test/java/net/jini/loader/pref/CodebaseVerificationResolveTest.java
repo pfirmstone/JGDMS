@@ -23,6 +23,7 @@ import au.net.zeus.jgdms.api.codebase.VerdictType;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -35,6 +36,7 @@ import java.net.JarURLConnection;
 import java.net.ResponseCache;
 import java.net.Socket;
 import java.net.URL;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.CodeSource;
@@ -546,6 +548,46 @@ public class CodebaseVerificationResolveTest {
 
         ((PreferredClassLoader) loader).close();
         assertNotOpened(resource);
+    }
+
+    /**
+     * A resource connection of a verified jar answers as the JDK's {@code jar:}
+     * connection to the same URL: {@code connect()} fails for an entry the jar
+     * has not, and the date is the jar's.
+     */
+    @Test
+    public void aResourceConnectionAnswersAsTheJarConnectionOfTheJdk() throws Exception {
+        assertConnectionAsTheJdks("/dated.jar", "a", "Tue, 15 Nov 1994 12:45:26 GMT", 784903526000L);
+        assertConnectionAsTheJdks("/undated.jar", "b", null, 0L);
+    }
+
+    private void assertConnectionAsTheJdks(String path, String origin, String lastModified, long date)
+            throws Exception {
+        byte[] app = jarWithResources(origin, "verified", "second");
+        server.serve(path, app);
+        server.lastModified = lastModified;
+        verdicts.put(sha256(app), VerdictType.COMPLIANT);
+        String url = server.url(path);
+        resolve(url);
+        URL resource = loaderFor(url).getResource("r.txt");
+        String jar = new StringBuilder("jar:").append(url).append("!/").toString();
+
+        for (URL present : new URL[]{ new URL(jar.concat("r.txt")), resource }) {
+            URLConnection connection = present.openConnection();
+            connection.setUseCaches(false);
+            connection.connect();
+            assertEquals(present.toString(), date, connection.getLastModified());
+            connection.getInputStream().close();
+        }
+        for (URL absent : new URL[]{ new URL(jar.concat("no-such-entry")), new URL(resource, "no-such-entry") }) {
+            URLConnection connection = absent.openConnection();
+            connection.setUseCaches(false);
+            try {
+                connection.connect();
+                fail(new StringBuilder("connected to ").append(absent).toString());
+            } catch (FileNotFoundException expected) {
+            }
+        }
     }
 
     /** A 203 or any other answer than 200 is not a download of the codebase. */
@@ -1517,6 +1559,8 @@ public class CodebaseVerificationResolveTest {
         private final Map<String, AtomicInteger> gets = new ConcurrentHashMap<String, AtomicInteger>();
         /** The status line of every answer that has a body. */
         volatile String status = "200 OK";
+        /** The Last-Modified of every answer that has a body, or null for none. */
+        volatile String lastModified;
 
         JarServer() throws IOException {
             socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
@@ -1578,6 +1622,8 @@ public class CodebaseVerificationResolveTest {
                     byte[] body = list.get(Math.min(n, list.size() - 1));
                     out.write(new StringBuilder("HTTP/1.1 ").append(status)
                             .append("\r\nContent-Type: application/java-archive\r\n")
+                            .append(lastModified == null ? ""
+                                    : new StringBuilder("Last-Modified: ").append(lastModified).append("\r\n").toString())
                             .append("Content-Length: ").append(body.length)
                             .append("\r\nConnection: close\r\n\r\n").toString()
                             .getBytes(StandardCharsets.US_ASCII));

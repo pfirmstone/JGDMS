@@ -91,9 +91,23 @@ final class VerifiedResourceHandler extends URLStreamHandler {
             this.copy = copy;
         }
 
+        /** As the {@code jar:} connection of the JDK: a URL naming an entry the jar has not does not connect. */
         @Override
-        public void connect() {
-            connected = true;
+        public void connect() throws IOException {
+            if (!connected) {
+                if (getEntryName() == null) {
+                    getJarFile();
+                } else {
+                    entry();
+                }
+                connected = true;
+            }
+        }
+
+        /** The jar's date as the download gave it, {@code 0} if it gave none. */
+        @Override
+        public long getLastModified() {
+            return copy.sourceLastModified();
         }
 
         @Override
