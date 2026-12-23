@@ -127,6 +127,19 @@ public class ConstrainableProxyDecodeTest {
         refused(with(admin(), ConstrainableAdminProxy.class, "methodConstraints", INTEGRITY), INCONSISTENT);
     }
 
+    /**
+     * JavaSpace05.contents is mapped to the server's contents and nextBatch. A stub that constrains
+     * the two differently leaves nothing to report for the client method: the proxy is refused, and
+     * not with the IllegalArgumentException of BasicMethodConstraints.
+     */
+    @Test
+    public void stubWithDifferentConstraintsOnPairedServerMethodsIsRefused() throws Exception {
+        MethodConstraints uneven = new BasicMethodConstraints(new BasicMethodConstraints.MethodDesc[] {
+            new BasicMethodConstraints.MethodDesc("nextBatch", new InvocationConstraints(Integrity.YES, null)),
+            new BasicMethodConstraints.MethodDesc(InvocationConstraints.EMPTY) });
+        refused(with(space(), SpaceProxy2.class, "space", stub(OutriggerServer.class, uneven)), INCONSISTENT);
+    }
+
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
 
     /** Handler of a stand-in server stub. An exported JERI stub is likewise a dynamic proxy. */

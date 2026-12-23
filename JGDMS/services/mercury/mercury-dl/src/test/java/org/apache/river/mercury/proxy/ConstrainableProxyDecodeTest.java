@@ -173,6 +173,20 @@ public class ConstrainableProxyDecodeTest {
                 "registrationID field is null");
     }
 
+    /**
+     * getRemoteEvents() is mapped to the server's getRemoteEvents and getNextBatch. A stub that
+     * constrains the two differently leaves nothing to report for the client method: the proxy is
+     * refused, and not with the IllegalArgumentException of BasicMethodConstraints.
+     */
+    @Test
+    public void stubWithDifferentConstraintsOnPairedServerMethodsIsRefused() throws Exception {
+        MethodConstraints uneven = new BasicMethodConstraints(new BasicMethodConstraints.MethodDesc[] {
+            new BasicMethodConstraints.MethodDesc("getNextBatch", new InvocationConstraints(Integrity.YES, null)),
+            new BasicMethodConstraints.MethodDesc(InvocationConstraints.EMPTY) });
+        refused(with(registration(), Registration.class, "mailbox", stub(MailboxBackEnd.class, uneven)),
+                INCONSISTENT);
+    }
+
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
 
     /** Handler of a stand-in server stub. An exported JERI stub is likewise a dynamic proxy. */

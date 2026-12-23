@@ -390,7 +390,7 @@ public final class ConstrainableSpaceProxy2 extends SpaceProxy2
 	if (space instanceof RemoteMethodControl &&
 	    (proxyCon = ((RemoteMethodControl)space).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMapArray);
 	}
 	/* Basic validation of space, spaceUuid, and

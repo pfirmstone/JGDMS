@@ -359,7 +359,7 @@ public abstract class Registration implements MailboxPullRegistration,
 	    if (rMailbox instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)rMailbox).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		methodConstraints = ConstrainableProxyUtil.reverseTranslateConstraints(
+		methodConstraints = ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMap1);
 	    } else {
 		/* Verify the server and its constraints */
