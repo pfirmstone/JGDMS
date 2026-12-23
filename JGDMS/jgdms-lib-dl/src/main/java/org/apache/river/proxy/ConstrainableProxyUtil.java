@@ -221,6 +221,9 @@ public class ConstrainableProxyUtil {
 	MethodConstraints methodConstraints, Object proxy, Method[] mappings)
 	throws InvalidObjectException
     {
+	if (proxy == null) {
+	    throw new InvalidObjectException("Proxy is null");
+	}
 	if (!(proxy instanceof RemoteMethodControl)){
             Class proxyClass = proxy.getClass();
             Class[] interfaces = proxyClass.getInterfaces();

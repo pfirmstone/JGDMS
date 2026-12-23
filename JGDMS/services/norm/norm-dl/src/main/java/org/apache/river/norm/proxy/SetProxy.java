@@ -67,6 +67,15 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
     }
 
     /**
+     * Reads {@code ourLease} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code SetProxy}: made by a subclass it yields {@code null}.
+     */
+    static Lease readOurLease(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("ourLease", null, Lease.class);
+    }
+
+    /**
      * Creates a lease set proxy, returning an instance that implements
      * RemoteMethodControl if the server does.
      *
@@ -509,10 +518,8 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 
 	private static MethodConstraints check(GetArg arg)
 		throws IOException, ClassNotFoundException {
-	    // Read the superclass fields directly rather than constructing a plain
-	    // SetProxy (now abstract); super(arg) still runs AbstractProxy checks.
-	    NormServer spServer = arg.get("server", null, NormServer.class);
-	    Object spLease = arg.get("ourLease", null);
+	    NormServer spServer = AbstractProxy.readServer(arg);
+	    Object spLease = SetProxy.readOurLease(arg);
 	    if (!(spServer instanceof RemoteMethodControl)) {
 		throw new InvalidObjectException(
 		    "server does not implement RemoteMethodControl");

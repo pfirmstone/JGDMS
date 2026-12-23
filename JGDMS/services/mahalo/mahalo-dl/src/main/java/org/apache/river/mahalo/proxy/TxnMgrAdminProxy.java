@@ -74,6 +74,15 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code TxnMgrAdminProxy}: made by a subclass it yields {@code null}.
+     */
+    static TxnManager readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, TxnManager.class);
+    }
+
+    /**
      * Creates an administrable transaction manager proxy.
      *
      * <p>Always returns the constrainable {@link ConstrainableTxnMgrAdminProxy},
@@ -253,10 +262,7 @@ public abstract class TxnMgrAdminProxy implements DestroyAdmin, JoinAdmin,
 	
 	private static GetArg check(GetArg arg)
 		throws IOException, ClassNotFoundException{
-	    // Validate the superclass field directly from the stream rather than
-	    // constructing a plain TxnMgrAdminProxy (which is now abstract).  The
-	    // super(arg) chain still runs TxnMgrAdminProxy(GetArg)'s own checks.
-	    Object server = arg.get("server", null, TxnManager.class);
+	    Object server = TxnMgrAdminProxy.readServer(arg);
 	    // Verify that the server implements RemoteMethodControl
             if( !(server instanceof RemoteMethodControl) ) {
                 throw new InvalidObjectException

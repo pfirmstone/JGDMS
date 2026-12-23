@@ -75,6 +75,15 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code MailboxAdminProxy}: made by a subclass it yields {@code null}.
+     */
+    static MailboxBackEnd readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, MailboxBackEnd.class);
+    }
+
+    /**
      * Creates a mailbox proxy, returning an instance
      * that implements RemoteMethodControl if the server does too.
      *
@@ -244,9 +253,7 @@ public abstract class MailboxAdminProxy implements MailboxAdmin,
 	}
 	
 	private static GetArg check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass field directly rather than constructing a plain
-	    // MailboxAdminProxy (now abstract); super(arg) still runs its checks.
-	    Object server = arg.get("server", null, MailboxBackEnd.class);
+	    Object server = MailboxAdminProxy.readServer(arg);
 	    // Verify that the server implements RemoteMethodControl
             if( !(server instanceof RemoteMethodControl) )
                 throw new InvalidObjectException

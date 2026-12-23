@@ -384,9 +384,7 @@ public final class ConstrainableSpaceProxy2 extends SpaceProxy2
     }
     
     private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	// Read the superclass field directly rather than constructing a plain
-	// SpaceProxy2 (now abstract); super(arg) still runs its validation.
-	Object space = arg.get("space", null, OutriggerServer.class);
+	Object space = SpaceProxy2.readSpace(arg);
 	MethodConstraints methodConstraints = arg.get("methodConstraints", null, MethodConstraints.class);
 	MethodConstraints proxyCon = null;
 	if (space instanceof RemoteMethodControl &&

@@ -76,6 +76,15 @@ public abstract class AdminProxy implements JavaSpaceAdmin, ReferentUuid {
         arg.writeArgs();
     }
 
+    /**
+     * Reads {@code admin} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code AdminProxy}: made by a subclass it yields {@code null}.
+     */
+    static OutriggerAdmin readAdmin(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("admin", null, OutriggerAdmin.class);
+    }
+
     private static final boolean DEBUG = false;
 
     /**

@@ -112,6 +112,24 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code FiddlerRegistration}: made by a subclass it yields {@code null}.
+     */
+    static Fiddler readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Fiddler.class);
+    }
+
+    /**
+     * Reads {@code eventReg} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code FiddlerRegistration}: made by a subclass it yields {@code null}.
+     */
+    static EventRegistration readEventReg(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("eventReg", null, EventRegistration.class);
+    }
+
+    /**
      * Public static factory method that creates and returns an instance of
      * <code>FiddlerRegistration</code>. If the server associated with
      * this registration implements <code>RemoteMethodControl</code>, then the
@@ -1220,11 +1238,9 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
 	}
 	
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass fields directly rather than constructing a plain
-	    // FiddlerRegistration (now abstract); super(arg) still runs its checks.
-	    Fiddler frServer = (Fiddler) arg.get("server", null);
+	    Fiddler frServer = FiddlerRegistration.readServer(arg);
 	    EventRegistration frEventReg =
-		    arg.get("eventReg", null, EventRegistration.class);
+		    FiddlerRegistration.readEventReg(arg);
 	    MethodConstraints methodConstraints
 		    = arg.get("methodConstraints", null, MethodConstraints.class);
 	    /* Verify server1 constraints */
@@ -1240,6 +1256,11 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
                                                         frServer,
                                                         methodMapArray);
 	    }
+
+            if (frEventReg == null) {
+                throw new InvalidObjectException(
+                        "ConstrainableFiddlerRegistration.readObject failure - eventReg field is null");
+            }
 
             /* Verify server3 constraints */
             Object source = frEventReg.getSource();

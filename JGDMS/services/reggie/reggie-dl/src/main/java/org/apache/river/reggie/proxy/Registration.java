@@ -63,6 +63,15 @@ public abstract class Registration implements ServiceRegistration, ReferentUuid
         arg.writeArgs();
     }
 
+    /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it yields {@code null}.
+     */
+    static Registrar readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Registrar.class);
+    }
+
     /** Mappings between ServiceRegistration and Registrar methods */
     static final Method[] methodMappings = {
 	Util.getMethod(ServiceRegistration.class, "addAttributes",

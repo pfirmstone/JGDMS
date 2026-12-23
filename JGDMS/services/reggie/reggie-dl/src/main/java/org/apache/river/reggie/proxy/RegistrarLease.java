@@ -59,6 +59,15 @@ public abstract class RegistrarLease extends AbstractLease implements ReferentUu
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code RegistrarLease}: made by a subclass it yields {@code null}.
+     */
+    static Registrar readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Registrar.class);
+    }
+
+    /**
      * The registrar.
      *
      * @serial

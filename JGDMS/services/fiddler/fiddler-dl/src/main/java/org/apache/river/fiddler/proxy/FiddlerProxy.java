@@ -81,6 +81,15 @@ public abstract class FiddlerProxy implements Administrable, LookupDiscoveryServ
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code FiddlerProxy}: made by a subclass it yields {@code null}.
+     */
+    static Fiddler readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Fiddler.class);
+    }
+
+    /**
      * Public static factory method that creates and returns an instance of
      * <code>FiddlerProxy</code>. If the server associated with this proxy
      * implements <code>RemoteMethodControl</code>, then the object returned by
@@ -446,9 +455,7 @@ public abstract class FiddlerProxy implements Administrable, LookupDiscoveryServ
 	 * @throws IOException 
 	 */
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass field directly rather than constructing a plain
-	    // FiddlerProxy (now abstract); super(arg) still runs its validation.
-	    Fiddler server = (Fiddler) arg.get("server", null);
+	    Fiddler server = FiddlerProxy.readServer(arg);
 	    MethodConstraints methodConstraints
 		    = (MethodConstraints) arg.get("methodConstraints", null);
 	    /* Verify the server and its constraints */

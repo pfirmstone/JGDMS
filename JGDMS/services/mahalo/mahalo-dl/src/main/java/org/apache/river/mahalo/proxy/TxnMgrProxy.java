@@ -83,6 +83,15 @@ public abstract class TxnMgrProxy implements TransactionManager, Administrable,
     }
 
     /**
+     * Reads {@code backend} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code TxnMgrProxy}: made by a subclass it yields {@code null}.
+     */
+    static TxnManager readBackend(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("backend", null, TxnManager.class);
+    }
+
+    /**
      * Creates a transaction manager proxy.
      *
      * <p>Always returns the constrainable {@link ConstrainableTxnMgrProxy}, and
@@ -247,10 +256,7 @@ public abstract class TxnMgrProxy implements TransactionManager, Administrable,
 	
 	private static GetArg check(GetArg arg)
 		throws IOException, ClassNotFoundException {
-	    // Validate the superclass fields directly from the stream rather than
-	    // constructing a plain TxnMgrProxy (which is now abstract).  The
-	    // super(arg) chain still runs TxnMgrProxy(GetArg)'s own validation.
-	    Object backend = arg.get("backend", null);
+	    Object backend = TxnMgrProxy.readBackend(arg);
 	    // Verify that the server implements RemoteMethodControl
             if( !(backend instanceof RemoteMethodControl) ) {
                 throw new InvalidObjectException(

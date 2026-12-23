@@ -84,6 +84,15 @@ public abstract class ListenerProxy implements RemoteEventListener,
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code ListenerProxy}: made by a subclass it yields {@code null}.
+     */
+    static MailboxBackEnd readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, MailboxBackEnd.class);
+    }
+
+    /**
      * Creates a mailbox listener proxy, returning an instance
      * that implements RemoteMethodControl if the server does too.
      *
@@ -217,9 +226,7 @@ public abstract class ListenerProxy implements RemoteEventListener,
 	}
 	private static MethodConstraints check(GetArg arg)
 		throws IOException, ClassNotFoundException {
-	    // Read the superclass field directly rather than constructing a plain
-	    // ListenerProxy (now abstract); super(arg) still runs its validation.
-	    MailboxBackEnd server = arg.get("server", null, MailboxBackEnd.class);
+	    MailboxBackEnd server = ListenerProxy.readServer(arg);
 	    MethodConstraints methodConstraints =
 		    arg.get("methodConstraints", null, MethodConstraints.class);
 	    MethodConstraints proxyCon = null;

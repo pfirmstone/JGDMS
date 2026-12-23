@@ -62,6 +62,15 @@ abstract class AbstractProxy implements ReferentUuid, ProxyAccessor {
         arg.writeArgs();
     }
 
+    /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code AbstractProxy}: made by a subclass it yields {@code null}.
+     */
+    static NormServer readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, NormServer.class);
+    }
+
     /** Creates an instance of this class. */
     AbstractProxy(NormServer server, Uuid uuid) {
 	this(server, uuid, check(server, uuid));

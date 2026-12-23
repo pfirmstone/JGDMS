@@ -87,6 +87,42 @@ public abstract class Registration implements MailboxPullRegistration,
     }
 
     /**
+     * Reads {@code registrationID} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it yields {@code null}.
+     */
+    static Uuid readRegistrationID(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("registrationID", null, Uuid.class);
+    }
+
+    /**
+     * Reads {@code mailbox} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it yields {@code null}.
+     */
+    static MailboxBackEnd readMailbox(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("mailbox", null, MailboxBackEnd.class);
+    }
+
+    /**
+     * Reads {@code lease} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it yields {@code null}.
+     */
+    static Lease readLease(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("lease", null, Lease.class);
+    }
+
+    /**
+     * Reads {@code listener} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it yields {@code null}.
+     */
+    static ListenerProxy readListener(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("listener", null, ListenerProxy.class);
+    }
+
+    /**
      * Creates a mailbox registration proxy, returning an instance 
      * that implements RemoteMethodControl if the server does too.
      *
@@ -320,13 +356,10 @@ public abstract class Registration implements MailboxPullRegistration,
 	}
 	
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass fields directly rather than constructing a
-	    // plain Registration (now abstract).  super(arg) still runs
-	    // Registration(GetArg)'s own field validation.
-	    MailboxBackEnd rMailbox = arg.get("mailbox", null, MailboxBackEnd.class);
-	    Lease rLease = arg.get("lease", null, Lease.class);
-	    ListenerProxy rListener = arg.get("listener", null, ListenerProxy.class);
-	    Uuid rRegistrationID = arg.get("registrationID", null, Uuid.class);
+	    MailboxBackEnd rMailbox = Registration.readMailbox(arg);
+	    Lease rLease = Registration.readLease(arg);
+	    ListenerProxy rListener = Registration.readListener(arg);
+	    Uuid rRegistrationID = Registration.readRegistrationID(arg);
 	    MethodConstraints methodConstraints = (MethodConstraints)
 		    arg.get("methodConstraints", null, MethodConstraints.class);
 	    MethodConstraints proxyCon = null;
@@ -355,6 +388,11 @@ public abstract class Registration implements MailboxPullRegistration,
                                  +"listener is not an instance of "
                                  +"ListenerProxy.ConstrainableListenerProxy");
             }//endif
+
+            if (rRegistrationID == null) {
+                throw new InvalidObjectException(
+                        "Registration.readObject failure - registrationID field is null");
+            }
 
             /* Verify listener's ID */
             if(!rRegistrationID.equals(
