@@ -394,6 +394,25 @@ class CollectionOrderingTest {
         assertEquals(original, new HashSet<>(back), "HashSet round-trips its logical value");
     }
 
+    /**
+     * NULL takes its place by its octets, so it is not first in every collection: in a typed set
+     * the elements are bare, and an {@code INTEGER} (tag {@code 02}) sorts before {@code NULL}
+     * ({@code 05}). A peer whose own ordering puts its null value first (Rust's {@code Option},
+     * Haskell's {@code Maybe}) must still sort the encoded octets.
+     */
+    @Test
+    void hashSet_nullBesideInt_sortsAfterTheInt_andRoundTrips() throws Exception {
+        String tok = setTok(HashSet.class, "int");
+        Set<Integer> original = new HashSet<>(Arrays.asList(null, 5));
+
+        byte[] enc = encode(original, tok);
+        // SEQUENCE { SET OF { INTEGER 5, NULL } }
+        assertArrayEquals(new byte[]{0x30, 0x07, 0x31, 0x05, 0x02, 0x01, 0x05, 0x05, 0x00}, enc,
+                "02 01 05 sorts before 05 00 (X.690 §11.6)");
+        assertEquals(original, new HashSet<>((Collection<?>) decode(enc, tok)),
+                "a set holding null and an int round-trips");
+    }
+
     @Test
     void roundTrip_hashMap_logicalValue_withNulls() throws Exception {
         String tok = mapTok(HashMap.class, "java.lang.String", "java.lang.String");

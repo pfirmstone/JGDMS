@@ -357,10 +357,14 @@ by the same lawfulness assumptions (§6.6).
   discriminator. One genuine benefit: a Haskell "snapshot" is free and race-free by
   construction — the encoder can never observe a torn collection, which disposes of the
   concurrent-iteration hazards §3.8 worries about for Java's live views.
-- **`Maybe a` as the null analog.** Identical to Rust's `Option<T>` row: `Nothing` ↔ the
-  `absent`/NULL `CHOICE` arm (`05 00`, sorting first), `Just x` ↔ `present x`. `Map k
-  (Maybe v)` / `Set (Maybe a)` map cleanly onto Java's null-in-collection cases; a plain
-  `Map k v` cannot hold a null key/value at all — the same narrowing-not-conflict as Rust.
+- **`Maybe a` as the null analog.** Identical to Rust's `Option<T>` row: `Nothing` ↔ the DER
+  `NULL` (`05 00`; at an `any` position the `nullValue` alternative of `AnyValue`, STD-006
+  §3.12), `Just x` ↔ `x`'s own encoding. `Map k (Maybe v)` / `Set (Maybe a)` map cleanly onto
+  Java's null-in-collection cases; a plain `Map k v` cannot hold a null key/value at all — the
+  same narrowing-not-conflict as Rust. The derived `Ord` of `Maybe` puts `Nothing` before every
+  `Just`, but a `set:`, `bag:` or `map:` is ordered by encoded octets, where `05 00` sorts after
+  `BOOLEAN`, `INTEGER` and `OCTET STRING` encodings, so a peer must sort the encoded octets, not
+  the values.
 
 ### 6.5 Laziness — the genuinely Haskell-specific wrinkle
 

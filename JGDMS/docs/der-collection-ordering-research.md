@@ -360,9 +360,10 @@ normative §3.8 sort by the key encoding.
 `CHOICE { absent NULL, present ... }`, which STD-006 does not use for collections). A null
 element, key or value is the DER `NULL` (`05 00`) in its place; for an `any` position STD-006
 §3.12 gives the rule. It is a well-defined 2-byte octet string and sorts naturally
-under §11.6 (it is short, sorts early). So: a `Set` containing `null`, or a `Map` with a
+under §11.6, by its tag `05`: after `BOOLEAN`, `INTEGER` and `OCTET STRING` encodings, before
+strings, sequences, sets and context tags. So: a `Set` containing `null`, or a `Map` with a
 `null` value, is representable and canonically ordered without special-casing. A `null`
-**key** in a Map is permitted by `HashMap` — it encodes as `NULL` and sorts first;
+**key** in a Map is permitted by `HashMap` — it encodes as `NULL` and is ordered by those octets;
 only one null key can exist (keys unique), so no ambiguity. (Constructor/`check()` may still
 reject nulls per the object's contract — that is behaviour, §3.8, not a wire concern.)
 
@@ -769,7 +770,7 @@ preserve form — for example:
    Machine/run-independence acceptance criterion for the *plain* case.
 2. **Plain `HashMap` key-sort determinism.** Two `HashMap`s with the same entries in different
    insertion order and capacities → byte-identical. Include a `null` value and a `null` key →
-   still identical, null sorts first.
+   still identical, the null key ordered by its `05 00` octets (not necessarily first).
 3. **Recursion.** A `Set<Map<String,Integer>>` and a `Map<String,Set<Integer>>` (canonicalise
    variants) built two ways each → byte-identical (proves bottom-up canonicalization); a
    nested *preserve-side* element is encoded in its own preserved order first, then

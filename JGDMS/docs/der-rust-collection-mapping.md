@@ -311,16 +311,20 @@ which disciplines it can represent natively.
   wire concern.
 - **`Option<T>` as the null analog.** Rust has **no `null`**. Where the Java codec handles a
   `null` element, a `null` map value, or a `null` `HashMap` key (memo §2, "Nulls in
-  collections": encoded via the field's `CHOICE { absent NULL, present … }`, `05 00`, sorting
-  first), a Rust binding uses `Option<T>` — `None` ↔ the `absent`/NULL arm, `Some(x)` ↔
-  `present x`. Concretely: a Rust `HashSet<Option<T>>` or `HashMap<K, Option<V>>` maps cleanly
-  onto the Java null cases and canonicalises identically (`None`/`05 00` sorts first, exactly as
-  the Java null does). **Divergence to note:** Rust `HashMap` keys are `K: Eq + Hash` and there
+  collections": the DER `NULL`, `05 00`, in its place; at an `any` position it is the `nullValue`
+  alternative of `AnyValue`, STD-006 §3.12), a Rust binding uses `Option<T>` — `None` ↔
+  `05 00`, `Some(x)` ↔ `x`'s own encoding. Concretely: a Rust `HashSet<Option<T>>` or
+  `HashMap<K, Option<V>>` maps cleanly onto the Java null cases and canonicalises identically,
+  **provided the encoder sorts the encoded octets**. `05 00` is not first in every collection: it
+  sorts after `BOOLEAN` (`01`), `INTEGER` (`02`) and `OCTET STRING` (`04`) encodings, and before
+  strings, records, collections and every `any` context tag. Rust's derived `Ord` puts `None`
+  before every `Some`, whatever `T` is, so a `set:`, `bag:` or `map:` encoder must not take its
+  order from the values. **Divergence to note:** Rust `HashMap` keys are `K: Eq + Hash` and there
   is no "null key" — a `None` key only exists if you *choose* `HashMap<Option<K>, V>`, whereas
-  Java `HashMap` permits a `null` key in a `HashMap<K,V>` implicitly. So the Java "one null key,
-  sorts first" case (memo §2) has a Rust equivalent **only** if the Rust type is explicitly
+  Java `HashMap` permits a `null` key in a `HashMap<K,V>` implicitly. So the Java "one null key"
+  case (memo §2) has a Rust equivalent **only** if the Rust type is explicitly
   `Option`-keyed; a plain `HashMap<K,V>` in Rust simply cannot carry the null-key case, which is
-  a *narrowing*, not a conflict — the wire form (`absent` arm) is identical when it does occur.
+  a *narrowing*, not a conflict — the wire form (`05 00`) is identical when it does occur.
 - **Persistent / structural-sharing collections (`im`, `rpds`).** No Java analog in `java.util`
   (Java's immutable collections — `List.of`, `Set.of` — are not structural-sharing persistent
   data structures). They classify by the same discriminator anyway: `im::Vector` → PRESERVE
