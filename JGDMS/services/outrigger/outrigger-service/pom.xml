@@ -116,6 +116,22 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Test-only: the real transaction manager of
+             FilterEntitlementLiveTest. Mahalo does not depend on Outrigger. -->
+        <dependency>
+            <groupId>au.net.zeus.jgdms.mahalo</groupId>
+            <artifactId>mahalo-service</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Test-only: Mahalo builds a default LookupDiscoveryManager even when
+             its configuration supplies another, and that needs the providers. -->
+        <dependency>
+            <groupId>au.net.zeus.jgdms</groupId>
+            <artifactId>jgdms-discovery-providers</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -149,6 +165,30 @@
                         <java.rmi.server.RMIClassLoaderSpi>default</java.rmi.server.RMIClassLoaderSpi>
                     </systemPropertyVariables>
                 </configuration>
+                <!-- FilterEntitlementLiveTest counts filter evaluations, and the
+                     counters are one per VM, so it runs in a VM where no other
+                     test can leave a filtered query or registration behind. -->
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/FilterEntitlementLiveTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>filter-counters-alone</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/FilterEntitlementLiveTest.java</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
