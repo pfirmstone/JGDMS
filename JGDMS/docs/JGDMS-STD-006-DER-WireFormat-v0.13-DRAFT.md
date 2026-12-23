@@ -50,9 +50,9 @@ There is no Appendix B. **Appendix D — Sidecar Registrar Records**
 > imply. Every new obligation is marked **[PROPOSED - operator]**.
 
 > **Null at an `Any` position (2026-12-23, approved by the operator).** §3.12: a null `Any`
-> value has one form, the bare DER `NULL`; `atomicSerialObject [20]` never wraps `NULL`, and a
-> decoder MUST reject that form. Earlier text of this draft named DER `NULL` as the inner record
-> of a stateless class. The ASN.1 module changes in comments only.
+> value has one form, the bare DER `NULL`; `[20]`, `[30]` and `[31]` never wrap `NULL`, and §3.12
+> states where a decoder MUST reject them. Earlier text of this draft named DER `NULL` as the
+> inner record of a stateless class. The ASN.1 module changes in comments only.
 
 > **Editorial note (v0.13-DRAFT):** This is a working scaffold. Sections marked
 > **[OPEN]** require Peter's knowledge of the exact field layout of the current
@@ -955,14 +955,24 @@ AnyElement ::= CHOICE {
   alternative whose own outer tag carries meaning (§4.6 states the same rule for
   this standard's tagging mode generally). `EXPLICIT` wraps the tag instead, so
   the inner record's tag survives underneath it.
-- **A null `Any` value has one form, the bare DER `NULL` (`05 00`) (NORMATIVE).** It
+- **A null `Any` value has one form, the bare DER `NULL` (`05 00`) (NORMATIVE).** This
+  holds at every position whose wire type is `any`: a field, a collection element, a map key
+  and a map value, including those of a collection held under `[30]` or `[31]`. The `NULL`
   stands in place of the whole `AnyElement`: it is not an alternative of the `CHOICE` and
-  carries no context tag. An encoder MUST NOT write `[20]` around `NULL` (`B4 02 05 00`),
-  and a decoder MUST reject that form. The duplicate checks of `set:` and `map:` compare
-  encodings, so a second form of null would let a set hold null twice and a map hold two
-  null keys. A record with no serial fields is still a `SEQUENCE`, not `NULL`. This rule is
-  about `Any` positions only: `NULL` in a field declared as an `@AtomicSerial` type still
-  reads as a null field (STD-008 §16).
+  carries no context tag. As a `set:` or `bag:` element, or a `map:` key, it is ordered by
+  its octets like any other, so it comes first. An encoder MUST NOT write `NULL` inside a
+  context tag: not inside `[20]` (`B4 02 05 00`), and not inside `[30]` or `[31]`
+  (`BE 02 05 00`, `BF 1F 02 05 00`), whose inner value is always the `SET OF` or
+  `SEQUENCE OF`. A decoder MUST reject those forms wherever it decodes the value. It need not
+  inspect a value it never decodes, such as a field the receiving class does not read, but a
+  decoder that validates a whole stream before it builds anything from it (whole-stream
+  admission) MUST reject those forms in every field, read or not. Reason: the duplicate rule
+  of §3.8 compares encodings, so a second form would let a set hold null twice and a map hold
+  two null keys. The rule is about the value on the wire; what a record resolves to is the
+  receiving class's business. A record with no serial fields is a `SEQUENCE`, not `NULL`. A
+  position of any other wire type keeps its own meaning of `NULL`: in a position typed
+  `@AtomicSerial` (field, array element, collection element, map key or value) it is a null value
+  (STD-008 §16, §17.2), and in a collection-typed position it is a null collection.
 - **`canonicalCollection [30]`/`orderedCollection [31]` are `EXPLICIT`** for the
   identical reason: the inner `SET OF` (`0x31`)/`SEQUENCE OF` (`0x30`) outer tag
   is the §3.8/§7.6 preserve-vs-canonicalise discriminator and MUST survive.

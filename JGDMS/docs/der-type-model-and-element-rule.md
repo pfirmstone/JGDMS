@@ -364,9 +364,13 @@ AnyElement ::= CHOICE {
   schema-digest machinery: an `@AtomicSerial`-valued `Any` element is fully digest-covered inside its
   record. (Reconstruction of that record is gated identically to a typed element — fence (b), §4.3.)
 - **Null (corrected 2026-12-23).** A null `Any` value is the bare DER `NULL` (`05 00`) in place of
-  the whole `AnyElement`, not an alternative of the CHOICE. `[20]` around `NULL` is never written and
-  a decoder MUST reject it: the duplicate checks of `set:` and `map:` compare encodings, so a second
-  form of null would let a set hold null twice and a map two null keys (STD-006 §3.12).
+  the whole `AnyElement`, not an alternative of the CHOICE, at every `any` position (field, element,
+  map key, map value). `NULL` is never written inside `[20]`, `[30]` or `[31]`. A decoder MUST reject
+  those forms wherever it decodes the value, and whole-stream admission MUST reject them in every
+  field, read or not: the duplicate rule compares encodings, so a second form of null would let a set
+  hold null twice and a map two null keys. The rule is about the value on the wire; what a record
+  resolves to is the receiving class's business. A position of any other wire type keeps its own
+  meaning of `NULL` (STD-006 §3.12, which is normative).
 - **Collections** split into two `EXPLICIT` arms — `canonicalCollection [30]` (`SET OF`, `0x31`) and
   `orderedCollection [31]` (`SEQUENCE OF`, `0x30`) — **because the inner outer tag `0x31`/`0x30` is the
   Option-A preserve-vs-canonicalise discriminator (§3.8) and MUST survive.** An `IMPLICIT` tag would
