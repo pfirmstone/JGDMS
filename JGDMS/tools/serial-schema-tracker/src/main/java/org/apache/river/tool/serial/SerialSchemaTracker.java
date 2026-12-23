@@ -25,6 +25,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +38,8 @@ import java.util.TreeSet;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -87,10 +91,12 @@ import org.objectweb.asm.Type;
  * class that reads a name its own {@code serialForm()} does not declare, a superclass
  * field for instance, therefore receives the default ({@code null}, {@code 0}) on every
  * decode: its invariant check then refuses every object, or passes without seeing the
- * value. Every such read in an {@code @AtomicSerial} class fails the gate. Not seen:
- * reads made by a class that is not itself {@code @AtomicSerial} (a helper handed the
- * {@code GetArg} resolves to its caller), and names that are not compile time constants,
- * which are listed as {@code ?} lines and do not fail.
+ * value. Every such read in an {@code @AtomicSerial} class fails the gate, and so does a read
+ * whose name is not a constant where it is read (a variable, a call, a non-constant field): the
+ * gate cannot check it. So does any read in a class whose {@code serialForm()} takes its array
+ * from elsewhere, since the declared names cannot be seen. Not seen: reads made by a class that
+ * is not itself {@code @AtomicSerial}, a nested one included (a helper handed the
+ * {@code GetArg} resolves to its caller).
  *
  * <p>Usage:
  * <pre>
@@ -106,8 +112,8 @@ public final class SerialSchemaTracker {
     private static final String SERIAL_ENTRY  = "Lnet/jini/core/entry/SerialEntry;";
     private static final String ATOMIC_SERIAL = "Lorg/apache/river/api/io/AtomicSerial;";
     private static final String GET_ARG       = "org/apache/river/api/io/AtomicSerial$GetArg";
-    private static final String GET_ARG_TYPE  = "Lorg/apache/river/api/io/AtomicSerial$GetArg;";
-    private static final String RETURNS_GET_ARG = ")Lorg/apache/river/api/io/AtomicSerial$GetArg;";
+    private static final String SERIAL_FORMS  = "[Lorg/apache/river/api/io/AtomicSerial$SerialForm;";
+    private static final String RETURNS_SERIAL_FORMS = ")[Lorg/apache/river/api/io/AtomicSerial$SerialForm;";
 
     enum Kind { ENTRY, ATOMIC }
 
@@ -122,6 +128,8 @@ public final class SerialSchemaTracker {
         final List<String> undeclaredReads = new ArrayList<String>();
         /** Methods holding a read whose name is not a compile time constant. */
         final List<String> unresolvedReads = new ArrayList<String>();
+        /** Set when there are reads and {@code serialForm()} does not build its own array. */
+        boolean formElsewhere;
         Schema(String fqcn) { this.fqcn = fqcn; }
     }
 
@@ -134,6 +142,8 @@ public final class SerialSchemaTracker {
         final Set<String> formNames = new LinkedHashSet<String>();
         /** {method, name} for each {@code GetArg} read; a {@code null} name is not constant. */
         final List<String[]> reads = new ArrayList<String[]>();
+        /** {@code serialForm()} hands out an array it does not build. */
+        boolean arrayFromElsewhere;
         Scan() { super(Opcodes.ASM9); }
         @Override public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
             if (SERIAL_ENTRY.equals(desc))       isEntry = true;
@@ -144,13 +154,17 @@ public final class SerialSchemaTracker {
                                                    String sig, String[] ex) {
             boolean ef = "entryForm".equals(name)  && desc.endsWith("Lnet/jini/core/entry/EntryWireField;");
             boolean sf = "serialForm".equals(name) && desc.contains("SerialForm;");
-            if (ef) return new FormReader(fields, null);
-            if (sf) return new FormReader(fields, formNames);
+            if (ef) return new FormReader(fields, null, null);
+            if (sf) return new FormReader(fields, formNames, this);
             return new ReadCollector(name, reads);
         }
 
         /** Adds the reads of names absent from {@code serialForm()} to {@code schema}. */
         void reportReads(Schema schema) {
+            if (arrayFromElsewhere && !reads.isEmpty()) {
+                schema.formElsewhere = true;
+                return;
+            }
             for (String[] read : reads) {
                 if (read[1] == null) {
                     schema.unresolvedReads.add(read[0]);
@@ -162,20 +176,38 @@ public final class SerialSchemaTracker {
         }
     }
 
+    /** A value on the operand stack, as far as the read names need it. */
+    static final class Value {
+        final int size;
+        /** The constants it can be, or {@code null} when it is not known to be a constant. */
+        final Set<String> constants;
+        /** For an array created in this method, what was stored in it. */
+        final List<Value> elements;
+
+        Value(int size, Set<String> constants, List<Value> elements) {
+            this.size = size;
+            this.constants = constants;
+            this.elements = elements;
+        }
+    }
+
+    private static final Value ONE = new Value(1, null, null);
+    private static final Value TWO = new Value(2, null, null);
+
     /**
-     * Records the field names a method passes to {@code GetArg}. A constant name is the
-     * {@code LDC} that directly follows the instruction pushing the {@code GetArg} reference: a
-     * local load, or a call or field read yielding a {@code GetArg}. For
-     * {@code validateInvariants} it is each string stored into the names array. A variable in
-     * the name position discards the constant seen before, so a read is never attributed to an
-     * earlier one.
+     * Records the field names a method passes to {@code GetArg}, by following the operand stack:
+     * the name is whatever the stack holds in the name position at the call, whichever calls,
+     * allocations or branches built the other arguments. A name is taken from nowhere else, so a
+     * read is never attributed to a constant that was passed to something else. The two arms of a
+     * ternary are joined, so both its names are checked. Local variables are not followed: a name
+     * held in one is reported as not constant.
      */
     static final class ReadCollector extends MethodVisitor {
         private final String method;
         private final List<String[]> out;
-        private final List<String> arrayNames = new ArrayList<String>();
-        private boolean afterLoad, inElement;
-        private String pending;
+        private List<Value> stack = new ArrayList<Value>();
+        private boolean reachable = true;
+        private final Map<Label, List<Value>> atLabel = new HashMap<Label, List<Value>>();
 
         ReadCollector(String method, List<String[]> out) {
             super(Opcodes.ASM9);
@@ -183,43 +215,210 @@ public final class SerialSchemaTracker {
             this.out = out;
         }
 
-        private void other() { afterLoad = false; inElement = false; }
+        private void push(Value v) { stack.add(v); }
+
+        private void push(int size) {
+            if (size > 0) push(size == 2 ? TWO : ONE);
+        }
+
+        private Value pop() { return stack.isEmpty() ? ONE : stack.remove(stack.size() - 1); }
+
+        private void pop(int values) {
+            for (int i = 0; i < values; i++) pop();
+        }
+
+        private void end() {
+            stack.clear();
+            reachable = false;
+        }
+
+        private void jumpTo(Label label) {
+            List<Value> there = atLabel.get(label);
+            if (there == null) atLabel.put(label, new ArrayList<Value>(stack));
+            else join(there, stack);
+        }
+
+        private static void join(List<Value> into, List<Value> from) {
+            for (int i = 0; i < into.size() && i < from.size(); i++) {
+                Value a = into.get(i), b = from.get(i);
+                if (a == b) continue;
+                if (a.constants != null && b.constants != null) {
+                    Set<String> both = new LinkedHashSet<String>(a.constants);
+                    both.addAll(b.constants);
+                    into.set(i, new Value(a.size, both, null));
+                } else {
+                    into.set(i, a.size == 2 ? TWO : ONE);
+                }
+            }
+        }
+
+        @Override public void visitTryCatchBlock(Label start, Label end, Label handler, String type) {
+            atLabel.put(handler, new ArrayList<Value>(Collections.singletonList(ONE)));
+        }
+
+        @Override public void visitLabel(Label label) {
+            List<Value> there = atLabel.get(label);
+            if (there != null) {
+                if (reachable) join(there, stack);
+                stack = new ArrayList<Value>(there);
+            } else if (!reachable) {
+                stack.clear();
+            }
+            reachable = true;
+        }
+
+        @Override public void visitJumpInsn(int op, Label label) {
+            if (op >= Opcodes.IF_ICMPEQ && op <= Opcodes.IF_ACMPNE) pop(2);
+            else if (op != Opcodes.GOTO && op != Opcodes.JSR) pop(1);
+            jumpTo(label);
+            if (op == Opcodes.GOTO) end();
+        }
+
+        @Override public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
+            switchTo(dflt, labels);
+        }
+
+        @Override public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
+            switchTo(dflt, labels);
+        }
+
+        private void switchTo(Label dflt, Label[] labels) {
+            pop(1);
+            jumpTo(dflt);
+            for (Label label : labels) jumpTo(label);
+            end();
+        }
+
+        @Override public void visitInsn(int op) {
+            if (op >= Opcodes.IRETURN && op <= Opcodes.RETURN || op == Opcodes.ATHROW) {
+                end();
+            } else if (op >= Opcodes.ACONST_NULL && op <= Opcodes.DCONST_1) {
+                boolean wide = op == Opcodes.LCONST_0 || op == Opcodes.LCONST_1
+                        || op == Opcodes.DCONST_0 || op == Opcodes.DCONST_1;
+                push(wide ? 2 : 1);
+            } else if (op >= Opcodes.IALOAD && op <= Opcodes.SALOAD) {
+                pop(2);
+                push(op == Opcodes.LALOAD || op == Opcodes.DALOAD ? 2 : 1);
+            } else if (op >= Opcodes.IASTORE && op <= Opcodes.SASTORE) {
+                Value stored = pop();
+                pop();
+                Value array = pop();
+                if (array.elements != null) array.elements.add(stored);
+            } else if (op >= Opcodes.DUP && op <= Opcodes.DUP2_X2) {
+                duplicate(op);
+            } else if (op == Opcodes.POP) {
+                pop(1);
+            } else if (op == Opcodes.POP2) {
+                if (pop().size == 1) pop();
+            } else if (op == Opcodes.SWAP) {
+                Value a = pop(), b = pop();
+                push(a);
+                push(b);
+            } else if (op >= Opcodes.IADD && op <= Opcodes.DREM
+                    || op >= Opcodes.ISHL && op <= Opcodes.LXOR) {
+                int size = stack.size() > 1 ? stack.get(stack.size() - 2).size : 1;
+                pop(2);
+                push(size);
+            } else if (op >= Opcodes.I2L && op <= Opcodes.I2S) {
+                pop(1);
+                push(op == Opcodes.I2L || op == Opcodes.I2D || op == Opcodes.F2L || op == Opcodes.F2D
+                        || op == Opcodes.L2D || op == Opcodes.D2L ? 2 : 1);
+            } else if (op >= Opcodes.LCMP && op <= Opcodes.DCMPG) {
+                pop(2);
+                push(1);
+            } else if (op == Opcodes.MONITORENTER || op == Opcodes.MONITOREXIT) {
+                pop(1);
+            }
+            // negations, ARRAYLENGTH and NOP leave the stack's shape as it is
+        }
+
+        /** DUP to DUP2_X2: copy the top one or two words and insert them further down. */
+        private void duplicate(int op) {
+            int words = op <= Opcodes.DUP_X2 ? 1 : 2;
+            int skip = op <= Opcodes.DUP_X2 ? op - Opcodes.DUP : op - Opcodes.DUP2;
+            List<Value> top = new ArrayList<Value>();
+            for (int w = 0; w < words && !stack.isEmpty(); ) {
+                Value v = pop();
+                top.add(0, v);
+                w += v.size;
+            }
+            List<Value> under = new ArrayList<Value>();
+            for (int w = 0; w < skip && !stack.isEmpty(); ) {
+                Value v = pop();
+                under.add(0, v);
+                w += v.size;
+            }
+            stack.addAll(top);
+            stack.addAll(under);
+            stack.addAll(top);
+        }
+
+        @Override public void visitIntInsn(int op, int operand) {
+            if (op == Opcodes.NEWARRAY) pop(1);
+            push(1);
+        }
 
         @Override public void visitVarInsn(int op, int var) {
-            if (afterLoad && op == Opcodes.ALOAD) pending = null;
-            other();
-            afterLoad = op == Opcodes.ALOAD;
+            if (op >= Opcodes.ISTORE && op <= Opcodes.ASTORE) pop(1);
+            else if (op != Opcodes.RET) push(op == Opcodes.LLOAD || op == Opcodes.DLOAD ? 2 : 1);
         }
-        @Override public void visitInsn(int op) {
-            boolean constantIndex = op >= Opcodes.ICONST_0 && op <= Opcodes.ICONST_5;
-            afterLoad = false;
-            inElement = op == Opcodes.DUP || (inElement && constantIndex);
-        }
-        @Override public void visitIntInsn(int op, int operand) { afterLoad = false; }
-        @Override public void visitFieldInsn(int op, String owner, String name, String desc) {
-            if (afterLoad && op == Opcodes.GETSTATIC) pending = null;
-            other();
-            afterLoad = desc.equals(GET_ARG_TYPE);
-        }
-        @Override public void visitTypeInsn(int op, String type) { other(); }
-        @Override public void visitLdcInsn(Object cst) {
-            if (cst instanceof String) {
-                if (afterLoad) pending = (String) cst;
-                if (inElement) arrayNames.add((String) cst);
+
+        @Override public void visitTypeInsn(int op, String type) {
+            if (op == Opcodes.NEW) {
+                push(1);
+            } else if (op == Opcodes.ANEWARRAY) {
+                pop(1);
+                push(new Value(1, null, new ArrayList<Value>()));
+            } else if (op == Opcodes.INSTANCEOF) {
+                pop(1);
+                push(1);
             }
-            other();
         }
+
+        @Override public void visitMultiANewArrayInsn(String desc, int dimensions) {
+            pop(dimensions);
+            push(1);
+        }
+
+        @Override public void visitFieldInsn(int op, String owner, String name, String desc) {
+            if (op == Opcodes.PUTSTATIC || op == Opcodes.PUTFIELD) pop(1);
+            if (op == Opcodes.PUTFIELD || op == Opcodes.GETFIELD) pop(1);
+            if (op == Opcodes.GETSTATIC || op == Opcodes.GETFIELD) push(Type.getType(desc).getSize());
+        }
+
+        @Override public void visitLdcInsn(Object cst) {
+            if (cst instanceof String) push(new Value(1, Collections.singleton((String) cst), null));
+            else push(cst instanceof Long || cst instanceof Double ? 2 : 1);
+        }
+
+        @Override public void visitInvokeDynamicInsn(String name, String desc, Handle handle, Object... args) {
+            pop(Type.getArgumentTypes(desc).length);
+            push(Type.getReturnType(desc).getSize());
+        }
+
         @Override public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
-            other();
-            afterLoad = desc.endsWith(RETURNS_GET_ARG);
-            if (!GET_ARG.equals(owner)) return;
+            Value first = null;
+            for (int i = Type.getArgumentTypes(desc).length; i > 0; i--) first = pop();
+            if (op != Opcodes.INVOKESTATIC) pop();
+            push(Type.getReturnType(desc).getSize());
+            if (!GET_ARG.equals(owner) || first == null) return;
             if ("validateInvariants".equals(name)) {
-                for (String field : arrayNames) out.add(new String[]{method, field});
-                arrayNames.clear();
+                if (first.elements == null) {
+                    out.add(new String[]{method, null});
+                } else {
+                    for (Value element : first.elements) read(element);
+                }
             } else if (("get".equals(name) || "defaulted".equals(name))
                     && desc.startsWith("(Ljava/lang/String;")) {
-                out.add(new String[]{method, pending});
-                pending = null;
+                read(first);
+            }
+        }
+
+        private void read(Value name) {
+            if (name.constants == null) {
+                out.add(new String[]{method, null});
+            } else {
+                for (String constant : name.constants) out.add(new String[]{method, constant});
             }
         }
     }
@@ -229,7 +428,10 @@ public final class SerialSchemaTracker {
         final List<String> out;
         final Set<String> names;
         String pendName, pendType;
-        FormReader(List<String> out, Set<String> names) { super(Opcodes.ASM9); this.out = out; this.names = names; }
+        private final Scan scan;
+        FormReader(List<String> out, Set<String> names, Scan scan) {
+            super(Opcodes.ASM9); this.out = out; this.names = names; this.scan = scan;
+        }
         @Override public void visitLdcInsn(Object cst) {
             if (names != null && cst instanceof String) names.add((String) cst);
             if (cst instanceof String)      pendName = (String) cst;
@@ -237,8 +439,10 @@ public final class SerialSchemaTracker {
         }
         @Override public void visitFieldInsn(int op, String owner, String name, String desc) {
             if (op == Opcodes.GETSTATIC && "TYPE".equals(name)) pendType = primName(owner);
+            if (scan != null && SERIAL_FORMS.equals(desc)) scan.arrayFromElsewhere = true;
         }
         @Override public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
+            if (scan != null && desc.endsWith(RETURNS_SERIAL_FORMS)) scan.arrayFromElsewhere = true;
             if (op == Opcodes.INVOKESPECIAL && "<init>".equals(name)
                     && (owner.endsWith("EntryWireField") || owner.endsWith("SerialForm"))) {
                 if (pendName != null) out.add(new StringBuilder().append(pendName).append(":")
@@ -447,10 +651,10 @@ public final class SerialSchemaTracker {
     }
 
     /**
-     * Prints every undeclared and every unresolved read.
+     * Prints every undeclared and every unresolved read, and every class whose names it could not see.
      *
      * @param allowed accepted reads, each {@code class.method: name}
-     * @return the number of undeclared reads that are not accepted
+     * @return the number of gate failures among them
      */
     static int printReads(Map<String, Schema> m, Set<String> allowed) {
         int undeclared = 0;
@@ -467,8 +671,17 @@ public final class SerialSchemaTracker {
                 undeclared++;
             }
             for (String method : s.unresolvedReads) {
-                System.out.println(new StringBuilder("  ? READNAME   ").append(s.fqcn).append('.').append(method)
-                        .append("  (name is not a constant: not checked)").toString());
+                System.out.println(new StringBuilder("  ! READNAME   ").append(s.fqcn).append('.').append(method)
+                        .append("  *** BROKEN (the name read is not a constant here, so it cannot be checked: ")
+                        .append("pass the name itself to GetArg)").toString());
+                undeclared++;
+            }
+            if (s.formElsewhere) {
+                System.out.println(new StringBuilder("  ! SERIALFORM ").append(s.fqcn)
+                        .append("  *** BROKEN (serialForm() returns an array held elsewhere, so the declared ")
+                        .append("names cannot be seen: build the SerialForm array inside serialForm())")
+                        .toString());
+                undeclared++;
             }
         }
         return undeclared;
@@ -598,11 +811,16 @@ public final class SerialSchemaTracker {
         System.out.println();
         System.out.println(new StringBuilder("Summary: ").append(gateFailures).append(" breaking (gate), ")
                 .append(infoChanges).append(" informative schema change(s).").toString());
-        if (gateFailures > 0 && failOnChange) {
+        if (gateFailures > 0 && !failOnChange) {
+            System.out.println("GATE: NOT ENFORCED (breaking changes above; --fail-on-change was not given)");
+            System.exit(0);
+        }
+        if (gateFailures > 0) {
             System.out.println("GATE: FAIL");
             System.out.println("If a breaking schema change above is intentional, regenerate the golden from a FULL build");
             System.out.println("(check-serial-schema.sh --regenerate) and commit it with the migration rationale.");
             System.out.println("An UNDECLARED read is a defect: read the field in the class that declares it.");
+            System.out.println("READNAME and SERIALFORM lines say what the gate could not check; change the code so it can.");
             System.exit(1);
         }
         System.out.println("GATE: PASS");

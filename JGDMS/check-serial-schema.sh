@@ -28,7 +28,10 @@
 #     stream our writers make, and from a peer's whatever the peer put there. A
 #     subclass reading a superclass field is the usual case: its invariant check
 #     refuses every honest object and judges a hostile one by the peer's value
-#     -> FAIL. Accepted sites are listed in serial-read-allowlist.txt.
+#     -> FAIL. So do a read whose name is not a constant where it is read, and
+#     any read in a class whose serialForm() does not build its own array,
+#     since neither can be checked. Accepted sites are listed in
+#     serial-read-allowlist.txt.
 #
 # Run AFTER a full build: needs every module's target/classes plus reggie-dl,
 # ASM and reggie's deps on the classpath.
