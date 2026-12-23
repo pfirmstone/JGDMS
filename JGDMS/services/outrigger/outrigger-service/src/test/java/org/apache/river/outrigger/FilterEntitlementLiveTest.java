@@ -26,6 +26,8 @@ import static org.junit.Assert.fail;
 
 import java.io.File;
 import java.lang.reflect.Constructor;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -360,7 +362,7 @@ public class FilterEntitlementLiveTest {
         private final CompletableFuture<String> result = new CompletableFuture<String>();
 
         /** Server threads already waiting, left by another query. */
-        private final Set<Thread> earlier = serverThreadsIn(null, "waitOnResolution");
+        private final Set<Thread> earlier = serverThreadsIn(false, "waitOnResolution");
 
         Query(final Op op, final Transaction txn) {
             final Thread thread = new Thread(() -> {
@@ -376,7 +378,7 @@ public class FilterEntitlementLiveTest {
 
         /** Wait until the server has searched, caught up and is waiting. */
         Query awaitWaiting() throws Exception {
-            awaitServer("the query never waited", null, "waitOnResolution");
+            awaitServer("the query never waited", false, "waitOnResolution");
             assertStillWaiting("the query answered instead of waiting");
             return this;
         }
@@ -390,12 +392,13 @@ public class FilterEntitlementLiveTest {
 
         /**
          * Wait until a server thread that was not there before this query started is in
-         * one of the given frames, and in the given state.
+         * one of the given frames and, if {@code blockedHere}, blocked on a monitor that
+         * the calling thread holds.
          */
-        void awaitServer(String failure, Thread.State state, String... methods)
+        void awaitServer(String failure, boolean blockedHere, String... methods)
                 throws Exception {
             final long end = System.currentTimeMillis() + WAIT_MILLIS;
-            while (earlier.containsAll(serverThreadsIn(state, methods))) {
+            while (earlier.containsAll(serverThreadsIn(blockedHere, methods))) {
                 if (result.isDone() || System.currentTimeMillis() > end) {
                     fail(new StringBuilder(failure).append(": ")
                             .append(result.isDone() ? result.get() : "no answer").toString());
@@ -409,11 +412,11 @@ public class FilterEntitlementLiveTest {
         }
     }
 
-    private static Set<Thread> serverThreadsIn(Thread.State state, String... methods) {
+    private static Set<Thread> serverThreadsIn(boolean blockedHere, String... methods) {
         final Set<Thread> found = new HashSet<Thread>();
         for (java.util.Map.Entry<Thread, StackTraceElement[]> thread
                 : Thread.getAllStackTraces().entrySet()) {
-            if (state != null && thread.getKey().getState() != state) {
+            if (blockedHere && !blockedByThisThread(thread.getKey())) {
                 continue;
             }
             for (StackTraceElement frame : thread.getValue()) {
@@ -428,6 +431,13 @@ public class FilterEntitlementLiveTest {
             }
         }
         return found;
+    }
+
+    private static boolean blockedByThisThread(Thread thread) {
+        final ThreadInfo info =
+                ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+        return info != null && info.getThreadState() == Thread.State.BLOCKED
+                && info.getLockOwnerId() == Thread.currentThread().threadId();
     }
 
     /** The server's own handle for a written entry. */
@@ -689,7 +699,9 @@ public class FilterEntitlementLiveTest {
      * Q writes while P's first search is still running, so the entry reaches P's
      * query through the catch-up over the journal, which has its own gate. The search
      * is held by taking the lock of an entry P cannot see, which the search takes when
-     * it reaches that entry.
+     * it reaches that entry. The query's watcher is registered only after the search,
+     * so a write that the journal thread has finished with while the search is blocked
+     * on this thread's lock can reach the query through the catch-up only.
      */
     private void writtenDuringTheSearch(Op op) throws Exception {
         final Transaction other = transaction();
@@ -700,9 +712,10 @@ public class FilterEntitlementLiveTest {
         final Query p;
         synchronized (held) {
             p = new Query(op, null);
-            p.awaitServer("the search never reached the held entry", Thread.State.BLOCKED,
+            p.awaitServer("the search never blocked on the held entry", true,
                     "hasMatch", "next");
             write("hot-private", tq);
+            barrier();
         }
         p.awaitWaiting();
         barrier();
@@ -979,6 +992,7 @@ public class FilterEntitlementLiveTest {
         // P's first event is the marker's: nothing was generated for Q's entry.
         expect(pAvailability, false, "hot-marker", pFirstAvailability);
         expect(pNotify, true, "hot-marker", pNotification + 1);
+        assertEvaluations("the marker, once for each of the four registrations", 4);
         tq.abort(WAIT_MILLIS);
     }
 }
