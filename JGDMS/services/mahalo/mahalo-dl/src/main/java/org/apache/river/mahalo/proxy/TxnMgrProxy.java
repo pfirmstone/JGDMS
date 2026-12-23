@@ -85,7 +85,8 @@ public abstract class TxnMgrProxy implements TransactionManager, Administrable,
     /**
      * Reads {@code backend} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code TxnMgrProxy}: made by a subclass it yields {@code null}.
+     * in {@code TxnMgrProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static TxnManager readBackend(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("backend", null, TxnManager.class);

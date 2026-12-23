@@ -89,7 +89,8 @@ public abstract class Registration implements MailboxPullRegistration,
     /**
      * Reads {@code registrationID} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code Registration}: made by a subclass it yields {@code null}.
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static Uuid readRegistrationID(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("registrationID", null, Uuid.class);
@@ -98,7 +99,8 @@ public abstract class Registration implements MailboxPullRegistration,
     /**
      * Reads {@code mailbox} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code Registration}: made by a subclass it yields {@code null}.
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static MailboxBackEnd readMailbox(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("mailbox", null, MailboxBackEnd.class);
@@ -107,7 +109,8 @@ public abstract class Registration implements MailboxPullRegistration,
     /**
      * Reads {@code lease} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code Registration}: made by a subclass it yields {@code null}.
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static Lease readLease(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("lease", null, Lease.class);
@@ -116,7 +119,8 @@ public abstract class Registration implements MailboxPullRegistration,
     /**
      * Reads {@code listener} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code Registration}: made by a subclass it yields {@code null}.
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static ListenerProxy readListener(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("listener", null, ListenerProxy.class);

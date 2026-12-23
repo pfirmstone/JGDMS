@@ -136,7 +136,8 @@ public abstract class SpaceProxy2 implements TupleSpace, Administrable, Referent
     /**
      * Reads {@code space} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code SpaceProxy2}: made by a subclass it yields {@code null}.
+     * in {@code SpaceProxy2}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static OutriggerServer readSpace(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("space", null, OutriggerServer.class);

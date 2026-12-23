@@ -462,7 +462,7 @@ public final class SerialSchemaTracker {
                     continue;
                 }
                 System.out.println(new StringBuilder("  ! UNDECLARED ").append(site)
-                        .append("  *** BROKEN (not in this class's serialForm(): always reads as absent)")
+                        .append("  *** BROKEN (not in this class's serialForm(): only a peer writes it)")
                         .toString());
                 undeclared++;
             }

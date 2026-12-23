@@ -24,10 +24,11 @@
 #     Whole-class disappearance stays informative (indistinguishable from a
 #     module that was not built in this reactor run).
 #   - Undeclared reads (GATE): an @AtomicSerial class that reads, through GetArg,
-#     a name its own serialForm() does not declare always gets the default. A
-#     subclass reading a superclass field is the usual case, and its invariant
-#     check then refuses every object -> FAIL. Accepted sites are listed in
-#     serial-read-allowlist.txt.
+#     a name its own serialForm() does not declare gets the default from every
+#     stream our writers make, and from a peer's whatever the peer put there. A
+#     subclass reading a superclass field is the usual case: its invariant check
+#     refuses every honest object and judges a hostile one by the peer's value
+#     -> FAIL. Accepted sites are listed in serial-read-allowlist.txt.
 #
 # Run AFTER a full build: needs every module's target/classes plus reggie-dl,
 # ASM and reggie's deps on the classpath.

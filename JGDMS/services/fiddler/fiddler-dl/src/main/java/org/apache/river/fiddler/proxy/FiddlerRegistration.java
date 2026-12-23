@@ -114,7 +114,8 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
     /**
      * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code FiddlerRegistration}: made by a subclass it yields {@code null}.
+     * in {@code FiddlerRegistration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static Fiddler readServer(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("server", null, Fiddler.class);
@@ -123,7 +124,8 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
     /**
      * Reads {@code eventReg} for the invariant check of a subclass. {@code GetArg} resolves a
      * name in the serial namespace of the class that calls it, so this read has to be made
-     * in {@code FiddlerRegistration}: made by a subclass it yields {@code null}.
+     * in {@code FiddlerRegistration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
      */
     static EventRegistration readEventReg(GetArg arg) throws IOException, ClassNotFoundException {
         return arg.get("eventReg", null, EventRegistration.class);
