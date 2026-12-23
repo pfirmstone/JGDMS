@@ -219,8 +219,9 @@ public class RegistrarClientConstraintsLiveTest {
     }
 
     /**
-     * Sends notiFy. A reply that fails to decode shows the request was sent
-     * and answered; only a refusal of the constraints fails here.
+     * Sends notiFy. The caller asserts what the request went out under, so a
+     * reply that fails to decode is passed over; a refusal of the constraints
+     * still fails the test.
      */
     private static void send(SafeServiceRegistrar registrar) throws Exception {
         try {
