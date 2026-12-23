@@ -581,7 +581,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     private static RegistryVerdict signedHashVerdict(VerdictType type,
                                                      PrivateKey signer)
             throws Exception {
-        Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH) };
+        Uri[] urls = new Uri[]{ new Uri(new StringBuilder("urn:sha256:").append(FAKE_HASH).toString()) };
         long ts = System.currentTimeMillis();
         return new RegistryVerdict(urls, type, ts,
                 signVerdict(urls, type, ts, signer));
@@ -661,7 +661,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
      */
     @Test
     public void directPath_unverifiableDummySignature_refused() throws Exception {
-        Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH) };
+        Uri[] urls = new Uri[]{ new Uri(new StringBuilder("urn:sha256:").append(FAKE_HASH).toString()) };
         RegistryVerdict dummy = new RegistryVerdict(
                 urls, VerdictType.COMPLIANT, System.currentTimeMillis(), DUMMY_SIG);
 
@@ -743,8 +743,8 @@ public class PreferredProxyCodebaseProviderVerdictTest {
 
     @Test
     public void verdictNamingMoreThanTheHashIsRefused() throws Exception {
-        Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH), 
-                new Uri("urn:sha256:" + OTHER_HASH) };
+        Uri[] urls = new Uri[]{ new Uri(new StringBuilder("urn:sha256:").append(FAKE_HASH).toString()), 
+                new Uri(new StringBuilder("urn:sha256:").append(OTHER_HASH).toString()) };
         long ts = System.currentTimeMillis();
         RegistryVerdict rv = new RegistryVerdict(urls, VerdictType.COMPLIANT, ts, 
                 signVerdict(urls, VerdictType.COMPLIANT, ts, REGISTRY_KEYS.getPrivate()));
@@ -758,16 +758,34 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         }
     }
 
+    /**
+     * CL-ATOMICDER-0025: STD-006 7.4 key rule point 4 says the key equals the
+     * digest, and the canonical spelling is lower-case hex (10b8df3c7), so a
+     * verdict for the upper-case spelling of the digest does not bind the jar.
+     * (This test used to pin the opposite, as verdictHashComparisonIgnoresHexCase.)
+     */
     @Test
-    public void verdictHashComparisonIgnoresHexCase() throws Exception {
+    public void verdictHashComparisonIsExact_upperCaseVerdictDoesNotBind() throws Exception {
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(newVerdictForHash(VerdictType.COMPLIANT, FAKE_HASH.toUpperCase()));
+        try {
+            PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
+            fail("a verdict for the upper-case spelling of the digest must not bind the jar");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("was not issued for JAR"));
+        }
+    }
+
+    @Test
+    public void verdictHashComparisonIsExact_sameSpellingBinds() throws Exception {
+        StubVerdictRegistry stub = new StubVerdictRegistry();
+        stub.setVerdictToReturn(newVerdictForHash(VerdictType.COMPLIANT, FAKE_HASH));
         assertFalse(PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH));
     }
 
     @Test
     public void verdictFromTheFutureIsRefused() throws Exception {
-        Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH) };
+        Uri[] urls = new Uri[]{ new Uri(new StringBuilder("urn:sha256:").append(FAKE_HASH).toString()) };
         long ts = System.currentTimeMillis() 
                 + PreferredProxyCodebaseProvider.VERDICT_MAX_FUTURE_SKEW_MS + 60_000L;
         StubVerdictRegistry stub = new StubVerdictRegistry();
@@ -783,7 +801,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
 
     @Test
     public void maxAgeUnsetAcceptsAnOldVerdict_andSetRefusesIt() throws Exception {
-        Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH) };
+        Uri[] urls = new Uri[]{ new Uri(new StringBuilder("urn:sha256:").append(FAKE_HASH).toString()) };
         long ts = System.currentTimeMillis() - 3L * 24 * 3600 * 1000; // 3 days old
         RegistryVerdict old = new RegistryVerdict(urls, VerdictType.COMPLIANT, ts, 
                 signVerdict(urls, VerdictType.COMPLIANT, ts, REGISTRY_KEYS.getPrivate()));
@@ -838,7 +856,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     private static RegistryVerdict newVerdict(VerdictType type)
             throws URISyntaxException {
         try {
-            Uri[] urls = new Uri[]{new Uri("urn:sha256:" + FAKE_HASH)};
+            Uri[] urls = new Uri[]{new Uri(new StringBuilder("urn:sha256:").append(FAKE_HASH).toString())};
             long ts = System.currentTimeMillis();
             byte[] sig = signVerdict(urls, type, ts, REGISTRY_KEYS.getPrivate());
             return new RegistryVerdict(urls, type, ts, sig);
@@ -1140,7 +1158,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         for (int i = 0; i < limit; i++) {
             // Use file:// to avoid any actual network activity; the check
             // fires before any URL is opened.
-            codebase[i] = new java.net.URL("file:///fake-jar-" + i + ".jar");
+            codebase[i] = new java.net.URL(new StringBuilder("file:///fake-jar-").append(i).append(".jar").toString());
         }
         try {
             PreferredProxyCodebaseProvider
@@ -1254,7 +1272,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     private static java.security.Principal makePrincipal(final String name) {
         return new java.security.Principal() {
             public String getName() { return name; }
-            public String toString() { return "TestPrincipal(" + name + ")"; }
+            public String toString() { return new StringBuilder("TestPrincipal(").append(name).append(")").toString(); }
             public boolean equals(Object o) {
                 if (!(o instanceof java.security.Principal)) return false;
                 return name.equals(((java.security.Principal) o).getName());
@@ -1466,8 +1484,9 @@ public class PreferredProxyCodebaseProviderVerdictTest {
      *
      * <p>The permit demand is routed through the installed
      * {@link SecurityManager}, so this test installs one that denies
-     * {@link INCONCLUSIVEPermit}.  With no SecurityManager installed the demand
-     * is a no-op; on a JVM where {@code setSecurityManager} is unsupported
+     * {@link INCONCLUSIVEPermit}.  With no SecurityManager installed strict mode
+     * refuses (CL-ATOMICDER-0017, see {@code VerdictPathFailClosedTest}); on a
+     * JVM where {@code setSecurityManager} is unsupported
      * without {@code -Djava.security.manager=allow} the test {@link Assume}-skips.
      */
     @Test
@@ -1711,7 +1730,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     private static RegistryVerdict newVerdictForHash(VerdictType type, String hash)
             throws URISyntaxException {
         try {
-            Uri[] urls = new Uri[]{new Uri("urn:sha256:" + hash)};
+            Uri[] urls = new Uri[]{new Uri(new StringBuilder("urn:sha256:").append(hash).toString())};
             long ts = System.currentTimeMillis();
             byte[] sig = signVerdict(urls, type, ts, REGISTRY_KEYS.getPrivate());
             return new RegistryVerdict(urls, type, ts, sig);

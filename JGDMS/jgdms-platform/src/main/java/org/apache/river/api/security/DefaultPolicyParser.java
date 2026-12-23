@@ -132,7 +132,8 @@ public class DefaultPolicyParser implements PolicyParser {
      */
     public Collection<PermissionGrant> parse(URL location, Properties system)
             throws Exception {
-	log(Level.FINER, "\nDefaultPolicyParser::parse policy: " + location + "\n");
+	log(Level.FINER, new StringBuilder("\nDefaultPolicyParser::parse policy: ").append(location)
+                .append('\n').toString());
         boolean resolve = PolicyUtils.canExpandProperties();
         Reader r = new BufferedReader(new InputStreamReader(
                 AccessController
@@ -358,8 +359,8 @@ public class DefaultPolicyParser implements PolicyParser {
             int colon = rawDigest.indexOf(':');
             if (colon < 1) {
                 throw new DefaultPolicyScanner.InvalidFormatException(
-                        "Invalid digest format (expected \"algorithm:hexValue\"): "
-                        + rawDigest);
+                        new StringBuilder("Invalid digest format (expected \"algorithm:hexValue\"): ")
+                                .append(rawDigest).toString());
             }
             String algorithm = rawDigest.substring(0, colon);
             String hexValue   = rawDigest.substring(colon + 1);
@@ -395,7 +396,7 @@ public class DefaultPolicyParser implements PolicyParser {
         int len = hex.length();
         if ((len & 1) != 0) {
             throw new DefaultPolicyScanner.InvalidFormatException(
-                    "Digest hex value must have even length: " + hex);
+                    new StringBuilder("Digest hex value must have even length: ").append(hex).toString());
         }
         byte[] result = new byte[len / 2];
         for (int i = 0; i < len; i += 2) {
@@ -403,7 +404,7 @@ public class DefaultPolicyParser implements PolicyParser {
             int lo = Character.digit(hex.charAt(i + 1), 16);
             if (hi < 0 || lo < 0) {
                 throw new DefaultPolicyScanner.InvalidFormatException(
-                        "Invalid hex character in digest value: " + hex);
+                        new StringBuilder("Invalid hex character in digest value: ").append(hex).toString());
             }
             result[i / 2] = (byte) ((hi << 4) | lo);
         }
@@ -485,7 +486,9 @@ public class DefaultPolicyParser implements PolicyParser {
         Certificate[] signers = (signer == null) ? null : resolveSigners(
                 ks, signer);
         try {
-            Class<?> klass = Class.forName(className);
+            // Not initialised here: a class that is refused below, as unsigned
+            // or as no Permission, has run none of its code.
+            Class<?> klass = Class.forName(className, false, DefaultPolicyParser.class.getClassLoader());
             if (PolicyUtils.matchSubset(signers, klass.getSigners())) {
                 return PolicyUtils.instantiatePermission(klass, name, actions);
             }

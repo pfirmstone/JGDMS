@@ -179,6 +179,13 @@ public final class Security {
     private static final ConcurrentMap<ClassLoader, Boolean> inconclusiveProxyLoaders =
         RC.concurrentMap(new ConcurrentHashMap(64), Ref.WEAK, Ref.STRONG, 60000L, 60000L);
     /**
+     * ClassLoaders whose codebase has been hashed and has a COMPLIANT verdict
+     * for every jar.  A loader absent from this map is unverified.
+     */
+    @SuppressWarnings("unchecked")
+    private static final ConcurrentMap<ClassLoader, Boolean> verifiedProxyLoaders =
+        RC.concurrentMap(new ConcurrentHashMap(64), Ref.WEAK, Ref.STRONG, 60000L, 60000L);
+    /**
      * Retained externally-voidable loader-scoped grants for INCONCLUSIVE proxy
      * loaders.
      */
@@ -465,7 +472,7 @@ public final class Security {
 	    return;
 	}
 	SecurityException e = new SecurityException(
-					    "object is not trusted: " + obj);
+					    new StringBuilder("object is not trusted: ").append(obj).toString());
 	if (getTrustLogger().isLoggable(Levels.FAILED)) {
 	    logThrow(getTrustLogger(), Levels.FAILED,
 		     Security.class.getName(), "verifyObjectTrust",
@@ -546,8 +553,8 @@ public final class Security {
 		}
 	    }
 	    SecurityException e =
-		new SecurityException("URL does not provide integrity: " +
-				      urls[i]);
+		new SecurityException(new StringBuilder("URL does not provide integrity: ").append(
+				      urls[i]).toString());
 	    if (getIntegrityLogger().isLoggable(Levels.FAILED)) {
 		logThrow(getIntegrityLogger(), Levels.FAILED,
 			 Security.class.getName(), "verifyCodebaseIntegrity",
@@ -994,7 +1001,7 @@ public final class Security {
     {
 	Policy policy = getPolicy();
 	if (!(policy instanceof DynamicPolicy)) {
-	    throw new UnsupportedOperationException("grants not supported by policy: " + policy);
+	    throw new UnsupportedOperationException(new StringBuilder("grants not supported by policy: ").append(policy).toString());
 	}
         if (shouldUseRetainedInconclusiveGrant(policy, cl, permissions)) {
             grantRetainedInconclusiveLoaderGrant(cl, principals, permissions);
@@ -1018,7 +1025,8 @@ public final class Security {
      * least the given principals.
      * <p>
      * The grant is never wider than the identities supplied.  If the policy
-     * does not support it, or the class loader's codebase verdict was
+     * does not support it, the class loader was not marked verified (see
+     * {@link #markVerifiedProxyClassLoader}), or its codebase verdict was
      * inconclusive, nothing is granted and an exception is thrown: do not fall
      * back to {@link #grant(Class, Principal[], Permission[])}, that grants to
      * the whole class loader.
@@ -1029,7 +1037,8 @@ public final class Security {
      * @param principals principals the domains must possess, or null
      * @param permissions the permissions to grant
      * @throws UnsupportedOperationException if the policy does not support it
-     * @throws IllegalStateException if the class loader was marked inconclusive
+     * @throws IllegalStateException if the class loader was marked inconclusive,
+     * or was not marked verified
      * @throws IllegalArgumentException if cl is null, codebase is null or
      * empty, or a code source has no digest (always the case on a JVM without
      * java.security.DigestCodeSource)
@@ -1044,12 +1053,17 @@ public final class Security {
         if (cl == null) throw new IllegalArgumentException("class cannot be null");
 	Policy policy = getPolicy();
 	if (!(policy instanceof DynamicPolicy)) {
-	    throw new UnsupportedOperationException("grants not supported by policy: " + policy);
+	    throw new UnsupportedOperationException(new StringBuilder("grants not supported by policy: ").append(policy).toString());
 	}
         ClassLoader loader = cl.getClassLoader();
         if (loader != null && inconclusiveProxyLoaders.containsKey(loader)) {
             // An inconclusive verdict is not verified code.
             throw new IllegalStateException("codebase verdict inconclusive");
+        }
+        if (loader == null || !verifiedProxyLoaders.containsKey(loader)) {
+            // Unmarked is unverified: a loader that no verdict check marked
+            // verified, or a class with no loader, is not verified code.
+            throw new IllegalStateException("class loader not verified");
         }
         ((DynamicPolicy) policy).grant(cl, codebase, principals, permissions);
 	if (getPolicyLogger().isLoggable(Level.FINER)) {
@@ -1070,6 +1084,28 @@ public final class Security {
     public static void markInconclusiveProxyClassLoader(ClassLoader loader) {
         if (loader == null) return;
         inconclusiveProxyLoaders.put(loader, Boolean.TRUE);
+    }
+
+    /**
+     * Marks a proxy ClassLoader as verified: every jar of its codebase was
+     * hashed and has a COMPLIANT verdict.  Only a loader so marked is "verified
+     * code" for {@link #grant(Class, CodeSource[], Principal[], Permission[])};
+     * a loader that no verdict check ever saw is unmarked, and unmarked means
+     * unverified (Fable F7).  The mark is held weakly, and a loader that is also
+     * marked inconclusive is still not verified.
+     *
+     * @param loader proxy ClassLoader to mark; {@code null} is ignored
+     * @throws SecurityException if a security manager is installed and the
+     *         caller lacks {@code RuntimePermission("markVerifiedProxyClassLoader")}
+     * @since 4.0.0
+     */
+    public static void markVerifiedProxyClassLoader(ClassLoader loader) {
+        SecurityManager sm = System.getSecurityManager();
+        if (sm != null) {
+            sm.checkPermission(new RuntimePermission("markVerifiedProxyClassLoader"));
+        }
+        if (loader == null) return;
+        verifiedProxyLoaders.put(loader, Boolean.TRUE);
     }
 
     /**

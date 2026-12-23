@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InvalidObjectException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -31,6 +32,7 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.api.security.AdvisoryPermissionParser;
 
 /**
  * Immutable, analysis report produced by a
@@ -55,15 +57,17 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
  * mapping.  In outline, as built:
  * <ul>
  *   <li>a blocking, cyclic or declared-blocking class initialiser, an
- *       {@link AtomicSerialVerdict} violation, or a
- *       {@link ConstrainableProxyVerdict#JAVA_SERIALIZATION} proxy
+ *       {@link AtomicSerialVerdict} violation, or any
+ *       {@link ConstrainableProxyVerdict} other than {@code COMPLIANT} or
+ *       {@code NA}
  *       → {@link VerdictType#NON_COMPLIANT};</li>
  *   <li>otherwise a {@link ClinitVerdict#NATIVE_OPACITY},
  *       {@link ClinitVerdict#BLOCKING_GUARDED} or
  *       {@link AtomicSerialVerdict#NOT_ANNOTATED} class, or a
- *       {@link java.net.SocketPermission} in {@code META-INF/PERMISSIONS.LIST}
+ *       request for network access, or an unreadable line, in
+ *       {@code META-INF/PERMISSIONS.LIST}
  *       → {@link VerdictType#INCONCLUSIVE};</li>
- *   <li>otherwise → {@link VerdictType#COMPLIANT}.</li>
+ *   <li>otherwise, every class on the allow-list → {@link VerdictType#COMPLIANT}.</li>
  * </ul>
  *
  * <p>Note: this report is submitted to the {@link VerdictRegistry} via
@@ -549,8 +553,11 @@ public final class JarAnalysisReport {
      *       the blocking path is only reachable when the caller holds the
      *       guarding permission; a policy that denies that permission prevents
      *       the block.</li>
-     *   <li>The JAR's {@code META-INF/PERMISSIONS.LIST} requests a raw network
-     *       connection ({@link java.net.SocketPermission})
+     *   <li>The JAR's {@code META-INF/PERMISSIONS.LIST} requests network access
+     *       of its own ({@link java.net.SocketPermission},
+     *       {@link java.net.URLPermission}, {@link java.security.AllPermission}
+     *       or {@code net.jini.security.GrantPermission}), or holds a line the
+     *       class loader cannot read
      *       → {@link VerdictType#INCONCLUSIVE} (unless a NON_COMPLIANT signal was
      *       already found).  All JGDMS remote communication goes through JERI,
      *       whose endpoint (platform code) holds the {@code SocketPermission}
@@ -562,11 +569,16 @@ public final class JarAnalysisReport {
      *       of malice (a <em>trusted</em> codebase may have a legitimate reason,
      *       e.g. an embedded-device integration), so it is not {@code NON_COMPLIANT};
      *       but it is not confirmed COMPLIANT either and needs a trust decision.</li>
-     *   <li>Otherwise → {@link VerdictType#COMPLIANT}.  This includes a class whose
-     *       {@link ConstrainableProxyVerdict} is {@code NON_CONSTRAINABLE},
+     *   <li>Otherwise → {@link VerdictType#COMPLIANT}, which every class must
+     *       earn: only {@link ClinitVerdict#CLEAN}, {@link AtomicSerialVerdict}
+     *       {@code COMPLIANT}/{@code NA} and {@link ConstrainableProxyVerdict}
+     *       {@code COMPLIANT}/{@code NA} are on the allow-list.  A
+     *       {@link ConstrainableProxyVerdict} of {@code NON_CONSTRAINABLE},
      *       {@code SETCONSTRAINTS_MISSING}, {@code CONSTRAINTS_NOT_APPLIED} or
-     *       {@code UNREADABLE}: those four are recorded but not yet aggregated
-     *       (commit 199a11f69).</li>
+     *       {@code UNREADABLE} is {@link VerdictType#NON_COMPLIANT}
+     *       (CL-ATOMICDER-0011; before that fix they were recorded but not
+     *       aggregated, commit 199a11f69), and so is a constant added to any of
+     *       the three enums later until it is placed on the list.</li>
      * </ol>
      *
      * @return the aggregate verdict; never {@code null}
@@ -574,29 +586,13 @@ public final class JarAnalysisReport {
     public VerdictType deriveVerdictType() {
         boolean inconclusive = false;
         for (ClassAnalysisResult r : results.values()) {
-            ClinitVerdict cv = r.getClinitVerdict();
-            if (cv == ClinitVerdict.BLOCKING
-                    || cv == ClinitVerdict.CYCLE
-                    || cv == ClinitVerdict.BLOCKING_DECLARED) {
+            VerdictType perClass = worse(
+                    worse(classify(r.getClinitVerdict()), classify(r.getAtomicVerdict())),
+                    classify(r.getConstrainableProxyVerdict()));
+            if (perClass == VerdictType.NON_COMPLIANT) {
                 return VerdictType.NON_COMPLIANT;
             }
-            AtomicSerialVerdict av = r.getAtomicVerdict();
-            if (av == AtomicSerialVerdict.MISSING_CONSTRUCTOR
-                    || av == AtomicSerialVerdict.VALIDATION_ORDER
-                    || av == AtomicSerialVerdict.MISSING_SERIAL_FORM
-                    || av == AtomicSerialVerdict.MISSING_SERIALIZE
-                    || av == AtomicSerialVerdict.UNTYPED_GET) {
-                return VerdictType.NON_COMPLIANT;
-            }
-            // A smart proxy that implements java.io.Serializable is an
-            // unvalidated deserialization path (readObject/default) with no
-            // legitimate use on the wire — dangerous outright.
-            if (r.getConstrainableProxyVerdict() == ConstrainableProxyVerdict.JAVA_SERIALIZATION) {
-                return VerdictType.NON_COMPLIANT;
-            }
-            if (cv == ClinitVerdict.NATIVE_OPACITY
-                    || cv == ClinitVerdict.BLOCKING_GUARDED
-                    || av == AtomicSerialVerdict.NOT_ANNOTATED) {
+            if (perClass == VerdictType.INCONCLUSIVE) {
                 inconclusive = true;
             }
         }
@@ -609,19 +605,200 @@ public final class JarAnalysisReport {
         return inconclusive ? VerdictType.INCONCLUSIVE : VerdictType.COMPLIANT;
     }
 
+    /** The more restrictive of two verdicts: NON_COMPLIANT, then INCONCLUSIVE, then COMPLIANT. */
+    private static VerdictType worse(VerdictType a, VerdictType b) {
+        if (a == VerdictType.NON_COMPLIANT || b == VerdictType.NON_COMPLIANT) {
+            return VerdictType.NON_COMPLIANT;
+        }
+        if (a == VerdictType.INCONCLUSIVE || b == VerdictType.INCONCLUSIVE) {
+            return VerdictType.INCONCLUSIVE;
+        }
+        return VerdictType.COMPLIANT;
+    }
+
     /**
-     * Returns {@code true} if any {@code META-INF/PERMISSIONS.LIST} line requests
-     * a {@link java.net.SocketPermission} — i.e. the JAR asks to open a raw
-     * network connection of its own.
+     * The allow-list for {@link ClinitVerdict}: only {@code CLEAN} is safe.  A
+     * constant not named here, including one added later, is NON_COMPLIANT
+     * (CL-ATOMICDER-0011: fail closed, not "COMPLIANT unless a blocker is found").
+     */
+    private static VerdictType classify(ClinitVerdict v) {
+        switch (v) {
+            case CLEAN:
+                return VerdictType.COMPLIANT;
+            case NATIVE_OPACITY:
+            case BLOCKING_GUARDED:
+                return VerdictType.INCONCLUSIVE;
+            default:
+                return VerdictType.NON_COMPLIANT;
+        }
+    }
+
+    /** The allow-list for {@link AtomicSerialVerdict}: {@code COMPLIANT} and {@code NA} only. */
+    private static VerdictType classify(AtomicSerialVerdict v) {
+        switch (v) {
+            case COMPLIANT:
+            case NA:
+                return VerdictType.COMPLIANT;
+            case NOT_ANNOTATED:
+                return VerdictType.INCONCLUSIVE;
+            default:
+                return VerdictType.NON_COMPLIANT;
+        }
+    }
+
+    /**
+     * The allow-list for {@link ConstrainableProxyVerdict}: {@code COMPLIANT}
+     * and {@code NA} only.  A proxy that is not constrainable, lacks
+     * {@code setConstraints}, drops the constraints, is plain Java
+     * serialization, or could not be read, can silently downgrade a client's
+     * constraints, so the jar is refused.
+     */
+    private static VerdictType classify(ConstrainableProxyVerdict v) {
+        switch (v) {
+            case COMPLIANT:
+            case NA:
+                return VerdictType.COMPLIANT;
+            default:
+                return VerdictType.NON_COMPLIANT;
+        }
+    }
+
+    /**
+     * The permission types whose grant lets a proxy reach the network by
+     * itself: a socket, an HTTP connection ({@code URLPermission}), everything,
+     * or the right to grant permissions, which includes granting itself one of
+     * the others.  All are final classes, so no subclass goes by another name.
+     */
+    private static final Set<String> NETWORK_PERMISSIONS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList(
+                    "java.net.SocketPermission",
+                    "java.net.URLPermission",
+                    "java.security.AllPermission",
+                    "net.jini.security.GrantPermission")));
+
+    /**
+     * Why one {@code META-INF/PERMISSIONS.LIST} line keeps its JAR from being
+     * {@link VerdictType#COMPLIANT}, or {@code null} if it does not.  The line
+     * is read with {@link AdvisoryPermissionParser}, the parser of the class
+     * loader that requests these permissions.  Before round 5 the two checks
+     * here and in the engine matched policy file syntax, which that parser does
+     * not read, so no list a loader could use ever matched (measured,
+     * 2026-12-23).
+     *
+     * <p>A line the parser cannot read is a reason: what it asks for is unknown,
+     * and the loader drops the rest of that list when it reaches it.
+     *
+     * @param line one line of the list, as the engine recorded it
+     * @return the reason, or {@code null}
+     */
+    public static String whyNotCompliant(String line) {
+        if (!AdvisoryPermissionParser.isPermissionLine(line)) {
+            return null;
+        }
+        final AdvisoryPermissionParser.Entry entry;
+        try {
+            entry = AdvisoryPermissionParser.parseEntry(line);
+        } catch (IllegalArgumentException unreadable) {
+            return "is not a permission the class loader can read";
+        }
+        return NETWORK_PERMISSIONS.contains(entry.getType())
+                ? "requests network access of its own" : null;
+    }
+
+    /**
+     * Whether any line of a {@code META-INF/PERMISSIONS.LIST} declares a
+     * permission, or {@code java.security.AllPermission}, which includes it.
+     *
+     * @param lines     the recorded lines of the list
+     * @param permEntry a permission class name, or {@code "className#value"} to
+     *                  require one value of it: an action of a
+     *                  {@code java.io.FilePermission}, otherwise the target name
+     *                  (a {@code *} wildcard that covers it counts)
+     * @return {@code true} if one does; a line that cannot be read declares
+     *         nothing here (see {@link #whyNotCompliant})
+     */
+    public static boolean declaresPermission(String[] lines, String permEntry) {
+        return !declaredAmong(lines, Collections.singleton(permEntry)).isEmpty();
+    }
+
+    /**
+     * Which of {@code permEntries} the lines of a
+     * {@code META-INF/PERMISSIONS.LIST} declare, each as
+     * {@link #declaresPermission} takes it.  The list is read once however
+     * many are asked for.
+     *
+     * @param lines       the recorded lines of the list
+     * @param permEntries the permissions asked for
+     * @return those the list declares
+     */
+    public static Set<String> declaredAmong(String[] lines, Collection<String> permEntries) {
+        List<AdvisoryPermissionParser.Entry> entries =
+                new ArrayList<AdvisoryPermissionParser.Entry>(lines.length);
+        for (String line : lines) {
+            if (!AdvisoryPermissionParser.isPermissionLine(line)) {
+                continue;
+            }
+            try {
+                entries.add(AdvisoryPermissionParser.parseEntry(line));
+            } catch (IllegalArgumentException unreadable) {
+                // declares nothing here
+            }
+        }
+        Set<String> declared = new HashSet<String>();
+        for (String permEntry : permEntries) {
+            if (declares(entries, permEntry)) {
+                declared.add(permEntry);
+            }
+        }
+        return declared;
+    }
+
+    private static boolean declares(List<AdvisoryPermissionParser.Entry> entries, String permEntry) {
+        int hash = permEntry.indexOf('#');
+        String type = hash < 0 ? permEntry : permEntry.substring(0, hash);
+        String value = hash < 0 ? null : permEntry.substring(hash + 1);
+        for (AdvisoryPermissionParser.Entry entry : entries) {
+            if ("java.security.AllPermission".equals(entry.getType())) {
+                return true;
+            }
+            if (type.equals(entry.getType())
+                    && (value == null || ("java.io.FilePermission".equals(type)
+                            ? hasAction(entry.getActions(), value)
+                            : covers(entry.getName(), value)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasAction(String actions, String wanted) {
+        if (actions == null) {
+            return false;
+        }
+        for (String action : actions.split(",")) {
+            if (wanted.equalsIgnoreCase(action.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** As {@code java.security.BasicPermission} matches names: exactly, or by a trailing wildcard. */
+    private static boolean covers(String name, String wanted) {
+        if (name == null) {
+            return false;
+        }
+        return name.equals(wanted) || "*".equals(name)
+                || (name.endsWith(".*") && wanted.startsWith(name.substring(0, name.length() - 1)));
+    }
+
+    /**
+     * Returns {@code true} if any {@code META-INF/PERMISSIONS.LIST} line asks
+     * for network access of the JAR's own, or cannot be read.
      */
     private boolean requestsRawNetworkConnection() {
-        final String prefix = "permission java.net.SocketPermission";
         for (String line : declaredPermissions) {
-            if (line.startsWith(prefix)) {
-                if (line.length() == prefix.length()) return true;
-                char c = line.charAt(prefix.length());
-                if (c == ' ' || c == '\t' || c == '"' || c == ';') return true;
-            }
+            if (whyNotCompliant(line) != null) return true;
         }
         return false;
     }

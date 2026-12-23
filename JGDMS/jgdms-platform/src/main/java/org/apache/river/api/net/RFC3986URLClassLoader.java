@@ -37,7 +37,6 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
-import java.net.URLDecoder;
 import java.net.URLStreamHandlerFactory;
 import java.nio.ByteBuffer;
 import java.security.AccessControlContext;
@@ -58,7 +57,9 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
@@ -168,6 +169,35 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         DIRTY_CHAI_DEFINE_BUFFER = defBuffer;
     }
     
+    /**
+     * Why an element of the search path could not be opened, or {@code null}
+     * while every element tried so far either opened or is not there.  The
+     * element is not tried again (nor is a jar in the file system that an index
+     * names, see {@link #failedJars}), so from then on a class it holds cannot
+     * be told from a class that does not exist, except by this cause.  An
+     * element whose opening was refused or failed in another way is remembered
+     * here too, and so is a jar whose {@code Class-Path} or index could not be
+     * read: the jars it names are not searched.
+     * <p>
+     * The cause stays when a jar fetched over the network opens at a later
+     * try.  There is one field for every element, the last failure in it, so
+     * clearing it could lose the cause of another element that is still unread.
+     */
+    private volatile IOException unopenedElement;
+
+    /**
+     * The jars whose opening failed, as the search path or an index names
+     * them; a jar that is simply not there is not listed.  A jar of the search
+     * path leaves the search list when it is first tried, so it is never tried
+     * again; a jar in the file system that an index names is looked up here for
+     * the same effect.  One fetched over the network is tried again although it
+     * is listed: a server error may pass, and must not hide the jar for the
+     * life of the loader.  {@link #unopenedElement} is set before a jar is
+     * added, so a lookup that skips it has its cause to give.
+     */
+    private final Set<String> failedJars =
+            Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
     private final List<URL> originalUrls; // Copy on Write
 
     private final List<URL> searchList; // Synchronized
@@ -238,14 +268,19 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         //private URLClassLoader host;
 
 
-        static IndexFile readIndexFile(JarFile jf, JarEntry indexEntry, URL url) {
+        /**
+         * @return the index, or {@code null} if the entry names no jar
+         * @throws IOException if the entry cannot be read or names something
+         *         that is no URL: the jars it sends packages to are then unknown
+         */
+        static IndexFile readIndexFile(JarFile jf, JarEntry indexEntry, URL url) throws IOException {
             BufferedReader in = null;
             InputStream is = null;
             try {
                 // Add mappings from resource to jar file
                 String parentURLString = getParentURL(url).toExternalForm();
-                String prefix = "jar:" //$NON-NLS-1$
-                        + parentURLString + "/"; //$NON-NLS-1$
+                String prefix = new StringBuilder("jar:") //$NON-NLS-1$
+                        .append(parentURLString).append("/").toString(); //$NON-NLS-1$
                 is = jf.getInputStream(indexEntry);
                 in = new BufferedReader(new InputStreamReader(is, "UTF8"));
                 HashMap<String, List<URL>> pre_map = new HashMap<String, List<URL>>();
@@ -258,7 +293,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     if (line == null) {
                         break;
                     }
-                    URL jar = new URL(prefix + line + "!/"); //$NON-NLS-1$
+                    URL jar = new URL(new StringBuilder().append(prefix).append(line).append("!/").toString()); //$NON-NLS-1$
                     while (true) {
                         line = in.readLine();
                         if (line == null) {
@@ -280,12 +315,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 if (!pre_map.isEmpty()) {
                     return new IndexFile(pre_map);
                 }
-            } catch (MalformedURLException e) {
-                // Ignore this jar's index
-            } catch (IOException e) {
-                // Ignore this jar's index
-            }
-            finally {
+            } finally {
                 if (in != null) {
                     try {
                         in.close();
@@ -308,7 +338,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             String parentFile = new File(file).getParent();
             parentFile = parentFile.replace(File.separatorChar, '/');
             if (parentFile.charAt(0) != '/') {
-                parentFile = "/" + parentFile; //$NON-NLS-1$
+                parentFile = new StringBuilder("/").append(parentFile).toString(); //$NON-NLS-1$
             }
             URL parentURL = new URL(fileURL.getProtocol(), fileURL
                     .getHost(), fileURL.getPort(), parentFile);
@@ -359,6 +389,9 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     InputStream is = resURL.openStream();
                     return createClass(is, packageName, origName);
                 } catch (IOException e) {
+                    if (!meansNotThere(e)) {
+                        throw new UnreadableClassException(e);
+                    }
                 }
             }
             return null;
@@ -373,7 +406,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 clBuf = getBytes(is);
             } catch (IOException e) {
-                return null;
+                throw new UnreadableClassException(e);
             } finally {
                 try {
                     is.close();
@@ -438,8 +471,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
 
         URL targetURL(URL base, String name) {
             try {
-                String file = base.getFile() + URIEncoderDecoder.quoteIllegal(name,
-                        "/@" + Uri.someLegal);
+                String file = new StringBuilder().append(base.getFile()).append(URIEncoderDecoder.quoteIllegal(name,
+                        new StringBuilder("/@").append(Uri.someLegal).toString())).toString();
 
                 return new URL(base.getProtocol(), base.getHost(), base.getPort(),
                         file, null);
@@ -467,7 +500,15 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             this.jf = jf;
             this.prefixName = prefixName;
             final JarEntry je = jf.getJarEntry("META-INF/INDEX.LIST"); //$NON-NLS-1$
-            this.index = (je == null ? null : IndexFile.readIndexFile(jf, je, url));
+            IndexFile read = null;
+            if (je != null && loader.followsEmbeddedJarReferences()) {
+                try {
+                    read = IndexFile.readIndexFile(jf, je, url);
+                } catch (IOException e) {
+                    loader.referencesUnread(url, e);
+                }
+            }
+            this.index = read;
         }
 
         public URLJarHandler(URL url, URL jarURL, JarFile jf, String prefixName, IndexFile index, RFC3986URLClassLoader loader) {
@@ -511,9 +552,18 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
 
         @Override
         Class<?> findClass(String packageName, String name, String origName) {
-            String entryName = prefixName + name;
+            String entryName = new StringBuilder(prefixName.length() + name.length()).append(prefixName).append(name).toString();
             JarEntry entry = jf.getJarEntry(entryName);
-            if (entry != null) {
+            // Only the entry of exactly this name is the class.  getJarEntry
+            // also answers "p/C.class" with a directory entry "p/C.class/" when
+            // the jar has no entry of the exact name, and that entry's stream
+            // gives whatever data it holds.  A class file stored there was
+            // defined, although a reader that takes the names ending in
+            // ".class" for the jar's classes (the bytecode analysis behind a
+            // codebase verdict) never saw it (Fable review 2026-12-23; measured,
+            // CodebaseVerificationResolveTest in jgdms-pref-class-loader).
+            UnreadableClassException unread = null;
+            if (entry != null && entryName.equals(entry.getName())) {
                 /**
                  * Avoid recursive load class, especially the class
                  * is an implementation class of security provider
@@ -523,6 +573,9 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     Manifest manifest = jf.getManifest();
                     return createClass(entry, manifest, packageName, origName);
                 } catch (IOException e) {
+                    // The jar has the class and it could not be read: the
+                    // index is still tried, then the failure is reported.
+                    unread = new UnreadableClassException(e);
                 }
             }
             if (index != null) {
@@ -540,25 +593,34 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     for (URL u : urls) {
                         URLHandler h = getSubHandler(u);
                         if (h != null) {
-                            Class<?> res = h.findClass(packageName, name, origName);
-                            if (res != null) {
-                                return res;
+                            try {
+                                Class<?> res = h.findClass(packageName, name, origName);
+                                if (res != null) {
+                                    return res;
+                                }
+                            } catch (UnreadableClassException e) {
+                                // A later jar of the index may still have the class.
+                                if (unread == null) {
+                                    unread = e;
+                                }
                             }
                         }
                     }
                 }
             }
+            if (unread != null) {
+                throw unread;
+            }
             return null;
         }
 
-        private Class<?> createClass(JarEntry entry, Manifest manifest, String packageName, String origName) {
+        private Class<?> createClass(JarEntry entry, Manifest manifest, String packageName, String origName)
+                throws IOException {
             InputStream is = null;
             byte[] clBuf;
             try {
                 is = jf.getInputStream(entry);
                 clBuf = getBytes(is);
-            } catch (IOException e) {
-                return null;
             } finally {
                 if (is != null) {
                     try {
@@ -581,7 +643,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 } else {
                     boolean exception = packageObj.isSealed();
                     if (manifest != null) {
-                        if (loader.isSealed(manifest, packageName + "/")) {
+                        if (loader.isSealed(manifest, new StringBuilder().append(packageName).append("/").toString())) {
                             exception = !packageObj
                                     .isSealed(codeSourceUrl);
                         }
@@ -600,7 +662,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         }
 
         URL findResourceInOwn(String name) {
-            String entryName = prefixName + name;
+            String entryName = new StringBuilder(prefixName.length() + name.length()).append(prefixName).append(name).toString();
             if (jf.getEntry(entryName) != null) {
                 return targetURL(url, name);
             }
@@ -643,12 +705,19 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 key = Uri.urlToUri(url);
             } catch (URISyntaxException ex) {
-                logger.log(Level.WARNING, "Unable to create Uri from URL" + url.toString(), ex);
+                logger.log(Level.WARNING, new StringBuilder("Unable to create Uri from URL").append(url.toString()).toString(), ex);
             }
             synchronized (subHandlers){
                 URLHandler sub = subHandlers.get(key);
                 if (sub != null) {
                     return sub;
+                }
+                // A jar in the file system whose opening failed is not tried
+                // again (see failedJars).  url is a jar: URL, so its file part
+                // is the URL of the jar, scheme first.
+                if (url.getFile().startsWith("file:") //$NON-NLS-1$
+                        && loader.failedJars.contains(url.toExternalForm())) {
+                    return null;
                 }
                 String protocol = url.getProtocol();
                 if (protocol.equals("jar")) { //$NON-NLS-1$
@@ -679,17 +748,18 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 sepIdx += 2;
                 prfixName = file.substring(sepIdx);
             }
+            URL jarURL = null;
             try {
-                URL jarURL = ((JarURLConnection) url
+                jarURL = ((JarURLConnection) url
                         .openConnection()).getJarFileURL();
-                JarURLConnection juc = (JarURLConnection) new URL(
-                        "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                        jarURL.toExternalForm() + "!/").openConnection(); //$NON-NLS-1$
-                JarFile jfile = juc.getJarFile();
+                JarFile jfile = loader.openJarFile(jarURL);
                 URLJarHandler jarH = new URLJarHandler(url, jarURL, jfile, prfixName, loader);
                 // TODO : to think what we should do with indexes & manifest.class file here
                 return jarH;
             } catch (IOException e) {
+                loader.couldNotOpen(url, jarURL, e);
+            } catch (RuntimeException e) {
+                throw loader.failedToOpen(url, e);
             }
             return null;
         }
@@ -741,11 +811,24 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             prefix = buf.toString();
         }
 
+        /**
+         * The directory as a file name: the {@code %XX} escapes of the URL
+         * decoded and a {@code +} kept, as {@link #isFileThatIsThere} reads a
+         * jar's.  {@code java.net.URLDecoder}, for form data, turns it into a
+         * space, so a directory with a {@code +} in its path gave nothing.
+         *
+         * @throws IllegalArgumentException if a {@code %} starts no escape
+         */
+        private String directory() throws UnsupportedEncodingException {
+            return URIEncoderDecoder.decode(prefix);
+        }
+
         @Override
         Class<?> findClass(String packageName, String name, String origName) {
-            String filename = prefix + name;
+            String filename;
             try {
-                filename = URLDecoder.decode(filename, "UTF-8"); //$NON-NLS-1$
+                // the class name is no part of the URL and is not decoded
+                filename = new StringBuilder(directory()).append(name).toString();
             } catch (IllegalArgumentException e) {
                 return null;
             } catch (UnsupportedEncodingException e) {
@@ -759,6 +842,10 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                     is = new FileInputStream(file);
                     return createClass(is, packageName, origName);
                 } catch (FileNotFoundException e) {
+                    // A file that is there and will not open is not an absent class.
+                    if (file.isFile()) {
+                        throw new UnreadableClassException(e);
+                    }
                 } finally {
 		    try {
 			if (is != null) is.close();
@@ -784,7 +871,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             }
 
             try {
-                filename = URLDecoder.decode(prefix, "UTF-8") + name; //$NON-NLS-1$
+                filename = new StringBuilder(directory()).append(name).toString();
 
                 if (new File(filename).exists()) {
                     return targetURL(url, name);
@@ -1260,17 +1347,50 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
     @Override
     protected Class<?> findClass(final String clsName)
             throws ClassNotFoundException {
-        Class<?> cls = AccessController.doPrivileged(
-                new PrivilegedAction<Class<?>>() {
-                    @Override
-                    public Class<?> run() {
-                        return findClassImpl(clsName);
-                    }
-                }, creationContext);
+        Class<?> cls;
+        try {
+            cls = AccessController.doPrivileged(
+                    new PrivilegedAction<Class<?>>() {
+                        @Override
+                        public Class<?> run() {
+                            return findClassImpl(clsName);
+                        }
+                    }, creationContext);
+        } catch (UnreadableClassException unread) {
+            // A jar of the search path HAS the class and reading it failed.
+            // That is reported with the IOException as the cause, as
+            // java.net.URLClassLoader reports it.  It used to be a bare
+            // ClassNotFoundException, which a caller cannot tell from "there
+            // is no such class": the bytecode analysis engine, whose loader
+            // this is under the service starter, took a Serializable super
+            // type it could not read for an absent one and answered NA (Fable
+            // review 2026-12-23; measured, SupertypeResolutionTest in
+            // bytecode-analysis-engine-service).
+            throw new ClassNotFoundException(clsName, unread.getCause());
+        }
         if (cls != null) {
             return cls;
         }
+        // As java.net.URLClassLoader this is a ClassNotFoundException; the cause
+        // says that an element of the path was not searched (see unopenedElement).
+        IOException unopened = unopenedElement;
+        if (unopened != null) {
+            throw new ClassNotFoundException(clsName, unopened);
+        }
         throw new ClassNotFoundException(clsName);
+    }
+
+    /**
+     * A jar of the search path has the class file and could not read it.
+     * Carries the {@code IOException} from the handler to {@link #findClass},
+     * past the handlers that are still asked for the class.
+     */
+    private static final class UnreadableClassException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        UnreadableClassException(IOException cause) {
+            super(cause);
+        }
     }
 
     /**
@@ -1297,11 +1417,11 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         }
         if (factory == null) {
             return new URL("jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                    -1, url.toString() + "!/"); //$NON-NLS-1$
+                    -1, new StringBuilder().append(url.toString()).append("!/").toString()); //$NON-NLS-1$
         }
         // use jar protocol as the stream handler protocol
         return new URL("jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                -1, url.toString() + "!/", //$NON-NLS-1$
+                -1, new StringBuilder().append(url.toString()).append("!/").toString(), //$NON-NLS-1$
                 factory.createURLStreamHandler("jar"));//$NON-NLS-1$
     }
 
@@ -1385,7 +1505,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             try {
                 candidateKey = Uri.urlToUri(nextCandidate);
             } catch (URISyntaxException ex) {
-                logger.log(Level.WARNING, "Unable to parse URL" + nextCandidate.toString(), ex);
+                logger.log(Level.WARNING, new StringBuilder("Unable to parse URL").append(nextCandidate.toString()).toString(), ex);
             }
             if (!handlerMap.containsKey(candidateKey)) {
                 URLHandler result;
@@ -1414,6 +1534,40 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
         return new URLFileHandler(url, this);
     }
 
+    /**
+     * Opens the jar that {@code jarFileURL} names, for the handler that serves
+     * its classes and resources.  The default fetches it through the JDK's
+     * {@code jar:} URL connection, which downloads it on its own, apart from any
+     * earlier read of the same URL.  A subclass that has already verified the
+     * bytes of a jar overrides this to open exactly those bytes, so that what is
+     * loaded is what was verified (CL-ATOMICDER-0015).
+     *
+     * @param jarFileURL the URL of the jar file itself, without the
+     *        {@code jar:} prefix or the {@code !/} suffix
+     * @return the opened jar, never {@code null}
+     * @throws IOException if the jar cannot be opened
+     */
+    protected JarFile openJarFile(URL jarFileURL) throws IOException {
+        JarURLConnection juc = (JarURLConnection) new URL(
+                "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
+                new StringBuilder().append(jarFileURL.toExternalForm()).append("!/").toString()).openConnection(); //$NON-NLS-1$
+        return juc.getJarFile();
+    }
+
+    /**
+     * Whether this loader adds to its search path the jars that a loaded jar
+     * names itself: through the {@code Class-Path} manifest attribute and the
+     * {@code META-INF/INDEX.LIST} entry.  The default is {@code true}.  A
+     * loader whose search path was verified up front returns {@code false}: a
+     * jar named only by another jar's manifest has no verdict
+     * (CL-ATOMICDER-0013).
+     *
+     * @return {@code true} to follow the references
+     */
+    protected boolean followsEmbeddedJarReferences() {
+        return true;
+    }
+
     private URLHandler createURLJarHandler(URL url) {
         String prefixName;
         String file = url.getFile();
@@ -1428,16 +1582,14 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             sepIdx += 2;
             prefixName = file.substring(sepIdx);
         }
+        URL jarURL = null;
         try {
-            URL jarURL = ((JarURLConnection) url
+            jarURL = ((JarURLConnection) url
                     .openConnection()).getJarFileURL();
-            JarURLConnection juc = (JarURLConnection) new URL(
-                    "jar", "", //$NON-NLS-1$ //$NON-NLS-2$
-                    jarURL.toExternalForm() + "!/").openConnection(); //$NON-NLS-1$
-            JarFile jf = juc.getJarFile();
+            JarFile jf = openJarFile(jarURL);
             URLJarHandler jarH = new URLJarHandler(url, jarURL, jf, prefixName, this);
 
-            if (jarH.getIndex() == null) {
+            if (jarH.getIndex() == null && followsEmbeddedJarReferences()) {
                 try {
                     Manifest manifest = jf.getManifest();
                     if (manifest != null) {
@@ -1448,12 +1600,111 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                         }
                     }
                 } catch (IOException e) {
+                    referencesUnread(url, e);
                 }
             }
             return jarH;
         } catch (IOException e) {
+            couldNotOpen(url, jarURL, e);
+        } catch (RuntimeException e) {
+            throw failedToOpen(url, e);
         }
         return null;
+    }
+
+    /**
+     * Remembers why a jar of the search path, or one an index names, could not
+     * be opened, unless it is simply not there.  One warning for each jar.
+     * <p>
+     * A jar that is not there is not remembered: it stays an ordinary absence.
+     * A jar of the search path has left the search list by now and is not
+     * asked for again; one that an index names is tried again at the next
+     * lookup, so a jar that appears later is still found.  So is a jar an index
+     * names that failed to open and is fetched over the network.
+     */
+    private void couldNotOpen(URL url, URL jarURL, IOException e) {
+        // Java throws FileNotFoundException for a file that is there and will
+        // not open (held by another process, no permission), so for a jar in
+        // the file system the file itself is asked (Opus review 2026-12-23;
+        // measured on Windows, RFC3986URLClassLoaderLookupTest).
+        if (!meansNotThere(e) || isFileThatIsThere(jarURL)) {
+            unopenedElement = e;
+            if (failedJars.add(url.toExternalForm())) {
+                logger.log(Level.WARNING,
+                        "A jar of the search path cannot be opened: {0}: {1}",
+                        new Object[]{url, e});
+            }
+        }
+    }
+
+    /**
+     * Remembers that the jars a jar of the search path names, in its
+     * {@code Class-Path} or its index, are unknown because that could not be
+     * read.  They are not searched.  The loader used to go on as if the jar
+     * named none, so a class one of them holds read as a class that does not
+     * exist (Fable review round 6, 2026-12-23; measured,
+     * RFC3986URLClassLoaderLookupTest).  Where it is the index, the jar's own
+     * classes are still served; a manifest that cannot be read fails each of
+     * them too, because it is read to define every class of the jar.
+     */
+    private void referencesUnread(URL url, IOException e) {
+        logger.log(Level.WARNING,
+                "The jars that a jar of the search path names cannot be read and are not searched: {0}: {1}",
+                new Object[]{url, e});
+        unopenedElement = e;
+    }
+
+    /**
+     * Remembers that opening a jar of the search path ended in a
+     * {@code RuntimeException}, a {@code SecurityException} when the loader
+     * may not read the file, and returns it to be thrown on.  The lookup that
+     * met it is given it, as before.  The jar has left the search list by
+     * then, so the lookups after it found nothing in it and said nothing: a
+     * class it holds read as a class that does not exist (Fable review round 6,
+     * 2026-12-23; measured, RFC3986URLClassLoaderLookupTest).
+     */
+    private RuntimeException failedToOpen(URL url, RuntimeException e) {
+        unopenedElement = new IOException(new StringBuilder("A jar of the search path could not be opened: ")
+                .append(url).toString(), e);
+        if (failedJars.add(url.toExternalForm())) {
+            logger.log(Level.WARNING, "Opening a jar of the search path failed: {0}: {1}", new Object[]{url, e});
+        }
+        return e;
+    }
+
+    /**
+     * A search path may name jars and files that do not exist; that is an
+     * ordinary absence.  Any other failure leaves it unknown what is there.
+     */
+    private static boolean meansNotThere(IOException e) {
+        return e instanceof FileNotFoundException || e instanceof java.nio.file.NoSuchFileException;
+    }
+
+    /**
+     * Whether {@code jarURL} is a {@code file:} URL of a file that exists.  The
+     * name is read as the JDK's {@code jar:} handler reads it: {@code %XX}
+     * escapes are decoded and a {@code +} stays a {@code +}; a host other than
+     * the local one makes it a UNC name.
+     *
+     * @param jarURL the URL of a jar, or {@code null}
+     */
+    static boolean isFileThatIsThere(URL jarURL) {
+        if (jarURL == null || !"file".equalsIgnoreCase(jarURL.getProtocol())) { //$NON-NLS-1$
+            return false;
+        }
+        String path = jarURL.getFile();
+        try {
+            path = URIEncoderDecoder.decode(path);
+        } catch (UnsupportedEncodingException e) {
+            // UTF-8 is always supported
+        } catch (IllegalArgumentException notAnEscape) {
+            // a '%' that starts no escape: the name as it is written
+        }
+        String host = jarURL.getHost();
+        if (host != null && !host.isEmpty() && !"localhost".equalsIgnoreCase(host) && !"~".equals(host)) { //$NON-NLS-1$ //$NON-NLS-2$
+            path = new StringBuilder("//").append(host).append(path).toString(); //$NON-NLS-1$
+        }
+        return new File(path).isFile();
     }
 
     /**
@@ -1475,7 +1726,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
     protected Package definePackage(String packageName, Manifest manifest,
                                     URL url) throws IllegalArgumentException {
         Attributes mainAttributes = manifest.getMainAttributes();
-        String dirName = packageName.replace('.', '/') + "/"; //$NON-NLS-1$
+        String dirName = new StringBuilder().append(packageName.replace('.', '/')).append("/").toString(); //$NON-NLS-1$
         Attributes packageAttributes = manifest.getAttributes(dirName);
         boolean noEntry = false;
         if (packageAttributes == null) {
@@ -1599,16 +1850,27 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             packageName = classFileName.substring(0, lastSlash);
         }
         // Query our URLHandlers for the class.
+        UnreadableClassException unread = null;
         int n = 0;
         while (true) {
             URLHandler handler = getHandler(n++);
             if (handler == null) {
                 break;
             }
-            Class<?> res = handler.findClass(packageName, classFileName, className);
-            if (res != null) {
-                return res;
+            try {
+                Class<?> res = handler.findClass(packageName, classFileName, className);
+                if (res != null) {
+                    return res;
+                }
+            } catch (UnreadableClassException e) {
+                // Another element of the search path may still have the class.
+                if (unread == null) {
+                    unread = e;
+                }
             }
+        }
+        if (unread != null) {
+            throw unread;
         }
         return null;
 

@@ -37,6 +37,57 @@ public final class AdvisoryPermissionParser {
      * @return 
      */
     public static Permission parse(String encodedPermission, ClassLoader loader) {
+	Entry entry = parseEntry(encodedPermission);
+	try {
+	    // Can't call LoadClass.forName from ext loader,
+	    // ext loader used to enable package access to PolicyUtils
+	    //
+	    // The type is chosen by whoever wrote the line, which for a
+	    // codebase's PERMISSIONS.LIST is the codebase.  It is loaded without
+	    // being initialised, and nothing of it runs unless it is a
+	    // Permission.  Until 2026-12-23 any class the loader has was
+	    // initialised and its public (String, String), (String) or ()
+	    // constructor was run with the line's arguments, in the privileged
+	    // scope of the class loader that read the list; the cast to
+	    // Permission failed only afterwards (Fable review round 5; measured,
+	    // AdvisoryPermissionParserTest and CodebaseVerificationResolveTest).
+	    // A jar whose list names such a class is COMPLIANT to the bytecode
+	    // analysis, which reads the type only as a name.
+	    Class<?> klass = Class.forName(entry.getType(), false, loader);
+	    if (Permission.class.isAssignableFrom(klass)) {
+		return PolicyUtils.instantiatePermission(klass, entry.getName(), entry.getActions());
+	    }
+	} catch (Exception e) {
+	    // not there, or it cannot be constructed: unresolved, as below
+	}
+	return new UnresolvedPermission(entry.getType(), entry.getName(), entry.getActions(), null);
+    }
+
+    /**
+     * Whether a line of a {@code PERMISSIONS.LIST} is one to be parsed: not
+     * blank, and not a comment ({@code #} or {@code //}).  The class loader and
+     * the bytecode analysis both ask here, so that neither takes for a comment a
+     * line the other acts on.
+     *
+     * @param line one line of the list
+     * @return {@code true} if the line should be parsed
+     */
+    public static boolean isPermissionLine(String line) {
+	String trim = line.trim();
+	return !(trim.isEmpty() || trim.startsWith("#") || trim.startsWith("//"));
+    }
+
+    /**
+     * The type, name and actions an encoded permission declares.  No class is
+     * loaded, so this can be asked of a list from a jar that is not trusted.
+     * {@link #parse} reads the line through this method: what it cannot read,
+     * {@code parse} cannot read either.
+     *
+     * @param encodedPermission one line in the form {@code (type "name" "actions")}
+     * @return the parts of the line
+     * @throws IllegalArgumentException if the line is not in that form
+     */
+    public static Entry parseEntry(String encodedPermission) {
 	if (encodedPermission == null) {
 	    throw new NullPointerException("missing encoded permission");
 	}
@@ -139,13 +190,35 @@ public final class AdvisoryPermissionParser {
 	} catch (ArrayIndexOutOfBoundsException e) {
 	    throw new IllegalArgumentException("parsing terminated abruptly");
 	}
-	try {
-	    // Can't call LoadClass.forName from ext loader,
-	    // ext loader used to enable package access to PolicyUtils
-	    Class<?> klass = Class.forName(parsedType, true, loader);
-	    return PolicyUtils.instantiatePermission(klass, parsedName, parsedActions);
-	} catch (Exception e) {
-	    return new UnresolvedPermission(parsedType, parsedName, parsedActions, null);
+	return new Entry(parsedType, parsedName, parsedActions);
+    }
+
+    /** The parts of one encoded permission, as {@link #parseEntry} reads them. */
+    public static final class Entry {
+
+	private final String type;
+	private final String name;
+	private final String actions;
+
+	Entry(String type, String name, String actions) {
+	    this.type = type;
+	    this.name = name;
+	    this.actions = actions;
+	}
+
+	/** @return the class name of the permission, never {@code null} */
+	public String getType() {
+	    return type;
+	}
+
+	/** @return the target name, or {@code null} if the line has none */
+	public String getName() {
+	    return name;
+	}
+
+	/** @return the actions, or {@code null} if the line has none */
+	public String getActions() {
+	    return actions;
 	}
     }
     

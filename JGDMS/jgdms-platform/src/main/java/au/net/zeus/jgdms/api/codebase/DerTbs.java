@@ -18,6 +18,10 @@
 package au.net.zeus.jgdms.api.codebase;
 
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -66,12 +70,33 @@ final class DerTbs {
      * Encodes a Java string as a {@code UTF8String}.  The content is the UTF-8
      * bytes; the empty string is valid (zero-length content).
      *
+     * <p>A string that is not well-formed UTF-16 (an unpaired or reversed
+     * surrogate) is refused.  {@code String.getBytes(UTF_8)} would encode each
+     * such surrogate as {@code '?'}, so two different strings would sign to
+     * the same bytes (CL-ATOMICDER-0026).  The strict encoder below is the JDK's
+     * own, not a copy of {@code au.net.zeus.jgdms.der.DerUtf8.encode}: that
+     * class sits in {@code jgdms-der}, which depends on this module, so this
+     * module cannot call it.
+     *
      * @param value the string (must not be {@code null})
      * @return the DER TLV encoding
+     * @throws IllegalArgumentException if {@code value} has no UTF-8 encoding
      */
     static byte[] utf8(String value) {
         if (value == null) throw new NullPointerException("value");
-        return tlv(TAG_UTF8STRING, value.getBytes(StandardCharsets.UTF_8));
+        ByteBuffer encoded;
+        try {
+            encoded = StandardCharsets.UTF_8.newEncoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .encode(CharBuffer.wrap(value));
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException(
+                    "UTF8String: value has an unpaired surrogate and no UTF-8 encoding", e);
+        }
+        byte[] content = new byte[encoded.remaining()];
+        encoded.get(content);
+        return tlv(TAG_UTF8STRING, content);
     }
 
     /**
@@ -142,7 +167,8 @@ final class DerTbs {
      */
     private static byte[] encodeLength(int length) {
         if (length < 0) {
-            throw new IllegalArgumentException("length must be >= 0, got " + length);
+            throw new IllegalArgumentException(new StringBuilder()
+                    .append("length must be >= 0, got ").append(length).toString());
         }
         if (length <= 127) {
             return new byte[]{ (byte) length };

@@ -398,7 +398,7 @@ import org.apache.river.api.net.Uri;
                 } catch (Exception e) {
                     if ( e instanceof SecurityException ) throw (SecurityException) e;
                     // TODO: log error
-                    System.err.println("Error detecting system policy location: "+e);
+                    System.err.println(new StringBuilder("Error detecting system policy location: ").append(e));
                 }
             }
         }
@@ -421,7 +421,7 @@ import org.apache.river.api.net.Uri;
                 catch (Exception e) {
                     if ( e instanceof SecurityException ) throw (SecurityException) e;
                     // TODO: log error
-                    System.err.println("Error detecting security policy location: "+e);
+                    System.err.println(new StringBuilder("Error detecting security policy location: ").append(e));
                 }
             }
         }
@@ -448,7 +448,9 @@ import org.apache.river.api.net.Uri;
      * @param targetName name of expected Permission instance
      * @param targetActions actions of expected Permission instance
      * @return a new Permission instance
-     * @throws IllegalArgumentException if no suitable constructor found
+     * @throws IllegalArgumentException if {@code targetType} is not a
+     *         {@code Permission}, in which case none of its code is run, or if
+     *         no suitable constructor is found
      * @throws InstantiationException any exception thrown by Constructor.newInstance()
      */
     public static Permission instantiatePermission(Class<?> targetType,
@@ -456,6 +458,14 @@ import org.apache.river.api.net.Uri;
             throws InstantiationException, IllegalAccessException, 
             IllegalArgumentException, InvocationTargetException 
     {
+        // Before any constructor is run: the cast below came after it, so a
+        // class that is not a Permission had its constructor run with a name
+        // and actions taken from a policy file or a codebase's
+        // PERMISSIONS.LIST (Fable review round 5, 2026-12-23).
+        if (!Permission.class.isAssignableFrom(targetType)) {
+            throw new IllegalArgumentException(
+                    Messages.getString("security.1AA", targetType));//$NON-NLS-1$
+        }
 
         // let's guess the best order for trying constructors
         Class[][] argTypes;

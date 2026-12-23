@@ -46,8 +46,8 @@ import au.net.zeus.jgdms.api.codebase.ClinitVerdict;
  *   <li><strong>Index phase</strong> — {@link #indexClass} is called for every
  *       {@code .class} entry in the JAR.  It populates the shared call-graph
  *       map: for <em>each defined method</em> of each class, the set of
- *       {@code "owner/name/descriptor"} triples it directly calls (plus
- *       synthetic {@code <clinit>} edges for static-field references).</li>
+ *       {@link MethodKey}s it directly calls (plus synthetic
+ *       {@code <clinit>} edges for static-field references).</li>
  *   <li><strong>Analysis phase</strong> — a BFS over the indexed call graph
  *       looks for calls that reach a
  *       {@link BlockingSinkRegistry#BLOCKING_SINKS known blocking sink} or an
@@ -95,7 +95,7 @@ final class ClinitBlockingVisitor {
     /**
      * Parses {@code classBytes} using ASM and records, in {@code callGraph},
      * the set of call sites directly invoked from the class's {@code <clinit>}
-     * method.  Each call site is stored as {@code "owner/name/descriptor"}.
+     * method.  Each call site is stored as a {@link MethodKey}.
      *
      * <p>Also records whether each method in the class is {@code native}
      * ({@code isNativeMap}).
@@ -137,10 +137,10 @@ final class ClinitBlockingVisitor {
      *
      * @param classBytes raw bytes of a single {@code .class} entry
      * @param callGraph  shared call-graph map to populate;
-     *                   key = {@code "owner/methodName/descriptor"},
+     *                   key = the method,
      *                   value = set of call sites invoked from that method
      * @param isNativeMap shared map of native methods;
-     *                    key = {@code "owner/methodName/descriptor"},
+     *                    key = the method,
      *                    value = {@code true}
      * @param clinitOwner output single-element array; set to the internal
      *                    class name of the parsed class on success, or reset
@@ -151,23 +151,43 @@ final class ClinitBlockingVisitor {
      *         failure)
      */
     static boolean indexClass(byte[] classBytes,
-                           Map<String, Set<String>> callGraph,
-                           Map<String, Boolean> isNativeMap,
+                           Map<MethodKey, Set<MethodKey>> callGraph,
+                           Map<MethodKey, Boolean> isNativeMap,
                            String[] clinitOwner) {
+        return indexClass(classBytes, callGraph, isNativeMap, clinitOwner, null);
+    }
+
+    /**
+     * As {@link #indexClass(byte[], Map, Map, String[])}, spending from
+     * {@code budget} for every method and every call the class declares
+     * ({@link #MAX_METHODS_AND_CALLS_INDEXED} says why).  Pass the same budget
+     * for every class of one jar.
+     *
+     * @param budget what the jar's classes may still declare, or {@code null}
+     *               for no bound
+     * @throws SearchBudgetException if the budget is spent: not a parse
+     *         failure of this class, the whole jar has no verdict
+     */
+    static boolean indexClass(byte[] classBytes,
+                           Map<MethodKey, Set<MethodKey>> callGraph,
+                           Map<MethodKey, Boolean> isNativeMap,
+                           String[] clinitOwner,
+                           SearchBudget budget) {
         ClinitIndexVisitor visitor = null;
         try {
             ClassReader cr = new ClassReader(classBytes);
-            visitor = new ClinitIndexVisitor(callGraph, isNativeMap, clinitOwner);
+            visitor = new ClinitIndexVisitor(callGraph, isNativeMap, clinitOwner, budget);
             cr.accept(visitor, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
             return true;
+        } catch (SearchBudgetException tooMuch) {
+            throw tooMuch;
         } catch (StackOverflowError soe) {
             // Stack is fully unwound at this frame — safe to continue with
             // the rest of the JAR.  Still fail-secure for THIS class.
             purgePartialState(visitor, callGraph, isNativeMap, clinitOwner);
             logger.log(Level.WARNING,
-                    "StackOverflowError parsing class bytecode (possible "
-                    + "crafted deep-recursion input) — treating as parse "
-                    + "failure (fail-secure)", soe);
+                    "StackOverflowError parsing class bytecode (possible crafted deep-recursion input) — treating as parse failure (fail-secure)",
+                    soe);
             return false;
         } catch (VirtualMachineError vme) {
             // Not the stack-safe case above (e.g. OutOfMemoryError): more
@@ -180,8 +200,7 @@ final class ClinitBlockingVisitor {
             // parse failure.
             purgePartialState(visitor, callGraph, isNativeMap, clinitOwner);
             logger.log(Level.WARNING,
-                    "Failed to parse class bytecode — treating as parse "
-                    + "failure (fail-secure)", t);
+                    "Failed to parse class bytecode — treating as parse failure (fail-secure)", t);
             return false;
         }
     }
@@ -194,14 +213,14 @@ final class ClinitBlockingVisitor {
      * {@code visitor} added for this class before the throw.
      */
     private static void purgePartialState(ClinitIndexVisitor visitor,
-                                          Map<String, Set<String>> callGraph,
-                                          Map<String, Boolean> isNativeMap,
+                                          Map<MethodKey, Set<MethodKey>> callGraph,
+                                          Map<MethodKey, Boolean> isNativeMap,
                                           String[] clinitOwner) {
         if (clinitOwner != null && clinitOwner.length > 0) {
             clinitOwner[0] = null;
         }
         if (visitor != null) {
-            for (String key : visitor.addedMethodKeys) {
+            for (MethodKey key : visitor.addedMethodKeys) {
                 callGraph.remove(key);
                 isNativeMap.remove(key);
             }
@@ -262,15 +281,15 @@ final class ClinitBlockingVisitor {
         boolean isSafeNative(String owner, String name, String descriptor);
 
         /**
-         * Maps a discovered sink hit to a verdict, given the reconstructed
-         * root-to-sink {@code path} and the whole {@code callGraph} (so a
-         * policy may inspect sibling calls, e.g. for permission-guard
-         * detection).
+         * Maps a discovered sink hit to a verdict.  No path is given: one is
+         * built only for a hit the search keeps.
          *
+         * @param sink    the sink reached
+         * @param guarded whether a method on the way to it, root included,
+         *                calls a permission guard
          * @return the verdict for this sink hit; never {@code null}
          */
-        ClinitVerdict sinkVerdict(List<String> path,
-                                  Map<String, Set<String>> callGraph);
+        ClinitVerdict sinkVerdict(MethodKey sink, boolean guarded);
     }
 
     /**
@@ -292,11 +311,8 @@ final class ClinitBlockingVisitor {
         }
 
         @Override
-        public ClinitVerdict sinkVerdict(List<String> path,
-                                         Map<String, Set<String>> callGraph) {
-            return hasPermissionGuardOnPath(path, callGraph)
-                    ? ClinitVerdict.BLOCKING_GUARDED
-                    : ClinitVerdict.BLOCKING;
+        public ClinitVerdict sinkVerdict(MethodKey sink, boolean guarded) {
+            return guarded ? ClinitVerdict.BLOCKING_GUARDED : ClinitVerdict.BLOCKING;
         }
     };
 
@@ -325,11 +341,32 @@ final class ClinitBlockingVisitor {
      */
     static ClinitAnalysisResult analyzeClinitReachability(
             String rootClass,
-            Map<String, Set<String>> callGraph,
-            Map<String, Boolean> isNativeMap,
+            Map<MethodKey, Set<MethodKey>> callGraph,
+            Map<MethodKey, Boolean> isNativeMap,
             int maxDepth) {
+        return analyzeClinitReachability(rootClass, callGraph, isNativeMap, maxDepth,
+                BLOCKING_SINK_POLICY, null);
+    }
 
-        String clinitKey = rootClass + "/<clinit>/()V";
+    /**
+     * As {@link #analyzeClinitReachability(String, Map, Map, int)}, with the
+     * sink policy and the jar's {@link SearchBudget}; {@link JarAnalyzer} calls
+     * this for every class of a jar.
+     *
+     * @param policy the sink policy (never {@code null})
+     * @param budget the budget of the jar under analysis, or {@code null} for
+     *               a single search that needs none
+     * @throws SearchBudgetException if the jar's budget is spent
+     */
+    static ClinitAnalysisResult analyzeClinitReachability(
+            String rootClass,
+            Map<MethodKey, Set<MethodKey>> callGraph,
+            Map<MethodKey, Boolean> isNativeMap,
+            int maxDepth,
+            SinkPolicy policy,
+            SearchBudget budget) {
+
+        MethodKey clinitKey = MethodKey.initialiser(rootClass);
 
         // If there is no <clinit> at all, it's clean.  (analyzeReachability
         // would also return CLEAN for an absent root, but the explicit
@@ -340,7 +377,174 @@ final class ClinitBlockingVisitor {
         }
 
         return analyzeReachability(Collections.singleton(clinitKey),
-                callGraph, isNativeMap, maxDepth, BLOCKING_SINK_POLICY);
+                callGraph, isNativeMap, maxDepth, policy, budget);
+    }
+
+    /**
+     * The call-graph edges the reachability searches of ONE jar may examine in
+     * all; one more and the analysis fails with no verdict.
+     *
+     * <p>Why there is a bound.  A search runs for every class of the jar and
+     * walks everything that class's initialiser reaches, so the work is the
+     * number of classes times the number of edges, and the jar's author
+     * chooses both.  Measured (Fable review round 5, 2026-12-23, DirtyChai JDK
+     * 27, {@code JarAnalyzer.analyze}): one class of 2,000 methods that each
+     * call all 2,000 (4,000,000 edges; a 12 MB class file in a 112 KB jar)
+     * costs 0.30 s a search, and with 50 classes whose initialisers call into
+     * it the analysis took 14.7 s.  The 4,999 further classes a jar may hold
+     * would take about 25 minutes, and a denser graph hours (by
+     * multiplication, not run).  Nothing bounded it.
+     *
+     * <p>Why 100,000,000.  A POLICY bound, not a measured need: 5 to 8 s of
+     * searching at the 53 to 75 ns an edge measured above.  Of 14 jars
+     * examined in the same review (this project's ten {@code -dl} jars,
+     * jgdms-platform, jgdms-lib, jgdms-jeri and asm 9.10.1) the one that
+     * needs most, jgdms-jeri with 420 classes, needs 954 (counted when every
+     * edge was one; a long name now adds to it, see
+     * {@link #NAME_CHARACTERS_AN_EDGE}, and the 14 jars were not counted
+     * again).  Not ruled by the operator; change it here if it refuses a real
+     * jar.
+     */
+    static final long MAX_EDGES_EXAMINED = 100000000L;
+
+    /**
+     * The characters of a method's joined form that count as one more edge or
+     * call ({@link #surcharge}).
+     *
+     * <p>Why names count.  Examining an edge looks its callee up in hash sets,
+     * and a lookup compares names, so its time grows with their length; the
+     * class file chooses the length, up to 65,535 bytes for each of the three
+     * parts.  Counted as one each, the edges within the bound above took not
+     * seconds but hours.  Measured (review of 2026-12-23, DirtyChai JDK 27,
+     * {@code JarAnalyzer.analyze}, CPU time of the analysing thread): the same
+     * 720,200 edges took 0.4 s where the methods' names have 16 characters and
+     * 38.7 s where they have 60,016, which is 54 microseconds an edge and 90
+     * minutes for the bound (by multiplication, not run).
+     *
+     * <p>Why 64.  A POLICY number: a method whose joined form is shorter adds
+     * nothing, and one of the longest names a class file can hold counts as
+     * about 3,000 edges.  Not ruled by the operator.
+     */
+    static final int NAME_CHARACTERS_AN_EDGE = 64;
+
+    /** What the length of {@code key}'s names adds to the one that examining or declaring it costs. */
+    static int surcharge(MethodKey key) {
+        return key.length() / NAME_CHARACTERS_AN_EDGE;
+    }
+
+    /**
+     * The methods and calls the classes of ONE jar may declare in all, each
+     * counted as one and its {@link #surcharge}; one more and the analysis
+     * fails with no verdict.
+     *
+     * <p>Why there is a bound.  Every method and every call of a class file is
+     * entered in the call graph and read again by the passes after it, at a
+     * cost that grows with the length of its names, and a class file repeats a
+     * call of the same names at three bytes a time.  So the work is the number
+     * of calls times the length of their names, the jar's author chooses both,
+     * and no cap on the jar's size bounds their product.  Measured (same
+     * review, same way): 100,000 calls of one method took 0.08 s of CPU time
+     * where its owner's name has 60 characters and 1.7 s where it has 60,000,
+     * before a key stopped copying its names; since then it is the comparing
+     * of names that still grows.
+     *
+     * <p>Why 200,000,000.  A POLICY bound.  A jar within the caps of
+     * {@code JarAnalyzer} inflates to 256 MB, a call takes three bytes and a
+     * method eight, so it declares fewer than 90,000,000 of them; none whose
+     * methods' joined forms are shorter than 128 characters is refused by this
+     * bound.  Not ruled by the operator; change it here if it refuses a real
+     * jar.
+     */
+    static final long MAX_METHODS_AND_CALLS_INDEXED = 200000000L;
+
+    /**
+     * What is left of {@link #MAX_EDGES_EXAMINED}, or of
+     * {@link #MAX_METHODS_AND_CALLS_INDEXED}, for the jar under analysis.  One
+     * of each per jar; not thread-safe.
+     */
+    static final class SearchBudget {
+        private long left;
+        private final String spent;
+
+        SearchBudget(long edges) {
+            this(edges, "The jar's reachability searches examined more call-graph edges than its budget");
+        }
+
+        private SearchBudget(long units, String spent) {
+            this.left = units;
+            this.spent = spent;
+        }
+
+        /** The budget of the methods and calls a jar's classes may declare. */
+        static SearchBudget forIndexing(long methodsAndCalls) {
+            return new SearchBudget(methodsAndCalls,
+                    "The jar's classes declare more methods and calls than its budget");
+        }
+
+        /** @throws SearchBudgetException if fewer than {@code edges} are left */
+        void spend(int edges) {
+            left -= edges;
+            if (left < 0) {
+                throw new SearchBudgetException(spent);
+            }
+        }
+
+        /** The edges not yet spent. */
+        long left() {
+            return left;
+        }
+    }
+
+    /**
+     * The reachability searches of a jar examined more call-graph edges than
+     * its {@link SearchBudget}: the analysis fails and no verdict is issued
+     * ({@link JarAnalyzer#analyze} reports an {@code AnalysisException}).
+     */
+    static final class SearchBudgetException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        SearchBudgetException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * The call graph without the methods that call a permission guard
+     * themselves.  A sink reached in it is reached with no guard on the way,
+     * whatever path the search of the whole graph kept to the same method.
+     *
+     * @param callGraph populated by {@link #indexClass} for all JAR classes
+     * @return a new map sharing the callee sets of {@code callGraph}
+     */
+    static Map<MethodKey, Set<MethodKey>> withoutGuardedMethods(Map<MethodKey, Set<MethodKey>> callGraph) {
+        Map<MethodKey, Set<MethodKey>> unguarded = new HashMap<MethodKey, Set<MethodKey>>(callGraph.size() * 2);
+        for (Map.Entry<MethodKey, Set<MethodKey>> method : callGraph.entrySet()) {
+            boolean guarded = false;
+            for (MethodKey callee : method.getValue()) {
+                if (BlockingSinkRegistry.isPermissionGuardKey(callee)) {
+                    guarded = true;
+                    break;
+                }
+            }
+            if (!guarded) {
+                unguarded.put(method.getKey(), method.getValue());
+            }
+        }
+        return unguarded;
+    }
+
+    /**
+     * Whether a hit ends the search.  A hit a jar is refused for does.  One it
+     * is only INCONCLUSIVE for ({@code NATIVE_OPACITY}, {@code BLOCKING_GUARDED})
+     * does not: the search used to return the first hit of any kind, so an
+     * opaque native call one hop from the initialiser hid an unguarded
+     * {@code Thread.sleep} two hops from it, and the jar derived INCONCLUSIVE
+     * where it is NON_COMPLIANT (Fable review round 5, 2026-12-23; measured,
+     * JarAnalyzerTest).  A constant added later ends the search
+     * until it is named here.
+     */
+    private static boolean endsTheSearch(ClinitVerdict verdict) {
+        return verdict != ClinitVerdict.NATIVE_OPACITY && verdict != ClinitVerdict.BLOCKING_GUARDED;
     }
 
     /**
@@ -360,38 +564,18 @@ final class ClinitBlockingVisitor {
      * and reuse it, rather than calling the single-scan overload of {@link
      * #invocableSurfaceRoots(String, Map)} in a per-class loop.
      *
-     * <p>Owner extraction relies on a real invariant of the {@code
-     * "owner/name/descriptor"} key format, not a heuristic: a JVM method
-     * descriptor always begins with {@code '('}, and neither an internal class
-     * name (owner) nor a method name may itself contain {@code '('} — so the
-     * index of the first {@code '('} in a key unambiguously marks the start of
-     * the descriptor, regardless of how many {@code '/'} characters appear
-     * inside the descriptor's own embedded type names.
-     *
      * @param callGraph populated by {@link #indexClass} for all JAR classes
      * @return an index from internal binary class name to the set of method
-     *         keys ({@code "owner/name/descriptor"}) that class itself defines
+     *         keys that class itself defines
      */
-    static Map<String, Set<String>> buildOwnerIndex(
-            Map<String, Set<String>> callGraph) {
-        Map<String, Set<String>> index = new HashMap<String, Set<String>>();
-        for (String key : callGraph.keySet()) {
-            int descStart = key.indexOf('(');
-            if (descStart < 1) continue; // malformed key; skip defensively
-            // First boundary found is name/descriptor, not owner/name — lastIndexOf's
-            // fromIndex is inclusive, so searching from (descStart - 1) lands on the
-            // separator immediately preceding the descriptor, i.e. the end of the
-            // method name. A second backward search from just before that boundary
-            // is required to find the actual owner/name separator.
-            int nameDescBoundary = key.lastIndexOf('/', descStart - 1);
-            if (nameDescBoundary < 1) continue; // malformed key; skip defensively
-            int ownerNameBoundary = key.lastIndexOf('/', nameDescBoundary - 1);
-            if (ownerNameBoundary < 0) continue; // malformed key; skip defensively
-            String owner = key.substring(0, ownerNameBoundary);
-            Set<String> ownedKeys = index.get(owner);
+    static Map<String, Set<MethodKey>> buildOwnerIndex(
+            Map<MethodKey, Set<MethodKey>> callGraph) {
+        Map<String, Set<MethodKey>> index = new HashMap<String, Set<MethodKey>>();
+        for (MethodKey key : callGraph.keySet()) {
+            Set<MethodKey> ownedKeys = index.get(key.owner);
             if (ownedKeys == null) {
-                ownedKeys = new LinkedHashSet<String>();
-                index.put(owner, ownedKeys);
+                ownedKeys = new LinkedHashSet<MethodKey>();
+                index.put(key.owner, ownedKeys);
             }
             ownedKeys.add(key);
         }
@@ -399,7 +583,7 @@ final class ClinitBlockingVisitor {
     }
 
     /**
-     * Returns the set of method keys ({@code "owner/name/descriptor"}) that
+     * Returns the set of method keys that
      * constitute {@code rootClass}'s own invocable surface: <em>every</em>
      * method the class defines — its {@code <clinit>}, every constructor, and
      * every declared method regardless of access modifier.
@@ -423,10 +607,10 @@ final class ClinitBlockingVisitor {
      *                   call graph
      * @return the (possibly empty) set of method keys owned by {@code rootClass}
      */
-    static Set<String> invocableSurfaceRootsIndexed(
-            String rootClass, Map<String, Set<String>> ownerIndex) {
-        Set<String> owned = ownerIndex.get(rootClass);
-        return owned != null ? owned : Collections.<String>emptySet();
+    static Set<MethodKey> invocableSurfaceRootsIndexed(
+            String rootClass, Map<String, Set<MethodKey>> ownerIndex) {
+        Set<MethodKey> owned = ownerIndex.get(rootClass);
+        return owned != null ? owned : Collections.<MethodKey>emptySet();
     }
 
     /**
@@ -440,26 +624,12 @@ final class ClinitBlockingVisitor {
      * #buildOwnerIndex} once and use {@link #invocableSurfaceRootsIndexed}
      * instead.
      *
-     * <p>Owner-boundary matching is otherwise identical: exact for sibling
-     * (e.g. {@code com/FooBar} vs {@code com/Foo}) and inner-class ({@code
-     * com/Foo$Inner}) names. <b>Not exact at arbitrary sub-package
-     * boundaries</b> — a class internally named {@code com/Foo/Bar} (a class
-     * in a "package" named after {@code rootClass}) is also captured. This is
-     * fail-secure <em>over</em>-capture, not under-capture: at worst it roots
-     * more methods than {@code rootClass} itself defines, which can only
-     * surface additional true findings or a conservative false-positive
-     * verdict, never mask a real sink, and it requires a hand-crafted class
-     * layout no ordinary compiler can emit (a class cannot share a
-     * fully-qualified name with another class's package). Left as a known,
-     * deliberately-unfixed edge case rather than complicating the match for
-     * something that can only fail safe.
-     *
      * @param rootClass the internal binary class name whose surface to collect
      * @param callGraph populated by {@link #indexClass} for all JAR classes
      * @return the (possibly empty) set of method keys owned by {@code rootClass}
      */
-    static Set<String> invocableSurfaceRoots(
-            String rootClass, Map<String, Set<String>> callGraph) {
+    static Set<MethodKey> invocableSurfaceRoots(
+            String rootClass, Map<MethodKey, Set<MethodKey>> callGraph) {
         return invocableSurfaceRootsIndexed(rootClass, buildOwnerIndex(callGraph));
     }
 
@@ -504,8 +674,8 @@ final class ClinitBlockingVisitor {
      */
     static ClinitAnalysisResult analyzeInvocableSurfaceReachability(
             String rootClass,
-            Map<String, Set<String>> callGraph,
-            Map<String, Boolean> isNativeMap,
+            Map<MethodKey, Set<MethodKey>> callGraph,
+            Map<MethodKey, Boolean> isNativeMap,
             int maxDepth,
             SinkPolicy policy) {
         return analyzeReachability(
@@ -535,9 +705,9 @@ final class ClinitBlockingVisitor {
      */
     static ClinitAnalysisResult analyzeInvocableSurfaceReachabilityIndexed(
             String rootClass,
-            Map<String, Set<String>> ownerIndex,
-            Map<String, Set<String>> callGraph,
-            Map<String, Boolean> isNativeMap,
+            Map<String, Set<MethodKey>> ownerIndex,
+            Map<MethodKey, Set<MethodKey>> callGraph,
+            Map<MethodKey, Boolean> isNativeMap,
             int maxDepth,
             SinkPolicy policy) {
         return analyzeReachability(
@@ -567,10 +737,10 @@ final class ClinitBlockingVisitor {
      * method — which has no body and therefore no out-edges for a callee-only
      * scan to discover — is still caught when it is a root.
      *
-     * <p>The parent-pointer path reconstruction from the prior hardening is
-     * preserved (each node records its parent once, at first-visit; the full
-     * path is rebuilt only on the single hit), so this remains O(V + E) memory
-     * rather than O(V·pathlen).
+     * <p>Each node records its parent once, at first-visit, and a path is built
+     * only for a hit that is returned or is the first weaker one, so this is
+     * O(V + E) in memory and, the guard question being answered once a node, in
+     * time: the budget counts edges, and no work per hit grows with them.
      *
      * @param rootMethodKeys the method keys to seed the BFS from; keys not
      *                       present in {@code callGraph} are ignored, and an
@@ -583,11 +753,30 @@ final class ClinitBlockingVisitor {
      * @return the reachability verdict and the shortest root-to-sink path
      */
     static ClinitAnalysisResult analyzeReachability(
-            Collection<String> rootMethodKeys,
-            Map<String, Set<String>> callGraph,
-            Map<String, Boolean> isNativeMap,
+            Collection<MethodKey> rootMethodKeys,
+            Map<MethodKey, Set<MethodKey>> callGraph,
+            Map<MethodKey, Boolean> isNativeMap,
             int maxDepth,
             SinkPolicy policy) {
+        return analyzeReachability(rootMethodKeys, callGraph, isNativeMap, maxDepth, policy, null);
+    }
+
+    /**
+     * As {@link #analyzeReachability(Collection, Map, Map, int, SinkPolicy)},
+     * spending {@code budget} for every edge examined.  The hit returned is
+     * the first one that {@linkplain #endsTheSearch ends the search}; if there
+     * is none, the first hit of any kind; if there is none, {@code CLEAN}.
+     *
+     * @param budget the budget of the jar under analysis, or {@code null}
+     * @throws SearchBudgetException if the budget is spent
+     */
+    static ClinitAnalysisResult analyzeReachability(
+            Collection<MethodKey> rootMethodKeys,
+            Map<MethodKey, Set<MethodKey>> callGraph,
+            Map<MethodKey, Boolean> isNativeMap,
+            int maxDepth,
+            SinkPolicy policy,
+            SearchBudget budget) {
 
         // Defensive depth clamp: JarAnalyzer already validates maxDepth via
         // AnalysisRequest, but a future consumer of this primitive might not,
@@ -600,8 +789,8 @@ final class ClinitBlockingVisitor {
         // Retain only roots that actually exist in the call graph, preserving
         // encounter order for deterministic shortest-path selection when equal-
         // length paths exist from different roots.
-        Set<String> roots = new LinkedHashSet<String>();
-        for (String r : rootMethodKeys) {
+        Set<MethodKey> roots = new LinkedHashSet<MethodKey>();
+        for (MethodKey r : rootMethodKeys) {
             if (r != null && callGraph.containsKey(r)) {
                 roots.add(r);
             }
@@ -612,29 +801,39 @@ final class ClinitBlockingVisitor {
         }
 
         // BFS with parent pointers (see method javadoc for the memory rationale).
-        Set<String> visited        = new HashSet<String>();
-        Map<String, String> parent = new HashMap<String, String>();
+        Set<MethodKey> visited           = new HashSet<MethodKey>();
+        Map<MethodKey, MethodKey> parent = new HashMap<MethodKey, MethodKey>();
         Deque<BfsNode> queue       = new ArrayDeque<BfsNode>();
 
         // Seed all roots at depth 0.  Evaluate each root as a potential hit
         // first (fail-secure: a root that is itself an unregistered native must
         // not be skipped just because it has no out-edges to walk).
-        for (String root : roots) {
+        // The first hit that does not end the search (see endsTheSearch).  A
+        // sink or an opaque native method has nothing to follow, so the node
+        // of such a hit is not expanded.
+        ClinitAnalysisResult weaker = null;
+        for (MethodKey root : roots) {
             visited.add(root);
-            ClinitAnalysisResult rootHit = evaluateNode(
-                    root, roots, parent, callGraph, isNativeMap, policy);
-            if (rootHit != null) return rootHit;
-            queue.add(new BfsNode(root, 0));
+            ClinitVerdict rootHit = evaluateNode(root, null, callGraph, isNativeMap, policy);
+            if (rootHit != null) {
+                if (endsTheSearch(rootHit)) return found(rootHit, root, roots, parent);
+                if (weaker == null) weaker = found(rootHit, root, roots, parent);
+                continue;
+            }
+            queue.add(new BfsNode(root, 0, null));
         }
 
         while (!queue.isEmpty()) {
             BfsNode current = queue.poll();
             if (current.depth > maxDepth) continue;
 
-            Set<String> callees = callGraph.get(current.key);
+            Set<MethodKey> callees = callGraph.get(current.key);
             if (callees == null) continue;
+            if (budget != null) budget.spend(callees.size());
 
-            for (String callee : callees) {
+            for (MethodKey callee : callees) {
+                // Before the lookup, whose cost it is (see NAME_CHARACTERS_AN_EDGE).
+                if (budget != null) budget.spend(surcharge(callee));
                 if (visited.contains(callee)) continue;
                 visited.add(callee);
                 // Record the parent at first-visit time — even for callees
@@ -644,9 +843,12 @@ final class ClinitBlockingVisitor {
                 // path can be reconstructed if it turns out to be the hit.
                 parent.put(callee, current.key);
 
-                ClinitAnalysisResult hit = evaluateNode(
-                        callee, roots, parent, callGraph, isNativeMap, policy);
-                if (hit != null) return hit;
+                ClinitVerdict hit = evaluateNode(callee, current, callGraph, isNativeMap, policy);
+                if (hit != null) {
+                    if (endsTheSearch(hit)) return found(hit, callee, roots, parent);
+                    if (weaker == null) weaker = found(hit, callee, roots, parent);
+                    continue;
+                }
 
                 // Continue BFS if callee has its own call graph entry.  The
                 // depth boundary is preserved exactly as before: a node AT
@@ -654,63 +856,54 @@ final class ClinitBlockingVisitor {
                 // status above, it is just not enqueued for further
                 // expansion beyond that.
                 if (callGraph.containsKey(callee) && current.depth < maxDepth) {
-                    queue.add(new BfsNode(callee, current.depth + 1));
+                    queue.add(new BfsNode(callee, current.depth + 1, current));
                 }
             }
         }
 
+        if (weaker != null) {
+            return weaker;
+        }
         return new ClinitAnalysisResult(ClinitVerdict.CLEAN,
                 Collections.<String>emptyList());
     }
 
     /**
      * Evaluates a single already-visited node {@code key} against
-     * {@code policy}: returns a hit result if the node is a terminal sink or an
+     * {@code policy}: the verdict if the node is a terminal sink or an
      * unregistered (opaque) native method, otherwise {@code null}.
      *
-     * <p>Key decomposition mirrors the historical inline logic exactly: a
-     * malformed key (fewer than two {@code /} separators) is silently treated
-     * as a non-hit — such keys can never be legitimate {@code callGraph} entries
-     * (those are always well-formed {@code owner/name/descriptor}) so they are
-     * likewise never enqueued by the caller, preserving prior behaviour.
+     * @param from the node {@code key} was reached from, or {@code null} for a root
      */
-    private static ClinitAnalysisResult evaluateNode(
-            String key,
-            Set<String> roots,
-            Map<String, String> parent,
-            Map<String, Set<String>> callGraph,
-            Map<String, Boolean> isNativeMap,
+    private static ClinitVerdict evaluateNode(
+            MethodKey key,
+            BfsNode from,
+            Map<MethodKey, Set<MethodKey>> callGraph,
+            Map<MethodKey, Boolean> isNativeMap,
             SinkPolicy policy) {
-
-        // Decompose the key into owner/name/descriptor
-        int lastSlash = key.lastIndexOf('/');
-        int prevSlash = (lastSlash > 0) ? key.lastIndexOf('/', lastSlash - 1) : -1;
-        if (prevSlash < 0) return null; // malformed key — non-hit
-
-        String descriptor = key.substring(lastSlash + 1);
-        String ownerAndName = key.substring(0, lastSlash);
-        int nameSlash = ownerAndName.lastIndexOf('/');
-        if (nameSlash < 0) return null;
-        String owner = ownerAndName.substring(0, nameSlash);
-        String name  = ownerAndName.substring(nameSlash + 1);
 
         // Terminal sink?  The policy decides the verdict (e.g. BLOCKING vs
         // BLOCKING_GUARDED for the default blocking policy).
-        if (policy.isSink(owner, name, descriptor)) {
-            List<String> path = reconstructPath(key, roots, parent);
-            return new ClinitAnalysisResult(
-                    policy.sinkVerdict(path, callGraph), path);
+        if (policy.isSink(key.owner, key.name, key.descriptor)) {
+            return policy.sinkVerdict(key, from != null && from.guardOnPath(callGraph));
         }
 
         // Unregistered native — fail-secure default-deny.
         Boolean isNative = isNativeMap.get(key);
         if (Boolean.TRUE.equals(isNative)
-                && !policy.isSafeNative(owner, name, descriptor)) {
-            List<String> path = reconstructPath(key, roots, parent);
-            return new ClinitAnalysisResult(ClinitVerdict.NATIVE_OPACITY, path);
+                && !policy.isSafeNative(key.owner, key.name, key.descriptor)) {
+            return ClinitVerdict.NATIVE_OPACITY;
         }
 
         return null;
+    }
+
+    /** The result for a hit, with the path to it. */
+    private static ClinitAnalysisResult found(ClinitVerdict verdict,
+                                              MethodKey hit,
+                                              Set<MethodKey> roots,
+                                              Map<MethodKey, MethodKey> parent) {
+        return new ClinitAnalysisResult(verdict, joined(reconstructPath(hit, roots, parent)));
     }
 
     /**
@@ -732,11 +925,11 @@ final class ClinitBlockingVisitor {
      * @param parent child → parent map, populated once per node at first-visit
      * @return the path from the reaching root to {@code sink}, inclusive
      */
-    private static List<String> reconstructPath(String sink,
-                                                Set<String> roots,
-                                                Map<String, String> parent) {
-        List<String> path = new ArrayList<String>();
-        String cur = sink;
+    private static List<MethodKey> reconstructPath(MethodKey sink,
+                                                   Set<MethodKey> roots,
+                                                   Map<MethodKey, MethodKey> parent) {
+        List<MethodKey> path = new ArrayList<MethodKey>();
+        MethodKey cur = sink;
         while (cur != null) {
             path.add(cur);
             if (roots.contains(cur)) {
@@ -748,38 +941,13 @@ final class ClinitBlockingVisitor {
         return path;
     }
 
-    /**
-     * Returns {@code true} if any method on the given call path (excluding the
-     * final element, which is the blocking sink itself) has at least one
-     * direct callee that is a permission guard — a {@code SecurityManager}
-     * {@code check*} method or {@code AccessController.checkPermission}.
-     *
-     * <p>This is a conservative <em>sibling-call</em> heuristic: if method M
-     * on the path calls {@code sm.checkFoo()} <em>and</em> eventually reaches
-     * a blocking sink, the blocking path is considered guarded regardless of
-     * whether the check appears before or after the blocking call in execution
-     * order (which cannot be determined statically from a call graph alone).
-     *
-     * @param path      the BFS path from the root to the blocking sink
-     * @param callGraph the indexed call graph
-     * @return {@code true} if a permission guard is present on the path
-     */
-    private static boolean hasPermissionGuardOnPath(
-            List<String> path,
-            Map<String, Set<String>> callGraph) {
-
-        // Skip the last element (the blocking sink itself).
-        int limit = path.size() - 1;
-        for (int i = 0; i < limit; i++) {
-            Set<String> siblings = callGraph.get(path.get(i));
-            if (siblings == null) continue;
-            for (String sibling : siblings) {
-                if (BlockingSinkRegistry.isPermissionGuardKey(sibling)) {
-                    return true;
-                }
-            }
+    /** A path as results and reports give it. */
+    private static List<String> joined(List<MethodKey> path) {
+        List<String> out = new ArrayList<String>(path.size());
+        for (MethodKey method : path) {
+            out.add(method.toString());
         }
-        return false;
+        return out;
     }
 
     // -------------------------------------------------------------------------
@@ -804,31 +972,23 @@ final class ClinitBlockingVisitor {
      * @return set of internal class names that are members of a cycle;
      *         empty if no cycles exist
      */
-    static Set<String> detectClinitCycles(Map<String, Set<String>> callGraph) {
+    static Set<String> detectClinitCycles(Map<MethodKey, Set<MethodKey>> callGraph) {
         // Build class-level dependency graph from <clinit> entries.
         // Nodes = internal class names.
         // Edge A → B if A's <clinit> calls any method owned by B
         //   and B has a <clinit> (to avoid spurious edges to e.g. java.lang.*)
         Map<String, Set<String>> classDeps = new HashMap<String, Set<String>>();
-        for (Map.Entry<String, Set<String>> entry : callGraph.entrySet()) {
-            String methodKey = entry.getKey();
-            if (!methodKey.endsWith("/<clinit>/()V")) continue;
+        for (Map.Entry<MethodKey, Set<MethodKey>> entry : callGraph.entrySet()) {
+            if (!entry.getKey().isInitialiser()) continue;
 
-            String fromClass = methodKey.substring(0,
-                    methodKey.length() - "/<clinit>/()V".length());
+            String fromClass = entry.getKey().owner;
             Set<String> deps = new HashSet<String>();
             classDeps.put(fromClass, deps);
 
-            for (String callee : entry.getValue()) {
-                // callee = "owner/name/descriptor" — extract owner
-                int nameSlash = callee.lastIndexOf('/');
-                if (nameSlash < 0) continue;
-                String ownerAndName = callee.substring(0, nameSlash);
-                int ownerSlash = ownerAndName.lastIndexOf('/');
-                if (ownerSlash < 0) continue;
-                String toClass = ownerAndName.substring(0, ownerSlash);
+            for (MethodKey callee : entry.getValue()) {
+                String toClass = callee.owner;
                 if (!toClass.equals(fromClass)
-                        && callGraph.containsKey(toClass + "/<clinit>/()V")) {
+                        && callGraph.containsKey(MethodKey.initialiser(toClass))) {
                     deps.add(toClass);
                 }
             }
@@ -860,12 +1020,46 @@ final class ClinitBlockingVisitor {
     // -------------------------------------------------------------------------
 
     private static final class BfsNode {
-        final String key;
-        final int    depth;
+        final MethodKey key;
+        final int       depth;
+        private final BfsNode from;
+        private Boolean       guarded;
 
-        BfsNode(String key, int depth) {
+        BfsNode(MethodKey key, int depth, BfsNode from) {
             this.key   = key;
             this.depth = depth;
+            this.from  = from;
+        }
+
+        /**
+         * Whether a method on the path from the root to this one, both
+         * included, calls a permission guard: a {@code SecurityManager}
+         * {@code check*} method or {@code AccessController.checkPermission}.
+         *
+         * <p>A conservative <em>sibling-call</em> heuristic: a sink reached
+         * through a method that also calls a guard counts as guarded whichever
+         * call comes first, which a call graph cannot tell.
+         *
+         * <p>Asked once a node and kept, so the methods on a path are not read
+         * again for every sink below them.
+         */
+        boolean guardOnPath(Map<MethodKey, Set<MethodKey>> callGraph) {
+            if (guarded == null) {
+                guarded = Boolean.valueOf((from != null && from.guardOnPath(callGraph))
+                        || callsGuard(callGraph.get(key)));
+            }
+            return guarded.booleanValue();
+        }
+
+        private static boolean callsGuard(Set<MethodKey> callees) {
+            if (callees != null) {
+                for (MethodKey callee : callees) {
+                    if (BlockingSinkRegistry.isPermissionGuardKey(callee)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
     }
 
@@ -875,8 +1069,8 @@ final class ClinitBlockingVisitor {
 
     private static final class ClinitIndexVisitor extends ClassVisitor {
 
-        private final Map<String, Set<String>> callGraph;
-        private final Map<String, Boolean>     isNativeMap;
+        private final Map<MethodKey, Set<MethodKey>> callGraph;
+        private final Map<MethodKey, Boolean>     isNativeMap;
         private final String[]                 clinitOwner;
         private String                         className;
 
@@ -886,15 +1080,20 @@ final class ClinitBlockingVisitor {
          * partway through, {@link #purgePartialState} removes exactly these
          * keys so no half-recorded state for this class survives.
          */
-        private final Set<String> addedMethodKeys = new HashSet<String>();
+        private final Set<MethodKey> addedMethodKeys = new HashSet<MethodKey>();
 
-        ClinitIndexVisitor(Map<String, Set<String>> callGraph,
-                           Map<String, Boolean> isNativeMap,
-                           String[] clinitOwner) {
+        /** What the jar's classes may still declare, or {@code null}. */
+        private final SearchBudget budget;
+
+        ClinitIndexVisitor(Map<MethodKey, Set<MethodKey>> callGraph,
+                           Map<MethodKey, Boolean> isNativeMap,
+                           String[] clinitOwner,
+                           SearchBudget budget) {
             super(ASM_API);
             this.callGraph   = callGraph;
             this.isNativeMap = isNativeMap;
             this.clinitOwner = clinitOwner;
+            this.budget      = budget;
         }
 
         @Override
@@ -909,7 +1108,8 @@ final class ClinitBlockingVisitor {
         @Override
         public MethodVisitor visitMethod(int access, String name, String descriptor,
                                          String signature, String[] exceptions) {
-            String methodKey = className + "/" + name + "/" + descriptor;
+            MethodKey methodKey = new MethodKey(className, name, descriptor);
+            if (budget != null) budget.spend(1 + surcharge(methodKey));
 
             // Track native methods
             if ((access & Opcodes.ACC_NATIVE) != 0) {
@@ -919,11 +1119,11 @@ final class ClinitBlockingVisitor {
             // Only index methods that have a body (i.e. not abstract/native stubs)
             // However we still need to record calls from ALL methods so that
             // BFS can follow them.  We index every method here.
-            Set<String> callees = new HashSet<String>();
+            Set<MethodKey> callees = new HashSet<MethodKey>();
             callGraph.put(methodKey, callees);
             addedMethodKeys.add(methodKey);
 
-            return new MethodCallIndexer(ASM_API, callees);
+            return new MethodCallIndexer(ASM_API, callees, budget);
         }
     }
 
@@ -933,17 +1133,25 @@ final class ClinitBlockingVisitor {
 
     private static final class MethodCallIndexer extends MethodVisitor {
 
-        private final Set<String> callees;
+        private final Set<MethodKey> callees;
+        private final SearchBudget budget;
 
-        MethodCallIndexer(int api, Set<String> callees) {
+        MethodCallIndexer(int api, Set<MethodKey> callees, SearchBudget budget) {
             super(api);
             this.callees = callees;
+            this.budget = budget;
+        }
+
+        /** Every call is paid for, a repeated one too: it is looked up before it is known to be one. */
+        private void call(MethodKey callee) {
+            if (budget != null) budget.spend(1 + surcharge(callee));
+            callees.add(callee);
         }
 
         @Override
         public void visitMethodInsn(int opcode, String owner, String name,
                                      String descriptor, boolean isInterface) {
-            callees.add(owner + "/" + name + "/" + descriptor);
+            call(new MethodKey(owner, name, descriptor));
         }
 
         /**
@@ -963,7 +1171,7 @@ final class ClinitBlockingVisitor {
         public void visitFieldInsn(int opcode, String owner, String name,
                                    String descriptor) {
             if (opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC) {
-                callees.add(owner + "/<clinit>/()V");
+                call(MethodKey.initialiser(owner));
             }
         }
     }

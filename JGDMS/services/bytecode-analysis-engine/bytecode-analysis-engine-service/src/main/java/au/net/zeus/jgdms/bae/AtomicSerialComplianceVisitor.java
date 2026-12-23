@@ -17,11 +17,15 @@
  */
 package au.net.zeus.jgdms.bae;
 
+import java.security.AccessController;
+import java.security.PrivilegedAction;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -187,9 +191,10 @@ import au.net.zeus.jgdms.api.codebase.AtomicSerialVerdict;
  *       {@code serialForm()}).</li>
  * </ol>
  *
- * <p>If the class is <em>not</em> {@code Serializable} and does not have a
- * {@code (GetArg)} constructor, the result is
- * {@link AtomicSerialVerdict#NA}.
+ * <p>Which classes these rules do not apply to, and which fail without the
+ * annotation, is stated once, on {@link AtomicSerialVerdict#NA} and
+ * {@link AtomicSerialVerdict#MISSING_CONSTRUCTOR}; {@link #inheritsSerializable}
+ * follows the hierarchy.
  *
  * <p>Thread safety: a new {@code AtomicSerialComplianceVisitor} must be
  * created for each class to analyse.
@@ -217,11 +222,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
     // AtomicSerial GetArg constructor descriptor
     private static final String GET_ARG_CTOR_DESC =
-            "(" + GET_ARG_TYPE_DESC + ")V";
+            "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)V";
 
     // Serializable internal name
     private static final String SERIALIZABLE_INTERNAL =
             "java/io/Serializable";
+    private static final String EXTERNALIZABLE_INTERNAL =
+            "java/io/Externalizable";
+    private static final String OBJECT_INTERNAL =
+            "java/lang/Object";
 
     // -------------------------------------------------------------------------
     // State accumulated during visiting
@@ -233,6 +242,12 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     private boolean hasGetArgConstructor            = false;
     private boolean hasSerialFormMethod             = false;
     private boolean hasSerializeMethod              = false;
+    private boolean isInterface                     = false;
+    private boolean hasModuleFlag                   = false;
+    private boolean hasMethodsOrFields              = false;
+    private String superInternal                    = null;
+    private String[] interfaceInternals             = new String[0];
+    private JarShapes jarShapes                     = null;
 
     /** Internal (slash-separated) binary name of the class being analysed,
      *  captured from {@link #visit} — needed to build the expected
@@ -260,10 +275,10 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * Results of running {@link CheckMethodAnalyzer} on every static method
      * whose descriptor includes a {@code GetArg} parameter (candidates for
      * the "dedicated check method" validation-ordering evidence, see class
-     * javadoc).  Keyed by {@code name + "\0" + descriptor}.
+     * javadoc).  Keyed by name and descriptor ({@link #candidateKey}).
      */
-    private final Map<String, CheckMethodAnalyzer> checkMethodAnalyzers =
-            new HashMap<String, CheckMethodAnalyzer>();
+    private final Map<MethodKey, CheckMethodAnalyzer> checkMethodAnalyzers =
+            new HashMap<MethodKey, CheckMethodAnalyzer>();
 
     /**
      * Field-name string literals declared by this class's own {@code
@@ -298,8 +313,106 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * @return the compliance verdict; never {@code null}
      */
     static AtomicSerialVerdict analyze(byte[] classBytes) {
+        return analyze(classBytes, null);
+    }
+
+    /**
+     * The parts of a class file that decide whether it is Serializable by
+     * inheritance: its super class and the interfaces it declares.
+     */
+    static final class ClassShape {
+        final String superName;
+        final String[] interfaces;
+
+        ClassShape(String superName, String[] interfaces) {
+            this.superName = superName;
+            this.interfaces = interfaces;
+        }
+    }
+
+    /**
+     * The classes of ONE jar by internal name, and what that jar's analysis has
+     * already asked the JDK and the engine's loader about a super type name.
+     * Each distinct name is asked once and the answer kept, and the number of
+     * distinct names is bounded ({@link #MAX_SUPERTYPE_NAMES_ASKED}, which says
+     * why).  One instance per analysis of one jar; not thread-safe.
+     */
+    static final class JarShapes {
+        private final Map<String, ClassShape> shapes;
+        /** Internal name to the answer of {@link #supertypeIsSerializable}, for every name asked so far. */
+        private final Map<String, Boolean> asked = new HashMap<String, Boolean>();
+        /**
+         * Internal name to whether that type, or anything above it, is
+         * Serializable, for the names {@link #inheritsSerializable} has settled.
+         * Without it every class walked its whole hierarchy again: a chain of
+         * 1,000 classes declaring 1,000 interfaces each held the engine for over
+         * a minute inside every cap (review round 4; measured again in round 5).
+         */
+        private final Map<String, Boolean> reachesSerializable = new HashMap<String, Boolean>();
+        /** How often a walk has followed the super types of one of the jar's classes. */
+        int followed;
+
+        /** Records that {@code name}, and each name the walk reached it through, leads to Serializable. */
+        private void foundSerializable(String name, Map<String, String> reachedFrom) {
+            for (String n = name; n != null; n = reachedFrom.get(n)) {
+                reachesSerializable.put(n, Boolean.TRUE);
+            }
+        }
+
+        JarShapes(Map<String, ClassShape> shapes) {
+            this.shapes = shapes;
+        }
+
+        /** The jar's own class of that name, or {@code null}. */
+        ClassShape get(String internalName) {
+            return shapes.get(internalName);
+        }
+
+        /**
+         * Whether the JDK or the engine's loader has {@code internalName} as a
+         * Serializable type.  A failure to answer is not kept: it fails the analysis.
+         *
+         * @throws SupertypeBudgetException if this would be one distinct name too many
+         */
+        boolean serializableOutsideTheJar(String internalName) {
+            Boolean known = asked.get(internalName);
+            if (known == null) {
+                if (asked.size() >= MAX_SUPERTYPE_NAMES_ASKED) {
+                    throw new SupertypeBudgetException();
+                }
+                known = Boolean.valueOf(supertypeIsSerializable(internalName));
+                asked.put(internalName, known);
+            }
+            return known.booleanValue();
+        }
+    }
+
+    /** The {@link JarShapes} of a jar: the {@link ClassShape} of each of its classes, keyed by internal name; a class that cannot be read is left out. */
+    static JarShapes shapesOf(Map<String, byte[]> rawClasses) {
+        Map<String, ClassShape> shapes = new HashMap<String, ClassShape>(rawClasses.size() * 2);
+        for (Map.Entry<String, byte[]> e : rawClasses.entrySet()) {
+            try {
+                ClassReader cr = new ClassReader(e.getValue());
+                shapes.put(cr.getClassName(), new ClassShape(cr.getSuperName(), cr.getInterfaces()));
+            } catch (Throwable unreadable) {
+                // analysed (and failed) on its own; it contributes no hierarchy edge
+            }
+        }
+        return new JarShapes(shapes);
+    }
+
+    /**
+     * As {@link #analyze(byte[])}, resolving a super class or interface that is
+     * not declared on the class through {@code jarShapes}, the classes of the
+     * same jar ({@code null} for a class analysed on its own).  Pass the same
+     * {@code jarShapes} for every class of the jar: it carries the jar's budget
+     * of super type names.
+     */
+    static AtomicSerialVerdict analyze(byte[] classBytes, JarShapes jarShapes) {
         if (classBytes == null) throw new NullPointerException("classBytes");
         AtomicSerialComplianceVisitor v = new AtomicSerialComplianceVisitor();
+        v.jarShapes = jarShapes != null ? jarShapes
+                : new JarShapes(Collections.<String, ClassShape>emptyMap());
         try {
             ClassReader cr = new ClassReader(classBytes);
             cr.accept(v, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
@@ -324,9 +437,13 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     public void visit(int version, int access, String name, String signature,
                       String superName, String[] interfaces) {
         classInternalName = name;
+        isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
+        hasModuleFlag = (access & Opcodes.ACC_MODULE) != 0;
+        superInternal = superName;
+        interfaceInternals = interfaces == null ? new String[0] : interfaces.clone();
         if (interfaces != null) {
             for (String iface : interfaces) {
-                if (SERIALIZABLE_INTERNAL.equals(iface)) {
+                if (SERIALIZABLE_INTERNAL.equals(iface) || EXTERNALIZABLE_INTERNAL.equals(iface)) {
                     implementsSerializable = true;
                 }
             }
@@ -357,6 +474,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         // those fields.  A class with no non-static fields (e.g. a
         // delegation-only proxy subclass) inherits its serial form entirely
         // from the superclass and does not need either.
+        hasMethodsOrFields = true;
         if ((access & Opcodes.ACC_STATIC)    == 0
                 && (access & Opcodes.ACC_TRANSIENT) == 0) {
             hasNonStaticInstanceFields = true;
@@ -367,6 +485,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     @Override
     public MethodVisitor visitMethod(int access, String name, String descriptor,
                                       String signature, String[] exceptions) {
+        hasMethodsOrFields = true;
         if ("<init>".equals(name) && GET_ARG_CTOR_DESC.equals(descriptor)) {
             hasGetArgConstructor = true;
             // (GetArg) constructors are always instance methods: slot 0 is
@@ -395,7 +514,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         // constructor.  COMPLIANT's own javadoc requires both.
         if ("serialize".equals(name)
                 && classInternalName != null
-                && ("(" + PUT_ARG_TYPE_DESC + "L" + classInternalName + ";)V").equals(descriptor)
+                && (new StringBuilder("(").append(PUT_ARG_TYPE_DESC).append("L").append(classInternalName).append(";)V").toString()).equals(descriptor)
                 && (access & Opcodes.ACC_STATIC) != 0
                 && (access & Opcodes.ACC_PUBLIC) != 0) {
             hasSerializeMethod = true;
@@ -414,7 +533,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             int trackedSlot = staticGetArgParamSlot(descriptor);
             if (trackedSlot >= 0) {
                 CheckMethodAnalyzer cma = new CheckMethodAnalyzer(ASM_API, trackedSlot, false);
-                checkMethodAnalyzers.put(name + "\0" + descriptor, cma);
+                checkMethodAnalyzers.put(candidateKey(name, descriptor), cma);
                 return cma;
             }
         }
@@ -520,13 +639,26 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
     // -------------------------------------------------------------------------
 
     private AtomicSerialVerdict computeVerdict() {
+        // Only a module descriptor and java.lang.Object have no super class, and
+        // the JVM defines no class file of the descriptor's form: NA is safe for
+        // it.  The module flag alone proves nothing.  Below class file version 53
+        // the JVM ignores the flag and DEFINES a flagged class that has a super
+        // class (measured 2026-12-23, DirtyChai 27 and JDK 21), as it defines a
+        // class merely named "module-info".  So whatever has the flag or no super
+        // class and is not the whole descriptor form is refused as unparsable.
+        if (hasModuleFlag || (superInternal == null && !OBJECT_INTERNAL.equals(classInternalName))) {
+            return isModuleDescriptor()
+                    ? AtomicSerialVerdict.NA : AtomicSerialVerdict.MISSING_CONSTRUCTOR;
+        }
+
         // If class has a GetArg constructor but no annotation
         if (hasGetArgConstructor && !hasAtomicSerialAnnotation) {
             return AtomicSerialVerdict.NOT_ANNOTATED;
         }
 
-        // Not serializable and not annotated @AtomicSerial -> N/A
-        if (!implementsSerializable && !hasAtomicSerialAnnotation) {
+        // Not serializable (declared, or inherited through a super class or
+        // interface that can be resolved) and not annotated @AtomicSerial -> N/A
+        if (!implementsSerializable && !hasAtomicSerialAnnotation && !inheritsSerializable()) {
             return AtomicSerialVerdict.NA;
         }
 
@@ -542,15 +674,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
         // serialForm()/serialize() requirements below are skipped for
         // @Stateless.  Such a subclass legitimately delegates validation to
         // its (validated) superclass via super(arg).
-        String zShapedGenuineCandidateKey = null;
+        MethodKey zShapedGenuineCandidateKey = null;
         if (hasGetArgConstructor && !hasStatelessAnnotation) {
             boolean orderingGenuine = ctorAnalyzer != null && isGenuine(ctorAnalyzer);
             if (ctorAnalyzer != null) {
-                for (String key : ctorAnalyzer.preSuperCandidateKeys) {
+                for (MethodKey key : ctorAnalyzer.preSuperCandidateKeys) {
                     CheckMethodAnalyzer cma = checkMethodAnalyzers.get(key);
                     if (cma == null || !isGenuine(cma)) continue;
                     orderingGenuine = true;
-                    if (zShapedGenuineCandidateKey == null && descriptorOf(key).endsWith(")Z")) {
+                    if (zShapedGenuineCandidateKey == null && key.descriptor.endsWith(")Z")) {
                         zShapedGenuineCandidateKey = key;
                     }
                 }
@@ -596,14 +728,362 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             return AtomicSerialVerdict.COMPLIANT;
         }
 
-        // Serializable but no @AtomicSerial annotation -> N/A
-        return AtomicSerialVerdict.NA;
+        // Serializable, no @AtomicSerial annotation and no (GetArg) constructor
+        // (the NOT_ANNOTATED case returned above): plain Java serialization,
+        // which cannot ride the DER path and is an unvalidated deserialization
+        // path.  Flagged (CL-ATOMICDER-0020, RL-JGDMS-0358).  Of what reaches
+        // here only an interface is excluded: it has no constructor or
+        // readObject to run.  (An annotated interface returned
+        // MISSING_CONSTRUCTOR above.)  An abstract class is flagged, and so is a
+        // subclass of a Serializable one: a superclass's readObject runs when a
+        // concrete subclass is read, and nothing here proves JGDMS never reads
+        // them.  An enum reaches here only when something other than
+        // java.lang.Enum makes it Serializable; one that is Serializable through
+        // Enum alone returned NA above.
+        if (isInterface) {
+            return AtomicSerialVerdict.NA;
+        }
+        return AtomicSerialVerdict.MISSING_CONSTRUCTOR;
     }
 
-    /** Extracts the descriptor half of a {@code name + "\0" + descriptor} key. */
-    private static String descriptorOf(String key) {
-        int i = key.indexOf('\0');
-        return i < 0 ? "" : key.substring(i + 1);
+    /** Whether the class file has the form JVMS 4.1 gives a module descriptor. */
+    private boolean isModuleDescriptor() {
+        return hasModuleFlag && "module-info".equals(classInternalName) && superInternal == null
+                && interfaceInternals.length == 0 && !hasMethodsOrFields;
+    }
+
+    /**
+     * Whether the class is Serializable through its super class or an interface
+     * it declares, followed up the hierarchy: through the classes of the same
+     * jar ({@link #jarShapes}), through JDK types, which are asked of the JDK
+     * itself, and through any other type, which is asked of the engine's own
+     * class loader (everything on the engine's class path).  Iterative with a visited set,
+     * so a crafted cyclic or very deep hierarchy neither loops nor overflows the
+     * stack.  A super class that is in none of those places cannot be decided
+     * and counts as not Serializable: reporting it INCONCLUSIVE needs a verdict
+     * the wire does not carry (STD-006 s5.5 note).
+     *
+     * <p>A class file of the jar does NOT settle a name by itself: the JDK and
+     * the engine's loader are asked about that name as well, and either one
+     * saying Serializable decides.  The jar's copy used to be taken as the whole
+     * answer, so a jar that carried a class file declaring itself
+     * {@code java/util/ArrayList} (stored under any path) with no Serializable in
+     * it got NA for its own subclass of ArrayList and derived COMPLIANT, and the
+     * same for {@code net/jini/core/entry/Entry} (Fable review 2026-12-14, round
+     * 3; measured, {@code SupertypeResolutionTest}).  At the client no loader but
+     * the JDK's defines {@code java.*}, and the codebase loader asks its parent
+     * first for every name that is not preferred, so the jar's copy is not the
+     * type the class gets there.  Which of the two the client takes is not
+     * knowable here; a class that is Serializable under either reading is
+     * treated as Serializable.
+     */
+    private boolean inheritsSerializable() {
+        Deque<String> pending = new ArrayDeque<String>();
+        // Every name queued, with the name it was reached from (null: this class).
+        Map<String, String> seen = new HashMap<String, String>();
+        // ArrayDeque takes no null: java.lang.Object, here or in the jar, has no super class to follow.
+        if (superInternal != null) {
+            queue(superInternal, null, pending, seen);
+        }
+        for (String iface : interfaceInternals) {
+            queue(iface, null, pending, seen);
+        }
+        while (!pending.isEmpty()) {
+            String name = pending.poll();
+            if (OBJECT_INTERNAL.equals(name)) {
+                continue;
+            }
+            // Answered for an earlier class of this jar: see JarShapes.
+            Boolean known = jarShapes.reachesSerializable.get(name);
+            if (Boolean.FALSE.equals(known)) {
+                continue;
+            }
+            if (known != null || SERIALIZABLE_INTERNAL.equals(name) || EXTERNALIZABLE_INTERNAL.equals(name)) {
+                jarShapes.foundSerializable(name, seen);
+                return true;
+            }
+            ClassShape shape = jarShapes.get(name);
+            if (shape != null) {
+                jarShapes.followed++;
+                if (shape.superName != null) {
+                    queue(shape.superName, name, pending, seen);
+                }
+                for (String iface : shape.interfaces) {
+                    queue(iface, name, pending, seen);
+                }
+            }
+            // Not "else": see above, the jar's own class of this name is not the last word.
+            // Through jarShapes, so a name is asked once for the whole jar and the names are bounded.
+            if (jarShapes.serializableOutsideTheJar(name)) {
+                jarShapes.foundSerializable(name, seen);
+                return true;
+            }
+        }
+        // The walk ran out: everything above each name it saw was in it, so none leads anywhere.
+        for (String name : seen.keySet()) {
+            jarShapes.reachesSerializable.put(name, Boolean.FALSE);
+        }
+        return false;
+    }
+
+    private static void queue(String name, String from, Deque<String> pending, Map<String, String> seen) {
+        if (!seen.containsKey(name)) {
+            seen.put(name, from);
+            pending.add(name);
+        }
+    }
+
+    /**
+     * Asks whether a super type is Serializable as the JDK or the engine's own
+     * class path has it, loading it without initialising it: a {@code java.*}
+     * type from the JDK's own loaders only; a {@code javax.*} type from the
+     * JDK's loaders and, when they do not have it, from the engine's own class
+     * loader ({@link #ENGINE_LOADER}); any other type from the engine's loader.
+     *
+     * <p>Only {@code java.*} is the JDK's alone (no other loader may define it).
+     * {@code javax.*} is not: an extension on the class path ({@code javax.jms},
+     * {@code javax.servlet}, ...) is in the engine's loader and not in the
+     * platform loader.  A {@code javax.*} name was asked of the platform loader
+     * only, so the subclass of a Serializable class-path {@code javax.*} type
+     * was NA and its jar derived COMPLIANT (Fable review 2026-12-14, round 3;
+     * measured, {@code SupertypeResolutionTest}).  The JDK's loaders are not
+     * asked first for every name: that second question cost 243 bytes of held
+     * heap for each absent name instead of 179 (same review, same measurement
+     * as {@link #MAX_SUPERTYPE_NAMES_ASKED}).
+     *
+     * <p>The name is chosen by the jar under analysis and names a class of the
+     * engine's own class path, so it is never initialised: {@code initialize}
+     * stays {@code false} in {@link #loadOrNull}, or the jar's author picks
+     * which static initialisers run in the engine.
+     *
+     * <p>An enum type ({@code java.lang.Enum} included) is answered "no": its
+     * serialization ignores {@code readObject} and resolves a constant by name.
+     * The interfaces an enum of the jar declares are still followed by the
+     * caller.  A type that is not there is undecided and counts
+     * as not Serializable; a type that cannot be linked, or whose lookup failed,
+     * fails the analysis ({@link #loadOrNull}).
+     *
+     * <p>Two things here were fail-open (Fable review 2026-12-14, round 2):
+     * <ul>
+     * <li>The lookup was {@code Class.forName(name, false, null)} inside
+     *     {@code catch (Throwable)}.  With a SecurityManager that call checks
+     *     {@code RuntimePermission("getClassLoader")} against every caller on
+     *     the stack, and the refusal was caught and read as "not Serializable":
+     *     an exception or collection subclass got NA again, on exactly the
+     *     platform that installs a SecurityManager.  The lookup now runs in
+     *     {@code doPrivileged}, so only this engine's own domain needs the
+     *     permission, and a {@code SecurityException} is NOT caught: the
+     *     analysis fails and no verdict is issued.  The {@code doPrivileged}
+     *     lists {@code getClassLoader} alone (Opus review round 3): the jar
+     *     chooses the name, so a restricted package it names is for the
+     *     caller's right to decide, not for this engine to lend.  This holds
+     *     where a limited {@code doPrivileged} narrows.  It does not on
+     *     DirtyChai (measured 2026-12-23), where such a name is still looked up
+     *     with everything the policy grants this engine; nothing is
+     *     initialised either way.</li>
+     * <li>The bootstrap loader does not define every JDK module:
+     *     {@code java.sql}, {@code java.security.jgss}, {@code java.net.http}
+     *     and others belong to the platform loader, so a subclass of
+     *     {@code java.sql.SQLException} got NA.  The platform loader is asked;
+     *     it delegates to the bootstrap loader and sees no application class.</li>
+     * </ul>
+     *
+     * @throws SecurityException if this engine's domain may not reach the JDK's
+     *         loaders: the question cannot be answered, so it is not answered "no"
+     */
+    private static boolean supertypeIsSerializable(String internalName) {
+        final String binaryName = internalName.replace('/', '.');
+        final boolean javaName = internalName.startsWith("java/");
+        final boolean javaxName = internalName.startsWith("javax/");
+        Class<?> type = AccessController.doPrivileged(new PrivilegedAction<Class<?>>() {
+            @Override
+            public Class<?> run() {
+                if (javaName) {
+                    return loadOrNull(binaryName, jdkLoader());
+                }
+                Class<?> found = javaxName ? loadOrNull(binaryName, jdkLoader()) : null;
+                return found != null ? found : loadOrNull(binaryName, ENGINE_LOADER);
+            }
+        }, null, new RuntimePermission("getClassLoader"));
+        return type != null
+                && !Enum.class.isAssignableFrom(type)
+                && java.io.Serializable.class.isAssignableFrom(type);
+    }
+
+    /**
+     * The most distinct super type names one jar's analysis asks of the JDK and
+     * the engine's loader; one more and the analysis fails with no verdict.
+     *
+     * <p>Why there is a bound.  The names come from the jar.  A name nobody has
+     * costs a failed class load, and the JVM's class loaders keep an entry for
+     * every name they were ever asked, for the life of the loader.  Measured
+     * (Fable review 2026-12-14, round 3; branch commit 7371b26b6, DirtyChai JDK
+     * 27-internal, the surefire JVM of this module; 10 class files of 30,000
+     * absent interface names each, 8.29 MB in all): 27.4 s, and 53.7 MB of heap
+     * still held after GC, 179 bytes a name; analysing the same names again
+     * held no more.  Nothing bounded the number of names (a class file may name
+     * 65,535 interfaces), and each class asked about its super types afresh:
+     * a 107 KB jar of one class naming 15,000 absent interfaces and 20
+     * subclasses of it took 29.6 s, and 1.6 s once an answer is kept for the
+     * jar ({@link JarShapes}); the time grew with every further subclass.
+     *
+     * <p>Why 20,000.  A POLICY bound, not a measured need: four times
+     * {@code JarAnalyzer}'s cap of 5,000 class entries, so a jar would have to
+     * average more than four super types per class that no other class of it
+     * shares.  At the measured cost that is at most about 2 s and 5 MB a jar.
+     * Not ruled by the operator; change it here if it refuses a real jar.
+     */
+    static final int MAX_SUPERTYPE_NAMES_ASKED = 20_000;
+
+    /**
+     * The loader that loaded this engine, taken once in {@code doPrivileged}.
+     * A super type that is not {@code java.*} is asked of it by name (a
+     * {@code javax.*} one when the JDK's own loaders do not have it), so the
+     * JGDMS platform's own Serializable types
+     * ({@code net.jini.core.entry.Entry} and its implementors) are decided
+     * (Opus and Fable reviews 2026-12-14, round 2, T2).  An explicit loader,
+     * never the thread context loader.  It may be {@code null} (the bootstrap
+     * loader).
+     */
+    private static final ClassLoader ENGINE_LOADER = AccessController.doPrivileged(
+            new PrivilegedAction<ClassLoader>() {
+                @Override
+                public ClassLoader run() {
+                    return AtomicSerialComplianceVisitor.class.getClassLoader();
+                }
+            });
+
+    /**
+     * Loads {@code binaryName} from {@code loader} without initialising it.
+     * Only "there is no such class" is an answer ({@code null}: the type is
+     * undecided, as it was before; STD-006 s5.5 limit).  A class that cannot be
+     * linked ({@link LinkageError}), or a lookup that failed, is not "not
+     * Serializable": it fails the analysis.  Any other throwable (a
+     * {@code SecurityException} included) propagates and fails it too.
+     *
+     * <p>A lookup that failed is told from an absent class by the causes of the
+     * {@code ClassNotFoundException} ({@link #saysOnlyThatThereIsNoSuchClass}).
+     * This sees only what the loader reports.  The JDK's application loader
+     * drops an {@code IOException} while reading a class on its class path and
+     * reports the class absent with no cause (DirtyChai JDK 27,
+     * {@code BuiltinClassLoader.findClassOnClassPathOrNull}), and any delegating
+     * loader drops its parent's exception; a read fault of that kind still
+     * reads as absence here.  The loader the service starter gives the engine
+     * ({@code ExportClassLoader}, JGDMS's {@code RFC3986URLClassLoader}) gave
+     * no cause either, so in a deployed engine this rule decided nothing; since
+     * 2026-12-23 that loader reports a jar entry it has and cannot read with
+     * the {@code IOException} as the cause (Fable review, round 4).
+     *
+     * <p>A jar of the class path that could not be opened when first needed is
+     * dropped for the life of the loader, one that a jar's index names included
+     * unless it is fetched over the network: that one is tried again.  JGDMS's
+     * loader reports the failure: every later "no such class" from it carries
+     * it as its cause, so it fails the analysis here; a jar that does
+     * not exist is an ordinary absence.  Not solved: the JDK's own loaders
+     * ({@code URLClassPath.getLoader}) report nothing, and every type in such a
+     * jar reads as absent from then on.
+     *
+     * <p>Which loader answers.  The starter's loader asks its parent first, and
+     * its parent is the JDK's application loader, so a type in a jar of the
+     * JVM's class path is answered by the JDK's loader whatever JGDMS's loader
+     * reports.  Where the engine's own jar is on the JVM's class path as well
+     * (the {@code host2-bae} image: {@code -cp /opt/jgdms/lib/*}), the loader
+     * asked here is the JDK's and none of the reports above is made (Fable
+     * review round 6, 2026-12-23; read in the start configuration, the image
+     * was not run).
+     *
+     * @throws UnresolvableSupertypeException if the class cannot be linked, or
+     *         the loader reports a failure and not an absence
+     */
+    static Class<?> loadOrNull(String binaryName, ClassLoader loader) {
+        try {
+            return Class.forName(binaryName, false, loader);
+        } catch (ClassNotFoundException notLoaded) {
+            if (saysOnlyThatThereIsNoSuchClass(notLoaded)) {
+                return null;
+            }
+            throw new UnresolvableSupertypeException(binaryName, notLoaded);
+        } catch (LinkageError unlinkable) {
+            throw new UnresolvableSupertypeException(binaryName, unlinkable);
+        }
+    }
+
+    /**
+     * Whether every cause under {@code notFound} is itself a
+     * {@code ClassNotFoundException} (or there is none).  {@code URLClassLoader}
+     * reports a class it has and cannot read with the {@code IOException} as the
+     * cause, and {@code PreferredClassLoader} likewise when it cannot read its
+     * preferred list.  "Any cause means failure" would be wrong too: JGDMS's
+     * {@code BundleDelegatingClassLoader} wraps one absence in another for every
+     * name nobody has, and would have every such jar refused.  A cycle of causes
+     * is not an absence.
+     */
+    private static boolean saysOnlyThatThereIsNoSuchClass(ClassNotFoundException notFound) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        seen.add(notFound);
+        for (Throwable cause = notFound.getCause(); cause != null; cause = cause.getCause()) {
+            if (!(cause instanceof ClassNotFoundException) || !seen.add(cause)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a super type is Serializable cannot be said, because the type cannot
+     * be linked or looking it up failed: the analysis fails and no verdict is
+     * issued ({@link JarAnalyzer#analyze} reports an {@code AnalysisException}).
+     */
+    static final class UnresolvableSupertypeException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        UnresolvableSupertypeException(String binaryName, Throwable cause) {
+            super(new StringBuilder("The super type ").append(binaryName)
+                    .append(" could not be loaded, so whether it is Serializable cannot be decided")
+                    .toString(), cause);
+        }
+    }
+
+    /**
+     * The classes of a jar name more distinct super types than
+     * {@link #MAX_SUPERTYPE_NAMES_ASKED}: the analysis fails and no verdict is
+     * issued ({@link JarAnalyzer#analyze} reports an {@code AnalysisException}).
+     */
+    static final class SupertypeBudgetException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        SupertypeBudgetException() {
+            super(new StringBuilder("The jar's classes name more than ").append(MAX_SUPERTYPE_NAMES_ASKED)
+                    .append(" distinct super types").toString());
+        }
+    }
+
+    /**
+     * The loader at the top of the system class loader's parent chain: the
+     * platform loader (the extension loader on Java 8, which this module still
+     * compiles for, so {@code ClassLoader.getPlatformClassLoader()} cannot be
+     * named).  Call inside {@code doPrivileged}.
+     */
+    private static ClassLoader jdkLoader() {
+        ClassLoader loader = ClassLoader.getSystemClassLoader();
+        for (ClassLoader parent = loader.getParent(); parent != null; parent = loader.getParent()) {
+            loader = parent;
+        }
+        return loader;
+    }
+
+    /**
+     * The key of a check-method candidate: its name and descriptor, whichever
+     * class the call names (as before), in a {@link MethodKey} with no owner.
+     * The key used to be a string joined from the two, made anew for every
+     * static method with a {@code GetArg} parameter and for every such call in
+     * a {@code (GetArg)} constructor, and kept: the length of the names again
+     * each time, however often the class file used the same ones (review of
+     * 2026-12-23; measured, NameLengthCostTest).  A {@code MethodKey} holds
+     * the strings ASM hands out and no copy.
+     */
+    private static MethodKey candidateKey(String name, String descriptor) {
+        return new MethodKey("", name, descriptor);
     }
 
     /**
@@ -669,9 +1149,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
         private boolean seenTerminalCall = false;
 
-        /** {@code name + "\0" + descriptor} for every pre-terminal-call
+        /** The {@link #candidateKey} of every pre-terminal-call
          *  {@code INVOKESTATIC} whose descriptor includes a GetArg parameter. */
-        final List<String> preSuperCandidateKeys = new ArrayList<String>();
+        final List<MethodKey> preSuperCandidateKeys = new ArrayList<MethodKey>();
 
         GetArgCtorAnalyzer(int api) {
             // (GetArg) constructors are instance methods: this=slot 0,
@@ -730,7 +1210,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             // constructor's body.
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             if (opcode == Opcodes.INVOKESTATIC && descriptor.contains(GET_ARG_TYPE_DESC)) {
-                preSuperCandidateKeys.add(name + "\0" + descriptor);
+                preSuperCandidateKeys.add(candidateKey(name, descriptor));
             }
             if (lastInitCallWasTerminal) {
                 // The terminal call itself is handled by the shared
@@ -916,8 +1396,7 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
 
         // JVM descriptor of GetArg.validateInvariants
         private static final String VALIDATE_INVARIANTS_DESC =
-                "([Ljava/lang/String;[Ljava/lang/Class;[Z)" +
-                "Lorg/apache/river/api/io/AtomicSerial$GetArg;";
+                "([Ljava/lang/String;[Ljava/lang/Class;[Z)Lorg/apache/river/api/io/AtomicSerial$GetArg;";
 
         /** Local slot holding the {@code GetArg}-typed value this analyser
          *  is tracking reads/receivers against. */
@@ -1475,7 +1954,9 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
             // happen for *every* call (not just <init>), to keep the
             // stack's depth accounting correct for whatever instruction
             // comes next -- see thisOriginStack's javadoc.
-            int argCount = Type.getArgumentTypes(descriptor).length;
+            // Counted, not listed: this runs for every call, and a list of a
+            // long descriptor's arguments was made and dropped each time.
+            int argCount = Type.getArgumentCount(descriptor);
             boolean callHasReceiver = opcode != Opcodes.INVOKESTATIC;
             popOrigins(argCount);
             boolean receiverIsConfirmedThis = callHasReceiver && popReceiverIsThis();

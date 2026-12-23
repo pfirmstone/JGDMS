@@ -140,6 +140,32 @@ public class AnalysisRequestTest {
         }
     }
 
+    /**
+     * CL-ATOMICDER-0025: STD-006 section 7.4 key rule point 4 says the key
+     * equals the digest, so the canonical form is lower-case hex and an
+     * upper-case spelling of the right digest is a different, refused string.
+     */
+    @Test
+    public void testUpperCaseSpellingOfTheRightHashRejected() throws Exception {
+        byte[] jarBytes = normalisedJar();
+        String upper = sha256Hex(jarBytes).toUpperCase(java.util.Locale.ROOT);
+        Assert.assertNotEquals(sha256Hex(jarBytes), upper);
+
+        AnalysisRequest req = new AnalysisRequest(
+                jarBytes, upper, new Uri("https://example.com/test.jar"));
+        byte[] serialized = serialize(req);
+
+        try {
+            deserialize(serialized);
+            Assert.fail("Expected InvalidObjectException for an upper-case contentHash");
+        } catch (InvalidObjectException expected) {
+            Assert.assertTrue(
+                    "message should mention contentHash",
+                    expected.getMessage() != null
+                            && expected.getMessage().contains("contentHash"));
+        }
+    }
+
     // =========================================================================
     // maxBfsDepth ceiling (Fix 4) — enforced at both the public constructor
     // and check()/deserialization, since a locally-constructed request never

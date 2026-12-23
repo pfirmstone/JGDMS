@@ -305,6 +305,45 @@ public class ConstrainableProxyComplianceVisitorTest {
         ConstrainableProxyComplianceVisitor.extract(null);
     }
 
+    /**
+     * One {@code Walks} serves a whole jar, so a class analysed after its
+     * super class is answered from what the super class's walk kept.  Here
+     * everything that puts the subclass in scope is inherited: the base is
+     * {@code @AtomicSerial} and holds the remote reference, the subclass adds
+     * nothing.  A walk that kept "no answer" for the classes it passed made the
+     * subclass NA, which is on the allow-list; the round 5 tests did not see it
+     * (Fable review round 5, 2026-12-23: mutant A16b survived).  Runtime tier:
+     * fast.
+     */
+    @Test
+    public void testSubclassAnalysedAfterItsSuperclass_isAnsweredFromTheKeptWalk() {
+        String base = PKG + "KeptBase";
+        String sub = PKG + "KeptSub";
+        Map<String, ConstrainableProxyComplianceVisitor.ProxyClassFacts> all =
+                new HashMap<String, ConstrainableProxyComplianceVisitor.ProxyClassFacts>();
+        byte[][] classes = {
+            fooService(),
+            proxyClass(base, "java/lang/Object", new String[]{ FOO_SERVICE }, true, false,
+                    FOO_SERVICE, Setc.NONE, null),
+            proxyClass(sub, base, new String[0], false, false, null, Setc.NONE, null)
+        };
+        for (byte[] c : classes) {
+            ConstrainableProxyComplianceVisitor.ProxyClassFacts f =
+                    ConstrainableProxyComplianceVisitor.extract(c);
+            all.put(f.internalName, f);
+        }
+        String[][] orders = { { base, sub }, { sub, base } };
+        for (String[] order : orders) {
+            ConstrainableProxyComplianceVisitor.Walks walks = new ConstrainableProxyComplianceVisitor.Walks();
+            for (String name : order) {
+                assertEquals(new StringBuilder(name).append(", analysed in the order ")
+                                .append(Arrays.toString(order)).toString(),
+                        ConstrainableProxyVerdict.NON_CONSTRAINABLE,
+                        ConstrainableProxyComplianceVisitor.verdict(all.get(name), all, walks));
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Harness
     // -----------------------------------------------------------------------

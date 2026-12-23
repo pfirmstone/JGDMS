@@ -236,6 +236,27 @@ public final class RegistryVerdict {
     }
 
     /**
+     * Whether this verdict's signed URL set is exactly the content address
+     * {@code urn:sha256:<contentHash>} of one jar, and nothing else.  The
+     * comparison is exact: STD-006 7.4 key rule point 4 says the key equals the
+     * digest, and the canonical spelling is lower-case hex, so an upper-case
+     * spelling does not bind.  A verdict that also names other content says
+     * nothing exact about this jar.  This says nothing about the signature:
+     * verify that first.  The single definition of "this verdict is for this
+     * jar", used by the class-loading client and by the sub-process grant
+     * orchestrator (CL-ATOMICDER-0014, CL-ATOMICDER-0025).
+     *
+     * @param contentHash the jar's lower-case SHA-256 hex digest; {@code null}
+     *        binds nothing
+     * @return {@code true} only if the verdict names exactly that content address
+     */
+    public boolean bindsContentHash(String contentHash) {
+        if (contentHash == null || codebaseUrlCache.length != 1) return false;
+        return codebaseUrlCache[0].toString().equals(
+                new StringBuilder("urn:sha256:").append(contentHash).toString());
+    }
+
+    /**
      * Returns the verdict determined by the registry's quorum policy.
      *
      * @return the verdict; never {@code null}
@@ -324,6 +345,10 @@ public final class RegistryVerdict {
         } catch (NoSuchAlgorithmException | InvalidKeyException
                 | SignatureException e) {
             // Fail-closed: any cryptographic failure means "not verified".
+            return false;
+        } catch (IllegalArgumentException e) {
+            // A URL string with no UTF-8 encoding has no canonical TBS
+            // (CL-ATOMICDER-0026): nothing was signed over it, so not verified.
             return false;
         }
     }

@@ -71,7 +71,7 @@ public class AtomicSerialComplianceVisitorTest {
 
     /** {@code Lorg/apache/river/api/io/AtomicSerial;} */
     private static final String ATOMIC_SERIAL_DESC =
-            "L" + ATOMIC_SERIAL + ";";
+            "Lorg/apache/river/api/io/AtomicSerial;";
 
     /** {@code org/apache/river/api/io/AtomicSerial$GetArg} */
     private static final String GET_ARG =
@@ -79,7 +79,7 @@ public class AtomicSerialComplianceVisitorTest {
 
     /** {@code (Lorg/apache/river/api/io/AtomicSerial$GetArg;)V} */
     private static final String GET_ARG_CTOR_DESC =
-            "(L" + GET_ARG + ";)V";
+            "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)V";
 
     /** {@code org/apache/river/api/io/AtomicSerial$SerialForm} */
     private static final String SERIAL_FORM =
@@ -91,7 +91,7 @@ public class AtomicSerialComplianceVisitorTest {
 
     /** {@code Lorg/apache/river/api/io/AtomicSerial$PutArg;} */
     private static final String PUT_ARG_DESC =
-            "L" + PUT_ARG + ";";
+            "Lorg/apache/river/api/io/AtomicSerial$PutArg;";
 
     private static final String SERIALIZABLE = "java/io/Serializable";
 
@@ -503,6 +503,42 @@ public class AtomicSerialComplianceVisitorTest {
         byte[] classBytes = buildNonSerializableClass("TestNonSerializable");
         assertEquals(AtomicSerialVerdict.NA,
                      AtomicSerialComplianceVisitor.analyze(classBytes));
+    }
+
+    /**
+     * CL-ATOMICDER-0020 / RL-JGDMS-0358: a {@code Serializable} class with no
+     * {@code @AtomicSerial} annotation and no {@code (GetArg)} constructor can
+     * only ride plain Java serialization.  It used to yield {@code NA}, so its
+     * jar could derive COMPLIANT; it must yield {@code MISSING_CONSTRUCTOR}.
+     */
+    @Test
+    public void testSerializableWithoutAnnotationOrGetArgCtor_isFlagged() {
+        byte[] classBytes = buildPlainSerializableClass("TestPlainSerializable", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     AtomicSerialComplianceVisitor.analyze(classBytes));
+    }
+
+    /** An abstract Serializable class is flagged too: its readObject runs for a subclass. */
+    @Test
+    public void testAbstractSerializableWithoutAnnotation_isFlagged() {
+        byte[] classBytes = buildPlainSerializableClass("TestAbstractSerializable", true);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     AtomicSerialComplianceVisitor.analyze(classBytes));
+    }
+
+    /** An interface that extends {@code Serializable} has no constructor or readObject: NA. */
+    @Test
+    public void testSerializableInterface_isNA() {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V11,
+                 Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+                 "au/net/zeus/jgdms/bae/test/TestSerializableInterface",
+                 null,
+                 "java/lang/Object",
+                 new String[]{ SERIALIZABLE });
+        cw.visitEnd();
+        assertEquals(AtomicSerialVerdict.NA,
+                     AtomicSerialComplianceVisitor.analyze(cw.toByteArray()));
     }
 
     /**
@@ -1039,7 +1075,7 @@ public class AtomicSerialComplianceVisitorTest {
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
                 "check",
-                "(L" + GET_ARG + ";)Z",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z",
                 null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);          // arg
@@ -1078,7 +1114,7 @@ public class AtomicSerialComplianceVisitorTest {
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
                 "check",
-                "(L" + GET_ARG + ";)Z",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z",
                 null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);          // arg
@@ -1115,7 +1151,7 @@ public class AtomicSerialComplianceVisitorTest {
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
                 "check",
-                "(L" + GET_ARG + ";)Z",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z",
                 null, new String[]{ "java/io/IOException" });
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -1163,7 +1199,7 @@ public class AtomicSerialComplianceVisitorTest {
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V11,
                  Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
-                 "au/net/zeus/jgdms/bae/test/" + simpleName,
+                 new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
                  null,
                  "java/lang/Object",
                  new String[]{ SERIALIZABLE });
@@ -1188,7 +1224,7 @@ public class AtomicSerialComplianceVisitorTest {
         MethodVisitor cv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
                 "check",
-                "(L" + GET_ARG + ";)Z",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z",
                 null, IOEXC_CNFE);
         cv.visitCode();
         cv.visitInsn(Opcodes.ICONST_1);
@@ -1207,16 +1243,16 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         // INVOKESPECIAL bridge ctor first (wrong order)
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL,
-                "au/net/zeus/jgdms/bae/test/" + simpleName,
+                new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
                 "<init>",
-                "(L" + GET_ARG + ";Z)V",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Z)V",
                 false);
         // INVOKESTATIC check after (too late)
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitMethodInsn(Opcodes.INVOKESTATIC,
-                "au/net/zeus/jgdms/bae/test/" + simpleName,
+                new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
                 "check",
-                "(L" + GET_ARG + ";)Z",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z",
                 false);
         mv.visitInsn(Opcodes.POP);
         mv.visitInsn(Opcodes.RETURN);
@@ -1251,7 +1287,7 @@ public class AtomicSerialComplianceVisitorTest {
         MethodVisitor cv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
                 "check",
-                "(L" + GET_ARG + ";)Z",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z",
                 null, IOEXC_CNFE);
         cv.visitCode();
         cv.visitVarInsn(Opcodes.ALOAD, 0);          // arg
@@ -1275,6 +1311,237 @@ public class AtomicSerialComplianceVisitorTest {
         return cw.toByteArray();
     }
 
+    // -----------------------------------------------------------------------
+    // Fable F4 / Opus 6: Serializable by inheritance, and Externalizable
+    // -----------------------------------------------------------------------
+
+    private static final String EXTERNALIZABLE = "java/io/Externalizable";
+
+    /** A class with the given super class and interfaces, and no members: all the analysis reads here. */
+    private static byte[] buildShape(String simpleName, String superName, boolean isInterface,
+                                     String... interfaces) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11,
+                 Opcodes.ACC_PUBLIC | (isInterface
+                         ? (Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT) : Opcodes.ACC_SUPER),
+                 new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
+                 null, superName, interfaces);
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    private static String internal(String simpleName) {
+        return new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
+    }
+
+    private static AtomicSerialVerdict analyzeInJar(String simpleName, byte[]... jarClasses) {
+        java.util.Map<String, byte[]> raw = new java.util.LinkedHashMap<String, byte[]>();
+        byte[] subject = null;
+        for (byte[] c : jarClasses) {
+            raw.put(new org.objectweb.asm.ClassReader(c).getClassName(), c);
+            if (new org.objectweb.asm.ClassReader(c).getClassName().equals(internal(simpleName))) {
+                subject = c;
+            }
+        }
+        return AtomicSerialComplianceVisitor.analyze(subject, AtomicSerialComplianceVisitor.shapesOf(raw));
+    }
+
+    /** {@code Externalizable} declared directly is plain Java serialization too. */
+    @Test
+    public void testExternalizableDirect_isFlagged() {
+        byte[] c = buildShape("ExtDirect", "java/lang/Object", false, EXTERNALIZABLE);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** The {@code Throwable} family is Serializable by inheritance: a hostile exception class. */
+    @Test
+    public void testSubclassOfJdkThrowable_isFlagged() {
+        byte[] c = buildShape("HostileException", "java/lang/Exception", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** A java.util collection is Serializable by inheritance. */
+    @Test
+    public void testSubclassOfJdkCollection_isFlagged() {
+        byte[] c = buildShape("HostileList", "java/util/ArrayList", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /**
+     * A JDK type the bootstrap loader does not define: {@code java.sql} belongs
+     * to the platform loader, so asking the bootstrap loader alone answered
+     * "no such class" and a hostile {@code SQLException} got NA (Fable review
+     * 2026-12-14, round 2).  Runtime tier: fast.
+     */
+    @Test
+    public void testSubclassOfJdkTypeOfThePlatformLoader_isFlagged() {
+        byte[] c = buildShape("HostileSqlException", "java/sql/SQLException", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** A super class of the same jar that is Serializable makes the subclass Serializable. */
+    @Test
+    public void testSubclassOfSerializableClassInTheSameJar_isFlagged() {
+        byte[] base = buildShape("Base", "java/lang/Object", false, SERIALIZABLE);
+        byte[] sub = buildShape("Sub", internal("Base"), false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, analyzeInJar("Sub", base, sub));
+    }
+
+    /** Two steps up the jar's own hierarchy, through an interface that extends Serializable. */
+    @Test
+    public void testImplementorOfSerializableInterfaceInTheSameJar_isFlagged() {
+        byte[] iface = buildShape("SerialIface", "java/lang/Object", true, SERIALIZABLE);
+        byte[] mid = buildShape("Mid", "java/lang/Object", false, internal("SerialIface"));
+        byte[] sub = buildShape("Leaf", internal("Mid"), false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, analyzeInJar("Leaf", iface, mid, sub));
+    }
+
+    /** A class whose super classes in the jar are not Serializable stays NA. */
+    @Test
+    public void testSubclassOfNonSerializableClassInTheSameJar_isNA() {
+        byte[] base = buildShape("PlainBase", "java/lang/Object", false);
+        byte[] sub = buildShape("PlainSub", internal("PlainBase"), false);
+        assertEquals(AtomicSerialVerdict.NA, analyzeInJar("PlainSub", base, sub));
+    }
+
+    /** A JDK super class that is not Serializable stays NA. */
+    @Test
+    public void testSubclassOfNonSerializableJdkClass_isNA() {
+        byte[] c = buildShape("PlainThread", "java/lang/Thread", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /**
+     * An enum's serialization ignores readObject and resolves by name, so an
+     * enum (java.lang.Enum is Serializable) is not flagged.  Design choice,
+     * reported: it keeps the verdict an enum already had.
+     */
+    @Test
+    public void testEnum_isNA() {
+        byte[] c = buildShape("Colour", "java/lang/Enum", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /**
+     * The enum exemption is for {@code java.lang.Enum} alone: an enum that
+     * declares {@code Serializable}, or implements an interface that extends it
+     * (here the platform's {@code Entry}), is flagged, as
+     * {@link AtomicSerialVerdict#NA} says.
+     */
+    @Test
+    public void testEnumSerializableByMoreThanEnum_isFlagged() {
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(
+                buildShape("DeclaredColour", "java/lang/Enum", false, SERIALIZABLE)));
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(
+                buildShape("EntryColour", "java/lang/Enum", false, "net/jini/core/entry/Entry")));
+    }
+
+    /**
+     * An interface is NA only without the annotation: an annotated one has no
+     * {@code (GetArg)} constructor to offer.
+     */
+    @Test
+    public void testAnnotatedSerializableInterface_isMissingConstructor() {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+                 internal("AnnotatedIface"), null, "java/lang/Object", new String[]{ SERIALIZABLE });
+        cw.visitAnnotation("Lorg/apache/river/api/io/AtomicSerial;", true).visitEnd();
+        cw.visitEnd();
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR,
+                     AtomicSerialComplianceVisitor.analyze(cw.toByteArray()));
+    }
+
+    /** A cyclic hierarchy (a crafted jar) terminates. */
+    @Test(timeout = 10000)
+    public void testCyclicHierarchy_terminates() {
+        byte[] a = buildShape("CycA", internal("CycB"), false);
+        byte[] b = buildShape("CycB", internal("CycA"), false);
+        assertEquals(AtomicSerialVerdict.NA, analyzeInJar("CycA", a, b));
+    }
+
+    /**
+     * A super class that is neither in the jar nor a JDK class cannot be
+     * resolved.  It is still NA: reporting it INCONCLUSIVE needs a verdict the
+     * wire does not have (see the STD-006 s5.5 note); this pins the limit.
+     */
+    @Test
+    public void testUnresolvableSuperclass_isStillNA_designQuestion() {
+        byte[] c = buildShape("Orphan", "some/unknown/Base", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /**
+     * {@code net.jini.core.entry.Entry} extends {@code Serializable} and is a
+     * JGDMS platform type, not a JDK one.  The engine asks its own class loader
+     * for a super type that is in neither the jar nor the JDK, so the
+     * implementor is seen as Serializable and flagged; it was NA, and its jar
+     * could derive COMPLIANT (Opus and Fable reviews 2026-12-14, round 2, T2).
+     */
+    @Test
+    public void testImplementorOfPlatformEntry_isFlagged() {
+        byte[] c = buildShape("EvilEntry", "java/lang/Object", false, "net/jini/core/entry/Entry");
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** A subclass of a platform class that is Serializable only through {@code Entry}. */
+    @Test
+    public void testSubclassOfAbstractEntry_isFlagged() {
+        byte[] c = buildShape("EvilAbstractEntry", "net/jini/entry/AbstractEntry", false);
+        assertEquals(AtomicSerialVerdict.MISSING_CONSTRUCTOR, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** The control: a platform type that is there and not Serializable is decided, and stays NA. */
+    @Test
+    public void testSubclassOfNonSerializablePlatformClass_isNA() {
+        byte[] c = buildShape("PlainPlatformSub", "org/apache/river/api/net/PrivateJarCopy", false);
+        assertEquals(AtomicSerialVerdict.NA, AtomicSerialComplianceVisitor.analyze(c));
+    }
+
+    /** Only a class that is absent is "unresolvable": the engine's loader says so with a ClassNotFoundException. */
+    @Test
+    public void testLoadOrNull_absentTypeIsNull() {
+        ClassLoader absent = new ClassLoader(null) { };
+        assertEquals(null, AtomicSerialComplianceVisitor.loadOrNull("some.unknown.Base", absent));
+    }
+
+    /**
+     * Any other failure to load a super type (a class that is there and cannot
+     * be linked) is not "not Serializable": there is no verdict.
+     */
+    @Test
+    public void testLoadOrNull_aLinkageErrorIsAFailure() {
+        ClassLoader broken = new ClassLoader(null) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) {
+                throw new NoClassDefFoundError(name);
+            }
+        };
+        try {
+            AtomicSerialComplianceVisitor.loadOrNull("some.broken.Base", broken);
+            org.junit.Assert.fail("a LinkageError must fail the analysis");
+        } catch (AtomicSerialComplianceVisitor.UnresolvableSupertypeException expected) {
+            org.junit.Assert.assertTrue(expected.getCause() instanceof NoClassDefFoundError);
+        }
+    }
+
+    /**
+     * Generates a class that implements {@code Serializable} but has neither
+     * the {@code @AtomicSerial} annotation nor a {@code (GetArg)} constructor.
+     */
+    private static byte[] buildPlainSerializableClass(String simpleName, boolean isAbstract) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+        cw.visit(Opcodes.V11,
+                 Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER
+                         | (isAbstract ? Opcodes.ACC_ABSTRACT : 0),
+                 new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
+                 null,
+                 "java/lang/Object",
+                 new String[]{ SERIALIZABLE });
+        addDefaultCtor(cw);
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
     /**
      * Generates a plain class that is neither {@code Serializable} nor
      * annotated with {@code @AtomicSerial}.
@@ -1283,7 +1550,7 @@ public class AtomicSerialComplianceVisitorTest {
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V11,
                  Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
-                 "au/net/zeus/jgdms/bae/test/" + simpleName,
+                 new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
                  null,
                  "java/lang/Object",
                  null);   // No Serializable
@@ -1329,14 +1596,14 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildInterveningUnrelatedStaticsClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         // private static boolean check(GetArg arg) {
         //   return arg.get("f", null, Object.class) != null;
         // }
         MethodVisitor cv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         cv.visitCode();
         cv.visitVarInsn(Opcodes.ALOAD, 0);
         cv.visitLdcInsn("f");
@@ -1365,7 +1632,7 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitVarInsn(Opcodes.ALOAD, 0);           // this
         mv.visitVarInsn(Opcodes.ALOAD, 1);           // arg (bridge ctor arg)
         mv.visitVarInsn(Opcodes.ALOAD, 1);           // arg (for check)
-        mv.visitMethodInsn(Opcodes.INVOKESTATIC, className, "check", "(L" + GET_ARG + ";)Z", false);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, className, "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", false);
         // stack: this, arg, checkResult
         mv.visitVarInsn(Opcodes.ALOAD, 1);           // arg (for requireNonNull)
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/Objects", "requireNonNull",
@@ -1373,7 +1640,7 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitInsn(Opcodes.POP);                   // discard, unrelated intervening call
         // stack again: this, arg, checkResult
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, className, "<init>",
-                "(L" + GET_ARG + ";Z)V", false);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Z)V", false);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(4, 2);
         mv.visitEnd();
@@ -1395,7 +1662,7 @@ public class AtomicSerialComplianceVisitorTest {
 
         MethodVisitor cv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         cv.visitCode();
         cv.visitInsn(Opcodes.ICONST_1);
         cv.visitInsn(Opcodes.IRETURN);
@@ -1420,7 +1687,7 @@ public class AtomicSerialComplianceVisitorTest {
 
         MethodVisitor cv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         cv.visitCode();
         cv.visitVarInsn(Opcodes.ALOAD, 0);          // arg
         cv.visitLdcInsn("f");
@@ -1475,7 +1742,7 @@ public class AtomicSerialComplianceVisitorTest {
 
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);          // arg
         mv.visitLdcInsn(fieldName);
@@ -1521,7 +1788,7 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildInlineExtractionLaunderedThroughExternalCallClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PUBLIC, "<init>", GET_ARG_CTOR_DESC, null, IOEXC_CNFE);
@@ -1536,7 +1803,7 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/String", "valueOf",
                 "(Ljava/lang/Object;)Ljava/lang/String;", false);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, className, "<init>",
-                "(L" + GET_ARG + ";Ljava/lang/String;)V", false);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Ljava/lang/String;)V", false);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(6, 2);
         mv.visitEnd();
@@ -1545,7 +1812,7 @@ public class AtomicSerialComplianceVisitorTest {
         // never loads slot 2 (the String parameter) at all.
         MethodVisitor bv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE, "<init>",
-                "(L" + GET_ARG + ";Ljava/lang/String;)V", null, IOEXC_CNFE);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Ljava/lang/String;)V", null, IOEXC_CNFE);
         bv.visitCode();
         bv.visitVarInsn(Opcodes.ALOAD, 0);
         bv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
@@ -1577,7 +1844,7 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildInlineExtractionExternalThenInternalCallClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         // private static String sameClassHelper(String s) { return s; }
         MethodVisitor hv = cw.visitMethod(
@@ -1645,7 +1912,7 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildCheckMethodInternalConstructorCallConsumesGetResultClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         // private static boolean check(GetArg arg) throws ... {
         //   new TestFoo(arg.get("f", null, Object.class));
@@ -1653,7 +1920,7 @@ public class AtomicSerialComplianceVisitorTest {
         // }
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitTypeInsn(Opcodes.NEW, className);
         mv.visitInsn(Opcodes.DUP);
@@ -1705,7 +1972,7 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildOrphanedNewPopBeforeBareTerminalPassThroughClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PUBLIC, "<init>", GET_ARG_CTOR_DESC, null, IOEXC_CNFE);
@@ -1721,7 +1988,7 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitInsn(Opcodes.ACONST_NULL);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, GET_ARG, "get", UNTYPED_GET, false);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, className, "<init>",
-                "(L" + GET_ARG + ";Ljava/lang/Object;)V", false);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Ljava/lang/Object;)V", false);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(5, 2);
         mv.visitEnd();
@@ -1729,7 +1996,7 @@ public class AtomicSerialComplianceVisitorTest {
         // private Foo(GetArg arg, Object ignored) { super(); }  -- no-op bridge.
         MethodVisitor bv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE, "<init>",
-                "(L" + GET_ARG + ";Ljava/lang/Object;)V", null, IOEXC_CNFE);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Ljava/lang/Object;)V", null, IOEXC_CNFE);
         bv.visitCode();
         bv.visitVarInsn(Opcodes.ALOAD, 0);
         bv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
@@ -1758,12 +2025,12 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildNestedInternalConstructorCallsClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String outerName = "au/net/zeus/jgdms/bae/test/" + simpleName + "Outer";
-        String innerName = "au/net/zeus/jgdms/bae/test/" + simpleName + "Inner";
+        String outerName = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).append("Outer").toString();
+        String innerName = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).append("Inner").toString();
 
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitTypeInsn(Opcodes.NEW, outerName);
         mv.visitInsn(Opcodes.DUP);
@@ -1776,7 +2043,7 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, innerName, "<init>",
                 "(Ljava/lang/Object;)V", false);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, outerName, "<init>",
-                "(L" + innerName + ";)V", false);
+                new StringBuilder("(L").append(innerName).append(";)V").toString(), false);
         mv.visitInsn(Opcodes.POP);                   // discard the constructed-but-unused Outer
         mv.visitInsn(Opcodes.ICONST_1);
         mv.visitInsn(Opcodes.IRETURN);
@@ -1808,11 +2075,11 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildOrphanedNewPopAfterGenuineCallClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitTypeInsn(Opcodes.NEW, className);
         mv.visitInsn(Opcodes.DUP);
@@ -1861,7 +2128,7 @@ public class AtomicSerialComplianceVisitorTest {
 
         MethodVisitor cv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         cv.visitCode();
         cv.visitVarInsn(Opcodes.ALOAD, 0);
         cv.visitLdcInsn("f");
@@ -1902,7 +2169,7 @@ public class AtomicSerialComplianceVisitorTest {
 
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitLdcInsn("f");
@@ -1939,7 +2206,7 @@ public class AtomicSerialComplianceVisitorTest {
      */
     private static byte[] buildUntypedGetImmediateUseNoCheckClass(String simpleName) {
         ClassWriter cw = newAtomicSerialClass(simpleName);
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         // private static void consume(Object o) { }
         MethodVisitor sink = cw.visitMethod(
@@ -1956,7 +2223,7 @@ public class AtomicSerialComplianceVisitorTest {
         // }
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitLdcInsn("f");
@@ -1987,12 +2254,12 @@ public class AtomicSerialComplianceVisitorTest {
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V11,
                  Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
-                 "au/net/zeus/jgdms/bae/test/" + simpleName,
+                 new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString(),
                  null,
                  "java/lang/Object",
                  new String[]{ SERIALIZABLE });
         AnnotationVisitor av = cw.visitAnnotation(
-                "L" + ATOMIC_SERIAL + ";", true);
+                "Lorg/apache/river/api/io/AtomicSerial;", true);
         av.visitEnd();
         return cw;
     }
@@ -2002,7 +2269,7 @@ public class AtomicSerialComplianceVisitorTest {
      * a private bridge constructor via {@code this(arg, check(arg))}.
      */
     private static void addGetArgCtor(ClassWriter cw, String simpleName) {
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
 
         // public Foo(GetArg arg) throws IOException, ClassNotFoundException {
         //     this(arg, check(arg));
@@ -2017,9 +2284,9 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitVarInsn(Opcodes.ALOAD, 1);           // arg
         mv.visitVarInsn(Opcodes.ALOAD, 1);           // arg (for check call)
         mv.visitMethodInsn(Opcodes.INVOKESTATIC,
-                className, "check", "(L" + GET_ARG + ";)Z", false);
+                className, "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", false);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL,
-                className, "<init>", "(L" + GET_ARG + ";Z)V", false);
+                className, "<init>", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Z)V", false);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(3, 2);
         mv.visitEnd();
@@ -2029,11 +2296,11 @@ public class AtomicSerialComplianceVisitorTest {
 
     /** Adds a trivial {@code private (GetArg, boolean)} bridge constructor. */
     private static void addBridgeCtor(ClassWriter cw, String simpleName) {
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
         MethodVisitor bv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE,
                 "<init>",
-                "(L" + GET_ARG + ";Z)V",
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Z)V",
                 null, IOEXC_CNFE);
         bv.visitCode();
         bv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -2074,7 +2341,7 @@ public class AtomicSerialComplianceVisitorTest {
         MethodVisitor sv = cw.visitMethod(
                 Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
                 "serialForm",
-                "()[L" + SERIAL_FORM + ";",
+                "()[Lorg/apache/river/api/io/AtomicSerial$SerialForm;",
                 null, null);
         sv.visitCode();
         sv.visitInsn(Opcodes.ICONST_1);
@@ -2103,7 +2370,7 @@ public class AtomicSerialComplianceVisitorTest {
         MethodVisitor sv = cw.visitMethod(
                 Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
                 "serialForm",
-                "()[L" + SERIAL_FORM + ";",
+                "()[Lorg/apache/river/api/io/AtomicSerial$SerialForm;",
                 null, null);
         sv.visitCode();
         sv.visitInsn(Opcodes.ICONST_0);
@@ -2118,11 +2385,11 @@ public class AtomicSerialComplianceVisitorTest {
      * (a no-op body — its presence/descriptor is all the visitor checks).
      */
     private static void addSerializeMethod(ClassWriter cw, String simpleName) {
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
         MethodVisitor sv = cw.visitMethod(
                 Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
                 "serialize",
-                "(" + PUT_ARG_DESC + "L" + className + ";)V",
+                new StringBuilder("(").append(PUT_ARG_DESC).append("L").append(className).append(";)V").toString(),
                 null, new String[]{ "java/io/IOException" });
         sv.visitCode();
         sv.visitInsn(Opcodes.RETURN);
@@ -2147,13 +2414,13 @@ public class AtomicSerialComplianceVisitorTest {
      * flag, so the result must be {@link AtomicSerialVerdict#COMPLIANT}.
      */
     private static byte[] buildFieldInstanceofCheck(String simpleName) {
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V11,
                  Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
                  className, null, "java/lang/Object",
                  new String[]{ SERIALIZABLE });
-        AnnotationVisitor av = cw.visitAnnotation("L" + ATOMIC_SERIAL + ";", true);
+        AnnotationVisitor av = cw.visitAnnotation("Lorg/apache/river/api/io/AtomicSerial;", true);
         av.visitEnd();
 
         // protected Object server — simulates an inherited Object-typed field
@@ -2168,7 +2435,7 @@ public class AtomicSerialComplianceVisitorTest {
         // }
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         // new TestFieldInstanceof(arg, true) — private bridge ctor
         mv.visitTypeInsn(Opcodes.NEW, className);
@@ -2176,7 +2443,7 @@ public class AtomicSerialComplianceVisitorTest {
         mv.visitVarInsn(Opcodes.ALOAD, 0);   // arg
         mv.visitInsn(Opcodes.ICONST_1);      // true
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, className, "<init>",
-                "(L" + GET_ARG + ";Z)V", false);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Z)V", false);
         mv.visitVarInsn(Opcodes.ASTORE, 1);  // sup = private copy
         // sup.server  (GETFIELD, descriptor Ljava/lang/Object;)
         mv.visitVarInsn(Opcodes.ALOAD, 1);
@@ -2220,13 +2487,13 @@ public class AtomicSerialComplianceVisitorTest {
      * Must yield {@link AtomicSerialVerdict#COMPLIANT}.
      */
     private static byte[] buildFieldCheckcastCheck(String simpleName) {
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V11,
                  Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
                  className, null, "java/lang/Object",
                  new String[]{ SERIALIZABLE });
-        AnnotationVisitor av = cw.visitAnnotation("L" + ATOMIC_SERIAL + ";", true);
+        AnnotationVisitor av = cw.visitAnnotation("Lorg/apache/river/api/io/AtomicSerial;", true);
         av.visitEnd();
 
         cw.visitField(Opcodes.ACC_PROTECTED, "server", "Ljava/lang/Object;",
@@ -2239,14 +2506,14 @@ public class AtomicSerialComplianceVisitorTest {
         // }
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitTypeInsn(Opcodes.NEW, className);
         mv.visitInsn(Opcodes.DUP);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitInsn(Opcodes.ICONST_1);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, className, "<init>",
-                "(L" + GET_ARG + ";Z)V", false);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Z)V", false);
         mv.visitVarInsn(Opcodes.ASTORE, 1);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitFieldInsn(Opcodes.GETFIELD, className, "server", "Ljava/lang/Object;");
@@ -2281,13 +2548,13 @@ public class AtomicSerialComplianceVisitorTest {
      * {@link AtomicSerialVerdict#UNTYPED_GET}.
      */
     private static byte[] buildFieldNullCheckNoTypeVerify(String simpleName) {
-        String className = "au/net/zeus/jgdms/bae/test/" + simpleName;
+        String className = new StringBuilder("au/net/zeus/jgdms/bae/test/").append(simpleName).toString();
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         cw.visit(Opcodes.V11,
                  Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
                  className, null, "java/lang/Object",
                  new String[]{ SERIALIZABLE });
-        AnnotationVisitor av = cw.visitAnnotation("L" + ATOMIC_SERIAL + ";", true);
+        AnnotationVisitor av = cw.visitAnnotation("Lorg/apache/river/api/io/AtomicSerial;", true);
         av.visitEnd();
 
         cw.visitField(Opcodes.ACC_PROTECTED, "server", "Ljava/lang/Object;",
@@ -2301,14 +2568,14 @@ public class AtomicSerialComplianceVisitorTest {
         // }
         MethodVisitor mv = cw.visitMethod(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC,
-                "check", "(L" + GET_ARG + ";)Z", null, IOEXC_CNFE);
+                "check", "(Lorg/apache/river/api/io/AtomicSerial$GetArg;)Z", null, IOEXC_CNFE);
         mv.visitCode();
         mv.visitTypeInsn(Opcodes.NEW, className);
         mv.visitInsn(Opcodes.DUP);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitInsn(Opcodes.ICONST_1);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, className, "<init>",
-                "(L" + GET_ARG + ";Z)V", false);
+                "(Lorg/apache/river/api/io/AtomicSerial$GetArg;Z)V", false);
         mv.visitVarInsn(Opcodes.ASTORE, 1);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitFieldInsn(Opcodes.GETFIELD, className, "server", "Ljava/lang/Object;");
@@ -2346,10 +2613,10 @@ public class AtomicSerialComplianceVisitorTest {
      * @throws Exception if the resource cannot be found or read
      */
     private static byte[] loadClassBytes(Class<?> cls) throws Exception {
-        String resourcePath = "/" + cls.getName().replace('.', '/') + ".class";
+        String resourcePath = new StringBuilder("/").append(cls.getName().replace('.', '/')).append(".class").toString();
         InputStream is = AtomicSerialComplianceVisitorTest.class
                 .getResourceAsStream(resourcePath);
-        assertNotNull("Cannot find classpath resource: " + resourcePath, is);
+        assertNotNull(new StringBuilder("Cannot find classpath resource: ").append(resourcePath).toString(), is);
         ByteArrayOutputStream buf = new ByteArrayOutputStream(8192);
         byte[] tmp = new byte[8192];
         int n;

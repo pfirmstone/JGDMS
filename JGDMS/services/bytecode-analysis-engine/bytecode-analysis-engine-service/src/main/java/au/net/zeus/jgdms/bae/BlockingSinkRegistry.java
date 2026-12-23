@@ -105,12 +105,14 @@ final class BlockingSinkRegistry {
      *       permission class in {@code META-INF/PERMISSIONS.LIST} qualifies.
      *       Used for permissions with a single meaning (e.g.
      *       {@code "java.net.SocketPermission"}).</li>
-     *   <li><em>{@code "className#action"}</em> — both the class name
-     *       <em>and</em> the quoted action string must appear on the same
-     *       {@code PERMISSIONS.LIST} line.  Used for broad permission classes
-     *       (such as {@code java.lang.RuntimePermission}) where different
-     *       action names have unrelated security semantics.</li>
+     *   <li><em>{@code "className#action"}</em> — one line of the list must
+     *       declare the class with that action (a
+     *       {@code java.io.FilePermission}) or target name.  Used for broad
+     *       permission classes (such as {@code java.lang.RuntimePermission})
+     *       where different names have unrelated security semantics.</li>
      * </ul>
+     * <p>The lines are read as the class loader reads them; see
+     * {@link au.net.zeus.jgdms.api.codebase.JarAnalysisReport#declaresPermission}.
      *
      * <p>This map is used by {@link JarAnalyzer} to detect the
      * {@link au.net.zeus.jgdms.api.codebase.ClinitVerdict#BLOCKING_DECLARED}
@@ -118,6 +120,9 @@ final class BlockingSinkRegistry {
      * JAR itself declares in {@code META-INF/PERMISSIONS.LIST}.
      */
     static final Map<String, Set<String>> SINK_TO_PERMISSION_CLASS;
+
+    /** The length of the longest entry of {@link #BLOCKING_SINKS}, {@link #SAFE_NATIVES} and {@link #PERMISSION_GUARD_SINKS}. */
+    private static final int LONGEST_ENTRY;
 
     static {
         Set<String> blocking = new HashSet<String>(Arrays.asList(
@@ -466,8 +471,8 @@ final class BlockingSinkRegistry {
                 singleton("java.net.SocketPermission"));
 
         // --- Process spawn: SM.checkExec(cmd) → FilePermission(cmd, "execute") ---
-        // "className#action" encoding: both "java.io.FilePermission" and the
-        // quoted action "execute" must appear on the same PERMISSIONS.LIST line.
+        // "className#action" encoding: a java.io.FilePermission line of
+        // PERMISSIONS.LIST must list the action "execute".
         // This prevents false promotion from JARs that declare FilePermission
         // with only "read" or "write" actions (unrelated to process execution).
         sinkPerms.put("java/lang/ProcessBuilder/start/()Ljava/lang/Process;",
@@ -517,10 +522,9 @@ final class BlockingSinkRegistry {
                 singleton("au.zeus.jdk.authorization.guards.NativeMemoryPermission"));
 
         // --- DirtyChai ThreadBuilders: RuntimePermission (class#action format) ---
-        // "className#action" encoding: declaresPermissionClass() requires both
-        // "java.lang.RuntimePermission" AND the quoted action to appear on the
-        // same PERMISSIONS.LIST line, preventing false positives from unrelated
-        // RuntimePermission grants (e.g. "getenv", "shutdownHooks").
+        // "className#action" encoding: a java.lang.RuntimePermission line of
+        // PERMISSIONS.LIST must name this target, so that unrelated
+        // RuntimePermission declarations (e.g. "getenv") do not promote.
         sinkPerms.put(
                 "jdk/internal/misc/ThreadBuilders$PlatformThreadBuilder/unstarted/(Ljava/lang/Runnable;)Ljava/lang/Thread;",
                 singleton("java.lang.RuntimePermission#createPlatformThread"));
@@ -534,6 +538,29 @@ final class BlockingSinkRegistry {
                 "jdk/internal/misc/ThreadBuilders$VirtualThreadBuilder/factory/()Ljava/util/concurrent/ThreadFactory;",
                 singleton("java.lang.RuntimePermission#createVirtualThread"));
         SINK_TO_PERMISSION_CLASS = Collections.unmodifiableMap(sinkPerms);
+
+        LONGEST_ENTRY = Math.max(longest(BLOCKING_SINKS),
+                Math.max(longest(SAFE_NATIVES), longest(PERMISSION_GUARD_SINKS)));
+    }
+
+    private static int longest(Set<String> entries) {
+        int longest = 0;
+        for (String entry : entries) {
+            longest = Math.max(longest, entry.length());
+        }
+        return longest;
+    }
+
+    /**
+     * Whether {@code entries} holds the joined form of this method.  A method
+     * whose joined form is longer than every entry is in no set, and its
+     * joined form is not made to find that out: a search asks about every
+     * method it reaches, and the class file chooses the length of their names
+     * (review of 2026-12-23; NameLengthCostTest).
+     */
+    private static boolean holds(Set<String> entries, String owner, String name, String descriptor) {
+        MethodKey key = new MethodKey(owner, name, descriptor);
+        return key.length() <= LONGEST_ENTRY && entries.contains(key.toString());
     }
 
     /**
@@ -548,7 +575,7 @@ final class BlockingSinkRegistry {
      * @return {@code true} if the call site is a known blocker
      */
     static boolean isBlocking(String owner, String name, String descriptor) {
-        return BLOCKING_SINKS.contains(owner + "/" + name + "/" + descriptor);
+        return holds(BLOCKING_SINKS, owner, name, descriptor);
     }
 
     /**
@@ -560,44 +587,7 @@ final class BlockingSinkRegistry {
      * @return {@code true} if the native is known to be non-blocking
      */
     static boolean isSafeNative(String owner, String name, String descriptor) {
-        return SAFE_NATIVES.contains(owner + "/" + name + "/" + descriptor);
-    }
-
-    /**
-     * Returns the set of permission entries that the JDK (or DirtyChai) checks
-     * internally immediately before executing the blocking operation identified
-     * by {@code sinkKey}, or {@code null} if the sink carries no such per-call
-     * guard.
-     *
-     * <p>Most sinks return a singleton set.  Sinks with dual guards (e.g.
-     * {@code SocketChannel.connect}, which checks {@code SocketPermission} for
-     * TCP addresses and {@code NetPermission("accessUnixDomainSocket")} for
-     * Unix-domain addresses) return a two-element set.
-     *
-     * <p>Each string in the returned set uses one of two encodings:
-     * <ul>
-     *   <li><em>{@code "className"}</em> — any declaration of that permission
-     *       class in {@code META-INF/PERMISSIONS.LIST} qualifies (e.g.
-     *       {@code "java.net.SocketPermission"}).</li>
-     *   <li><em>{@code "className#action"}</em> — both the class name
-     *       <em>and</em> the quoted action string must appear on the same
-     *       {@code PERMISSIONS.LIST} line (e.g.
-     *       {@code "java.lang.RuntimePermission#createVirtualThread"}).
-     *       This prevents false positives from unrelated grants of the same
-     *       broad permission class.</li>
-     * </ul>
-     *
-     * <p>This is used by {@link JarAnalyzer} to detect the
-     * {@link au.net.zeus.jgdms.api.codebase.ClinitVerdict#BLOCKING_DECLARED}
-     * condition: the verdict is promoted when <em>any</em> entry in the
-     * returned set is declared in {@code META-INF/PERMISSIONS.LIST}.
-     *
-     * @param sinkKey the composite key {@code "owner/name/descriptor"}
-     * @return the set of permission entries (see encoding above),
-     *         or {@code null} if no guard is mapped
-     */
-    static Set<String> getRequiredPermissionClasses(String sinkKey) {
-        return SINK_TO_PERMISSION_CLASS.get(sinkKey);
+        return holds(SAFE_NATIVES, owner, name, descriptor);
     }
 
     /** Builds an immutable singleton permission-guard set. */
@@ -643,34 +633,18 @@ final class BlockingSinkRegistry {
             return true;
         }
         // Explicit AccessController.checkPermission
-        return PERMISSION_GUARD_SINKS.contains(owner + "/" + name + "/" + descriptor);
+        // A method name holds no '/' in a class a JVM loads; one that does must
+        // not spell a guard of another class out of the joined form.
+        return holds(PERMISSION_GUARD_SINKS, owner, name, descriptor) && name.indexOf('/') < 0;
     }
 
     /**
-     * Returns {@code true} if the given <em>full callee key</em>
-     * ({@code "owner/name/descriptor"}) constitutes a permission guard.
+     * Whether the call {@code callee} is a permission guard.
      *
-     * <p>This variant is used internally when the key has not yet been
-     * decomposed.  Because method descriptors can themselves contain {@code /}
-     * characters (for object-type parameters), decomposition is performed by
-     * locating the {@code "/("}  boundary that separates the {@code name}
-     * component from the descriptor.
-     *
-     * @param calleeKey the composite key {@code "owner/name/descriptor"}
+     * @param callee a call site of the graph
      * @return {@code true} if the call site is a permission guard
      */
-    static boolean isPermissionGuardKey(String calleeKey) {
-        // Method descriptors always start with '(', so the separator between
-        // "name" and "descriptor" in the key is the last "/(" sequence.
-        // Using lastIndexOf handles any edge-cases in malformed keys.
-        int descSlash = calleeKey.lastIndexOf("/(");
-        if (descSlash < 0) return false;
-        String ownerAndName = calleeKey.substring(0, descSlash);
-        int lastSep = ownerAndName.lastIndexOf('/');
-        if (lastSep < 0) return false;
-        String owner = ownerAndName.substring(0, lastSep);
-        String name  = ownerAndName.substring(lastSep + 1);
-        String descriptor = calleeKey.substring(descSlash + 1); // includes the '('
-        return isPermissionGuard(owner, name, descriptor);
+    static boolean isPermissionGuardKey(MethodKey callee) {
+        return isPermissionGuard(callee.owner, callee.name, callee.descriptor);
     }
 }

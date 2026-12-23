@@ -40,10 +40,10 @@ COPY --chown=jgdms:jgdms \
 
 COPY --chown=jgdms:jgdms \
   --from=builder /build/services/bytecode-analysis-engine/bytecode-analysis-engine-service/target/bytecode-analysis-engine-service-${JGDMS_VERSION}.jar \
-  /opt/jgdms/lib/
+  /opt/jgdms/lib/bytecode-analysis-engine-service.jar
 COPY --chown=jgdms:jgdms \
   --from=builder /build/jgdms-platform/target/jgdms-platform-${JGDMS_VERSION}.jar \
-  /opt/jgdms/lib/
+  /opt/jgdms/lib/jgdms-platform.jar
 COPY --chown=jgdms:jgdms \
   --from=builder /build/jgdms-jeri/target/jgdms-jeri-${JGDMS_VERSION}.jar \
   /opt/jgdms/lib/

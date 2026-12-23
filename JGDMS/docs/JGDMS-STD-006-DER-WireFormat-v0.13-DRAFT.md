@@ -1493,13 +1493,74 @@ After the migration window, JOSS is removed from the wire entirely:
 
 - New and migrated deployments are DER-only; there is no `WireFormat.JAVA` negotiation to
   attack.
-- The SCAP `AtomicSerialComplianceVisitor` is intended to flag non-`@AtomicSerial`
+- The SCAP `AtomicSerialComplianceVisitor` flags non-`@AtomicSerial`
   classes as `NON_COMPLIANT` — precisely the classes that cannot ride the DER path — so the
-  deprecation pressure and the safety pipeline point the same way. **Note (2026-12-13, as
-  built; gap):** it does not yet. A `Serializable` class without `@AtomicSerial` and without a
-  `GetArg` constructor receives `AtomicSerialVerdict.NA`, and the jar can derive `COMPLIANT`.
-  RL-JGDMS-0358 requires the analysis to flag such classes, on the fail-closed branch; until
-  that lands, do not rely on the SCAP verdict to exclude them.
+  deprecation pressure and the safety pipeline point the same way. **As built (2026-12-14,
+  fail-closed branch, CL-ATOMICDER-0020, RL-JGDMS-0358):** a class that declares
+  `java.io.Serializable` or `java.io.Externalizable` itself, or inherits one of them, has no
+  `@AtomicSerial` and no `GetArg` constructor receives `AtomicSerialVerdict.MISSING_CONSTRUCTOR`,
+  so its jar derives `NON_COMPLIANT`. So does an interface that is annotated `@AtomicSerial`,
+  and a class file with the module flag or with no super class (`java.lang.Object` apart) that
+  is not a well-formed module descriptor; a module descriptor is `NA` (round 4). Inheritance is
+  followed up the classes and interfaces of
+  the same jar, and through `java.*`/`javax.*` types by asking the JDK (so the `Throwable`
+  family and the `java.util` collections are seen). An unannotated interface is excluded
+  (`NA`); an abstract class is not. An enum type does not make a class Serializable, because its
+  serialization ignores `readObject` and resolves a constant by name: an enum that is
+  Serializable only through `java.lang.Enum` is `NA`, one that declares `Serializable`, or
+  implements an interface that extends it, is not. The JDK is asked through its platform loader, so the types of
+  every JDK module the analysing JVM has are seen (`java.sql.SQLException` as well as
+  `java.lang.Exception`). Under a SecurityManager the engine's own domain needs
+  `RuntimePermission("getClassLoader")` to ask; without it the analysis fails and no verdict is
+  issued (it does not answer `NA`). A super class the JDK does not have (any name but `java.*`;
+  a `javax.*` extension on the class path included, Fable review 2026-12-14, round 3) is
+  asked of the engine's own class loader, by name and without initialising it, so the JGDMS
+  platform's Serializable types (`net.jini.core.entry.Entry` and its implementors) are decided
+  and flagged; a type that loader has and cannot link, or reports as a failed lookup (a
+  `ClassNotFoundException` with anything but further `ClassNotFoundException`s beneath it),
+  fails the analysis (no verdict). The JDK's application loader reports a class it cannot read
+  as absent with no cause, so that fault is not seen (round 4). The loader the service starter
+  gives a deployed engine (`RFC3986URLClassLoader`) did the same, so there the rule decided
+  nothing; it now reports a jar entry it has and cannot read with the `IOException` as the cause
+  (Fable review 2026-12-23). A jar of the engine's class path that could not be opened when first
+  needed, whether the class path names it or a jar's index does, is dropped for the life of the
+  loader; a jar that an index names and that is fetched over the network is instead tried again at
+  the next lookup, so that a passing server error does not hide it. `RFC3986URLClassLoader` reports
+  such a failure: every later "no such class" from it carries the failure as its cause, after a
+  network jar has opened too, so the analysis of a jar with a super
+  type it does not find fails; a jar that does not exist is an ordinary absence, and a `file:` jar
+  that exists and will not open is not one (Opus review 2026-12-23). It reports in the same way a
+  jar it was refused when opening it (a `SecurityException`) and a jar whose `Class-Path` or index
+  it could not read, whose jars it does not search (Fable review 2026-12-23, round 6). Still not
+  seen: the same fault in the JDK's own loaders, where the types of such a jar read as absent.
+  **Which loader answers in a deployed engine:** the service starter's loader asks its parent
+  first, and its parent is the JDK's application loader, so a type in a jar of the JVM's class path
+  is found, or read as absent, by the JDK's loader whatever the starter's loader reports. The
+  `host2-bae` image puts every jar on the JVM's class path (`-cp /opt/jgdms/lib/*`), the engine's
+  and the platform's included: there the engine is defined by the JDK's loader, and nothing that
+  `RFC3986URLClassLoader` reports reaches the analysis (round 6; read in the start configuration
+  and the loaders, the image was not run). What that loader reports holds for the jars that are on
+  the service's class path and not on the JVM's. **Which entries are
+  classes:** the analysis reads every entry of
+  the jar's central directory and takes those whose name ends in `.class` for classes. An entry
+  named as a directory (`p/C.class/`) that holds data makes the jar `NON_COMPLIANT`:
+  `JarFile.getJarEntry("p/C.class")` answers with it when no entry has the exact name, so a
+  loader could define a class the analysis had read past; the codebase class loader now takes
+  only the entry of the exact name, for classes and for the preferred and permission lists (same
+  review; measured). A class
+  file of the jar does not settle a name by itself: the JDK and the engine's loader are asked
+  about that name as well, and either one saying Serializable decides (a jar carrying its own
+  class file named `java/util/ArrayList` or `net/jini/core/entry/Entry` otherwise hid that the
+  type the client's loader resolves is Serializable; Fable review 2026-12-14, round 3). Each
+  distinct super type name is asked once per jar, and a jar whose classes name more than 20,000
+  of them gets no verdict (an engine policy bound against a jar of absent names, not ruled; same
+  review). **Limit:**
+  a super class that neither the jar, the JDK nor the engine's loader has (a `java.*`/`javax.*`
+  type of a module the analysing JVM does not have, a class the jar expects from elsewhere)
+  cannot be decided and still receives `NA`. Reporting it
+  `INCONCLUSIVE` needs a per-class verdict the wire does not have (the existing constant that
+  derives `INCONCLUSIVE`, `NOT_ANNOTATED`, means something else, and a new constant is a wire
+  change, STD-006 s7.4), so it is an open design question, not built.
 - The Atomic-JOSS engine is retained **read-only** solely to migrate 3.X-persisted state
   (JOSS-atomic streams, recognised by their `0xAC 0xED` magic vs DER's `0x30`). It belongs in
   a **one-shot offline migrator**, not the network-facing runtime, so the JOSS grammar parser

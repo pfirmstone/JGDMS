@@ -113,7 +113,7 @@ public class DigestDomainGrantTest {
 
     private URL jar(String name, Class<?> c) throws Exception {
         File f = new File(dir, name);
-        String res = c.getName().replace('.', '/') + ".class";
+        String res = new StringBuilder().append(c.getName().replace('.', '/')).append(".class").toString();
         try (JarOutputStream out = new JarOutputStream(new FileOutputStream(f));
              InputStream in = DigestDomainGrantTest.class.getClassLoader()
                      .getResourceAsStream(res)) {
@@ -325,8 +325,8 @@ public class DigestDomainGrantTest {
                     .permissions(new Permission[]{PERM})
                     .context(PermissionGrantBuilder.CLASSLOADER)
                     .build();
-            Assume.assumeFalse("this JDK's bundled copy predates DirtyChai dafbac90a (D1): a CLASSLOADER"
-                    + " grant implies a null CodeSource", voidGrant.implies((CodeSource) null, NONE));
+            Assume.assumeFalse("this JDK's bundled copy predates DirtyChai dafbac90a (D1): a CLASSLOADER grant implies a null CodeSource",
+                    voidGrant.implies((CodeSource) null, NONE));
         }
         Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
         Principal p = new MyPrincipal("p");
@@ -341,20 +341,20 @@ public class DigestDomainGrantTest {
                         .context(PermissionGrantBuilder.CLASSLOADER);
                 if (withClass) b.clazz(a);
                 PermissionGrant g = b.build();
-                String what = (withClass ? "with class" : "without class") + ", grantee " + Arrays.asList(grantee);
-                assertEquals(what + ": void without a class", !withClass, g.isVoid());
+                String what = new StringBuilder().append(withClass ? "with class" : "without class").append(", grantee ").append(Arrays.asList(grantee)).toString();
+                assertEquals(new StringBuilder().append(what).append(": void without a class").toString(), !withClass, g.isVoid());
                 for (CodeSource cs : new CodeSource[]{null, plain, ofA}) {
                     for (Principal[] pals : new Principal[][]{NONE, {p}, {q}, {p, q}}) {
-                        assertFalse(what + ": implies(" + cs + ", " + Arrays.asList(pals) + ")",
+                        assertFalse(new StringBuilder().append(what).append(": implies(").append(cs).append(", ").append(Arrays.asList(pals)).append(")").toString(),
                                 g.implies(cs, pals));
                     }
                 }
                 try (Loader other = new Loader(new URL[]{jarA})) {
-                    assertFalse(what + ": a domain of the CodeSource but another loader",
+                    assertFalse(new StringBuilder().append(what).append(": a domain of the CodeSource but another loader").toString(),
                             g.implies(domain(ofA, other, p)));
                 }
                 // The grant itself is live when it has a class: the loader is implied.
-                assertEquals(what + ": the loader of the class", withClass,
+                assertEquals(new StringBuilder().append(what).append(": the loader of the class").toString(), withClass,
                         g.implies(domain(ofA, loader, p)));
             }
         }
@@ -464,6 +464,90 @@ public class DigestDomainGrantTest {
             Security.markInconclusiveProxyClassLoader(loader);
             try {
                 Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)}, 
+                        NONE, new Permission[]{PERM});
+                fail("inconclusive is not verified");
+            } catch (IllegalStateException expected) { }
+        } finally {
+            Security.invalidateInconclusiveProxyLoaderGrants();
+            Policy.setPolicy(original);
+        }
+    }
+
+    /**
+     * Fable F7: the digest-scoped overload promises to grant to the "verified
+     * code" of a loader, but treated any loader that was not marked INCONCLUSIVE
+     * as verified, so an unmarked loader (one no verdict check ever saw) was
+     * trusted.  Unmarked is unverified: nothing is granted.
+     */
+    @Test
+    public void securityOverloadRefusesAnUnmarkedLoader() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
+            try {
+                Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
+                        NONE, new Permission[]{PERM});
+                fail("an unmarked loader is not a verified loader");
+            } catch (IllegalStateException expected) { }
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
+    /** A class without a loader (a bootstrap class) is unmarked too. */
+    @Test
+    public void securityOverloadRefusesAClassWithNoLoader() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            try {
+                Security.grant(String.class, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
+                        NONE, new Permission[]{PERM});
+                fail("a bootstrap class has no verified loader");
+            } catch (IllegalStateException expected) { }
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
+    /**
+     * Control: a loader marked verified gets past the verified check.  It then
+     * reaches the policy, which refuses a code source that carries no digest
+     * (IllegalArgumentException on a JVM without digests) or grants it; either
+     * way the refusal is not the one the unmarked loader gets.
+     */
+    @Test
+    public void securityOverloadAdmitsAVerifiedMarkedLoader() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
+            Security.markVerifiedProxyClassLoader(loader);
+            try {
+                Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
+                        NONE, new Permission[]{PERM});
+            } catch (IllegalStateException refused) {
+                fail(new StringBuilder("a verified loader must pass the verified check: ").append(refused).toString());
+            } catch (IllegalArgumentException noDigestOnThisJvm) {
+                // past the verified check, refused by the policy for want of a digest
+            }
+        } finally {
+            Policy.setPolicy(original);
+        }
+    }
+
+    /** Control: a loader marked both verified and inconclusive is still not verified. */
+    @Test
+    public void securityOverloadRefusesALoaderMarkedBothVerifiedAndInconclusive() throws Exception {
+        Policy original = Policy.getPolicy();
+        try {
+            Policy.setPolicy(new DynamicPolicyProvider(new EmptyPolicy()));
+            Class<?> a = loader.define(ProxyA.class, new CodeSource(jarA, (Certificate[]) null));
+            Security.markVerifiedProxyClassLoader(loader);
+            Security.markInconclusiveProxyClassLoader(loader);
+            try {
+                Security.grant(a, new CodeSource[]{new CodeSource(jarA, (Certificate[]) null)},
                         NONE, new Permission[]{PERM});
                 fail("inconclusive is not verified");
             } catch (IllegalStateException expected) { }
@@ -741,7 +825,7 @@ public class DigestDomainGrantTest {
             List<CodeSource> sources, Permission[] perms) throws Exception {
         try {
             k.newInstance(loader, sources, NONE, perms);
-            fail("expected " + expected.getName());
+            fail(new StringBuilder("expected ").append(expected.getName()).toString());
         } catch (java.lang.reflect.InvocationTargetException e) {
             assertEquals(expected, e.getCause().getClass());
             assertEquals(message, e.getCause().getMessage());
@@ -763,7 +847,7 @@ public class DigestDomainGrantTest {
         Class<?> define(Class<?> c, CodeSource cs) throws Exception {
             byte[] b;
             try (InputStream in = DigestDomainGrantTest.class.getClassLoader().getResourceAsStream(
-                    c.getName().replace('.', '/') + ".class")) {
+                    new StringBuilder().append(c.getName().replace('.', '/')).append(".class").toString())) {
                 b = in.readAllBytes();
             }
             return defineClass(c.getName(), b, 0, b.length, 

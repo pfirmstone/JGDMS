@@ -212,8 +212,8 @@ public final class VerdictPermissionMapper {
                 // A transitional/unexpected VerdictType value (e.g. a future
                 // enum constant): fail closed rather than default to a broad
                 // ceiling.
-                throw new IllegalStateException(
-                        "Unrecognised verdict type: " + type + " (fail-closed)");
+                throw new IllegalStateException(new StringBuilder("Unrecognised verdict type: ")
+                        .append(type).append(" (fail-closed)").toString());
         }
     }
 
@@ -320,8 +320,7 @@ public final class VerdictPermissionMapper {
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(permissionsList, StandardCharsets.UTF_8));
         for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-            String trim = line.trim();
-            if (trim.isEmpty() || trim.startsWith("#") || trim.startsWith("//")) {
+            if (!AdvisoryPermissionParser.isPermissionLine(line)) {
                 continue;
             }
             perms.add(AdvisoryPermissionParser.parse(line, loader));

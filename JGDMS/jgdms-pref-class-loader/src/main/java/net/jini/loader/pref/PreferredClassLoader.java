@@ -19,6 +19,8 @@
 package net.jini.loader.pref;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FilePermission;
@@ -28,6 +30,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.JarURLConnection;
 import java.net.MalformedURLException;
+import java.net.NetPermission;
 import java.net.SocketPermission;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -39,6 +42,7 @@ import java.security.AccessControlContext;
 import java.security.AccessControlException;
 import java.security.AccessController;
 import java.security.CodeSource;
+import java.security.MessageDigest;
 import java.security.Permission;
 import java.security.PermissionCollection;
 import java.security.Permissions;
@@ -50,16 +54,22 @@ import java.security.PrivilegedExceptionAction;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import net.jini.loader.ClassAnnotation;
 import net.jini.loader.DownloadPermission;
+import org.apache.river.api.net.PrivateJarCopy;
 import org.apache.river.api.net.RFC3986URLClassLoader;
 import org.apache.river.api.net.Uri;
 import net.jini.security.Security;
@@ -261,6 +271,25 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 
     /** URLStreamHandler to use when creating new "jar:" URLs */
     private final URLStreamHandler jarHandler;
+
+    /**
+     * The private copy that holds the verified bytes of each jar, keyed by the
+     * jar URL's external form, or {@code null} for a loader that downloads its
+     * own jars.  See the package-private constructor.
+     */
+    private final Map<String, PrivateJarCopy> verifiedJars;
+
+    /**
+     * For a loader built on verified jars, the root {@code jar:} URL of each
+     * jar with the handler that reads its copy, keyed as {@code verifiedJars};
+     * {@code null} for an ordinary loader.  Resource URLs are resolved against
+     * these, which gives them the handler without the loader needing the
+     * permission to specify one again.
+     */
+    private final Map<String, URL> resourceRoots;
+
+    /** Upper bound on one preferred-list or permission-list entry read from a verified jar. */
+    private static final int MAX_LIST_ENTRY_BYTES = 4 * 1024 * 1024;
 
     /** PreferredResources for this loader (null if no preferred list) */
     private final PreferredResources preferredResources;
@@ -546,7 +575,44 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
                                 AccessControlContext context,
                                 Principal[] serverPrincipals)
     {
+	this(urls, parent, exportAnnotation, requireDlPerm, factory, context,
+		serverPrincipals, null);
+    }
+
+    /**
+     * As the seven-argument constructor, for a loader whose jars have already
+     * been downloaded, hashed and checked against a verdict.  Every jar of
+     * {@code urls} is read from the copy in {@code verifiedJars}, never
+     * downloaded again, so the loader serves the bytes that were verified
+     * (CL-ATOMICDER-0015).  The preferred list and the advisory permissions are
+     * read from those copies too.  The loader owns the copies: {@link #close} and the
+     * loader's becoming unreachable remove them.  A loader built this way does not follow a jar's
+     * {@code Class-Path} or {@code INDEX.LIST} to jars outside {@code urls}
+     * (CL-ATOMICDER-0013), and refuses a jar that has no entry in the map.
+     *
+     * @param verifiedJars the private copy holding the verified bytes of each jar,
+     *        keyed by the jar URL's {@link URL#toExternalForm() external form};
+     *        {@code null} for an ordinary loader.  Copied.
+     */
+    PreferredClassLoader(URL[] urls,
+			 ClassLoader parent,
+			 String exportAnnotation,
+			 boolean requireDlPerm,
+			 URLStreamHandlerFactory factory,
+			 AccessControlContext context,
+			 Principal[] serverPrincipals,
+			 Map<String, PrivateJarCopy> verifiedJars)
+    {
 	super(urls, parent, factory, context, serverPrincipals);
+	this.verifiedJars = (verifiedJars == null)
+		? null : new HashMap<String, PrivateJarCopy>(verifiedJars);
+	resourceRoots = this.verifiedJars == null ? null : resourceRoots(this.verifiedJars);
+	if (this.verifiedJars != null) {
+	    /* A loader that is discarded without close() still gives its copies up. */
+	    for (PrivateJarCopy copy : this.verifiedJars.values()) {
+		copy.closeWhenUnreachable(this);
+	    }
+	}
 	firstURL = (urls.length > 0 ? urls[0] : null);
 	if (exportAnnotation != null) {
 	    this.exportAnnotation = exportAnnotation;
@@ -598,7 +664,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	if (firstURL != null) {
             try {
                 pref = AccessController.doPrivileged(
-                    new PreferredResourcesPrivilegedExceptionAction(firstURL, jarHandler)
+                    new PreferredResourcesPrivilegedExceptionAction(firstURL, jarHandler,
+                            this.verifiedJars)
                 );
             } catch (PrivilegedActionException ex) {
                 Exception e = ex.getException();
@@ -614,7 +681,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    */
 	    perms = AccessController.doPrivileged(
 		new PreferredPermissionsPrivilegedAction(
-				urls, jarHandler, parent));
+				urls, jarHandler, parent, this.verifiedJars));
 	}
         exceptionWhileLoadingPreferred = except;
         preferredResources = pref;
@@ -721,9 +788,13 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      * existence of a preferred list relative to the specified URL
      * cannot be definitely determined.
      **/
-    private static InputStream getPreferredInputStream(URL firstURL, String resource, URLStreamHandler jarHandler)
+    private static InputStream getPreferredInputStream(URL firstURL, String resource,
+		URLStreamHandler jarHandler, Map<String, PrivateJarCopy> verifiedJars)
 	throws IOException
     {
+	if (verifiedJars != null) {
+	    return verifiedJarEntry(verifiedJars, firstURL, resource);
+	}
 	URL prefListURL;
 	try {
 	    URL baseURL;	// base URL to load PREF_NAME relative to
@@ -778,6 +849,115 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	}
     }
 
+    /**
+     * Reads {@code resource} from the verified local copy of the jar at
+     * {@code url}.  Returns {@code null} when the jar has no such entry (there
+     * is definitely no list), and throws when {@code url} has no verified copy
+     * or the entry is too large, so a loader built on verified bytes never falls
+     * back to downloading.
+     */
+    private static InputStream verifiedJarEntry(Map<String, PrivateJarCopy> verifiedJars,
+	    URL url, String resource) throws IOException
+    {
+	PrivateJarCopy copy = verifiedJars.get(url.toExternalForm());
+	if (copy == null) {
+	    throw new IOException(new StringBuilder("no verified copy of codebase URL ")
+		    .append(url).toString());
+	}
+	/* The jar is the one held open since it was verified: it is read, not closed. */
+	JarFile jar = heldJar(copy, url);
+	JarEntry entry = jar.getJarEntry(resource);
+	/*
+	 * Only the entry of exactly this name is the list: getJarEntry also
+	 * answers with a directory entry "<resource>/" and the data it holds,
+	 * which the bytecode analysis does not take for the list (Fable review
+	 * 2026-12-23).
+	 */
+	if (entry == null || !resource.equals(entry.getName())) {
+	    return null;
+	}
+	InputStream in = jar.getInputStream(entry);
+	try {
+	    ByteArrayOutputStream out = new ByteArrayOutputStream();
+	    byte[] buf = new byte[4096];
+	    int total = 0;
+	    for (int n = in.read(buf); n > 0; n = in.read(buf)) {
+		total += n;
+		if (total > MAX_LIST_ENTRY_BYTES) {
+		    throw new IOException(new StringBuilder(resource)
+			    .append(" in ").append(url)
+			    .append(" exceeds ").append(MAX_LIST_ENTRY_BYTES)
+			    .append(" bytes").toString());
+		}
+		out.write(buf, 0, n);
+	    }
+	    return new ByteArrayInputStream(out.toByteArray());
+	} finally {
+	    in.close();
+	}
+    }
+
+    /**
+     * The jar held open for a verified copy.  A copy that was closed (the
+     * loader was closed) gives an {@link IOException}, never a reopening by
+     * path: the loader opens no file of its own, so it needs no permission on
+     * the temporary directory and neither does the codebase whose domain it
+     * loads classes in (Opus review 2026-12-14, R1).
+     */
+    private static JarFile heldJar(PrivateJarCopy copy, URL url) throws IOException {
+	try {
+	    return copy.jarFile();
+	} catch (IllegalStateException closed) {
+	    throw new IOException(new StringBuilder("the verified copy of ")
+		    .append(url).append(" is closed").toString(), closed);
+	}
+    }
+
+    /**
+     * For a loader built on verified jars, returns the jar that was held open
+     * when it was verified, instead of downloading the jar again
+     * (CL-ATOMICDER-0015); a jar with no verified copy is refused.  Otherwise as
+     * the superclass.
+     */
+    @Override
+    protected JarFile openJarFile(URL jarFileURL) throws IOException {
+	if (verifiedJars == null) {
+	    return super.openJarFile(jarFileURL);
+	}
+	PrivateJarCopy copy = verifiedJars.get(jarFileURL.toExternalForm());
+	if (copy == null) {
+	    throw new IOException(new StringBuilder("no verified copy of jar ")
+		    .append(jarFileURL).toString());
+	}
+	return heldJar(copy, jarFileURL);
+    }
+
+    /**
+     * Closes the loader and then the verified copies it was built on, which
+     * removes them from the temporary directory.
+     */
+    @Override
+    public void close() throws IOException {
+	try {
+	    super.close();
+	} finally {
+	    if (verifiedJars != null) {
+		for (PrivateJarCopy copy : verifiedJars.values()) {
+		    copy.close();
+		}
+	    }
+	}
+    }
+
+    /**
+     * A loader built on verified jars follows no jar to a jar that was not
+     * verified (CL-ATOMICDER-0013); an ordinary loader follows as before.
+     */
+    @Override
+    protected boolean followsEmbeddedJarReferences() {
+	return verifiedJars == null;
+    }
+
     /* cache existence of jar files referenced by codebase urls */
     private static final Set<String> existSet = new HashSet<String>(11);
 
@@ -818,8 +998,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
                 // NullPointerException is thrown instead of MalformedURLException
                 // Case is the same as above, we have no definite answer on
                 // whether the JAR file and therefore the PREFERRED.LIST exists.
-                System.err.println("NPE thrown while trying to open connection :" +
-                        baseURL);
+                System.err.println(new StringBuilder("NPE thrown while trying to open connection :").append(
+                        baseURL).toString());
                 e.printStackTrace(System.err);
             }
 
@@ -843,14 +1023,14 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      **/
     private static URL getBaseJarURL(final URL url, final URLStreamHandler jarHandler) throws MalformedURLException {
 	if (jarHandler == null) {
-	    return new URL("jar", "", -1, url + "!/");
+	    return new URL("jar", "", -1, new StringBuilder().append(url).append("!/").toString());
 	} else {
 	    try {
 		return AccessController.doPrivileged(
 		    new PrivilegedExceptionAction<URL>() {
 			@Override
 			public URL run() throws MalformedURLException {
-			    return new URL("jar", "", -1, url + "!/",
+			    return new URL("jar", "", -1, new StringBuilder().append(url).append("!/").toString(),
 					   jarHandler);
 			}
 		    });
@@ -917,9 +1097,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 		    break;
 		default:
 		    /* indefinite response code */
-		    throw new IOException("Indefinite http response for " +
-			"preferred list request:" +
-			hconn.getResponseMessage());
+		    throw new IOException(new StringBuilder("Indefinite http response for preferred list request:").append(
+			hconn.getResponseMessage()).toString());
 		}
 	    }
         } catch (RuntimeException e){
@@ -962,6 +1141,87 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
     protected final void addURL(URL url) {
 	throw new UnsupportedOperationException(
 		"PreferredClassLoader codebase annotation is immutable");
+    }
+
+    /**
+     * The root URL of each verified jar, with its handler.  A module without
+     * {@code NetPermission("specifyStreamHandler")} cannot make them, and the
+     * loader is then not made: the alternative is resources from a download
+     * nobody verified.
+     */
+    private static Map<String, URL> resourceRoots(Map<String, PrivateJarCopy> jars) {
+	Map<String, URL> roots = new HashMap<String, URL>(jars.size() * 2);
+	for (Map.Entry<String, PrivateJarCopy> jar : jars.entrySet()) {
+	    final String root = new StringBuilder(jar.getKey()).append("!/").toString();
+	    final URLStreamHandler handler = new VerifiedResourceHandler(jar.getKey(), jar.getValue());
+	    try {
+		roots.put(jar.getKey(), AccessController.doPrivileged(new PrivilegedExceptionAction<URL>() {
+		    @Override
+		    public URL run() throws MalformedURLException {
+			return new URL("jar", "", -1, root, handler);
+		    }
+		}, null, new NetPermission("specifyStreamHandler")));
+	    } catch (PrivilegedActionException e) {
+		throw new IllegalArgumentException(new StringBuilder("not a jar URL: ")
+			.append(root).toString(), e.getException());
+	    } catch (SecurityException e) {
+		Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.SEVERE,
+			new StringBuilder("Codebase refused: its resources cannot be served from the verified copy")
+				.append(" without NetPermission \"specifyStreamHandler\": ").append(root).toString(), e);
+		throw e;
+	    }
+	}
+	return roots;
+    }
+
+    /**
+     * The URL under which a resource the search path found is served from the
+     * verified copy: the same string, with the handler of that jar.  A URL of
+     * no verified jar is not given out.
+     */
+    private URL verifiedResource(URL found) {
+	String file = found.getFile();
+	for (Map.Entry<String, URL> root : resourceRoots.entrySet()) {
+	    String prefix = root.getValue().getFile();
+	    if (file.startsWith(prefix)) {
+		try {
+		    return new URL(root.getValue(),
+			    new StringBuilder("/").append(file, prefix.length(), file.length()).toString());
+		} catch (MalformedURLException e) {
+		    break;
+		}
+	    }
+	}
+	Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.WARNING,
+		"Resource is not in a verified jar and is not served: {0}", found);
+	return null;
+    }
+
+    /**
+     * As the superclass; a loader built on verified jars gives a URL that reads
+     * the verified copy, never one that downloads the jar again.
+     */
+    @Override
+    public URL findResource(String name) {
+	URL found = super.findResource(name);
+	return resourceRoots == null || found == null ? found : verifiedResource(found);
+    }
+
+    /** As {@link #findResource}, for every URL of the name. */
+    @Override
+    public Enumeration<URL> findResources(String name) throws IOException {
+	Enumeration<URL> found = super.findResources(name);
+	if (resourceRoots == null) {
+	    return found;
+	}
+	List<URL> own = new LinkedList<URL>();
+	while (found.hasMoreElements()) {
+	    URL url = verifiedResource(found.nextElement());
+	    if (url != null) {
+		own.add(url);
+	    }
+	}
+	return Collections.enumeration(own);
     }
 
     /**
@@ -1027,7 +1287,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	String resourceName = name;
 	if (isClass) {
 	    /* class name -> resource name */
-	    resourceName = name.replace('.', '/') + ".class";
+	    resourceName = new StringBuilder().append(name.replace('.', '/')).append(".class").toString();
 	}
 
 	/*
@@ -1068,8 +1328,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    resourcePreferred =
 		findResourceUpdateState(name, resourceName);
 	    if (!resourcePreferred) {
-		throw new IOException("no resource found for " +
-				      "complete preferred name");
+		throw new IOException("no resource found for complete preferred name");
 	    }
 	    break;
 
@@ -1160,11 +1419,11 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    try {
 		preferred = isPreferredResource(name, true);
 	    } catch (IOException e) {
-		throw new ClassNotFoundException(name +
-		    " (could not determine preferred setting; " +
+		throw new ClassNotFoundException(new StringBuilder().append(name).append(
+		    " (could not determine preferred setting; ").append(
 		    (firstURL != null ?
-		     "first URL: \"" + firstURL + "\"" : "no URLs") +
-		    ")", e);
+		     new StringBuilder("first URL: \"").append(firstURL).append("\"").toString() : "no URLs")).append(
+		    ")").toString(), e);
 	    }
 	    if (preferred) {
                 synchronized (this){
@@ -1370,6 +1629,9 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
      **/
     @Override
     protected PermissionCollection getPermissions(CodeSource codeSource) {
+	if (verifiedJars != null) {
+	    checkDigestIsOfTheVerifiedBytes(codeSource);
+	}
 	if (requireDlPerm) {
 	    SecurityManager sm = System.getSecurityManager();
 	    if (sm != null) {
@@ -1378,8 +1640,8 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 
 		if (!pd.implies(DOWNLOAD_PERMISSION)) {
 		    throw new SecurityException(
-			"CodeSource not permitted to define class: " +
-			codeSource);
+			new StringBuilder("CodeSource not permitted to define class: ").append(
+			codeSource).toString());
 		}
 	    }
 	}
@@ -1388,11 +1650,75 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
     }
 
     /**
+     * Refuses the class being defined if the platform's code source carries a
+     * digest of other bytes than were verified.  DirtyChai's
+     * {@code SecureClassLoader} computes the digest of a
+     * {@code DigestCodeSource} from its own read of the URL, after this loader
+     * has read the class from the verified copy; a codebase server that answers
+     * that read with another jar had the class run with the digest grants of
+     * that jar (measured 2026-12-23).  It asks for the permissions of the
+     * {@code DigestCodeSource} before it defines the class, which is where the
+     * class can still be refused.  On a JDK without
+     * {@code DigestCodeSource} there is no digest and nothing to check.
+     *
+     * <p>The exception is not a {@code SecurityException}: without a security
+     * manager that {@code SecureClassLoader} catches one and defines the class.
+     *
+     * @throws IllegalStateException if the digest is not that of the verified
+     *         jar at the code source's location
+     */
+    private void checkDigestIsOfTheVerifiedBytes(CodeSource codeSource) {
+	if (!"java.security.DigestCodeSource".equals(codeSource.getClass().getName())) {
+	    return;
+	}
+	Object algorithm;
+	byte[] digest;
+	try {
+	    Class<?> type = codeSource.getClass();
+	    algorithm = type.getMethod("getDigestAlgorithm").invoke(codeSource);
+	    digest = (byte[]) type.getMethod("getDigest").invoke(codeSource);
+	} catch (ReflectiveOperationException e) {
+	    throw new IllegalStateException(new StringBuilder("cannot read the digest of ")
+		    .append(codeSource.getLocation()).toString(), e);
+	}
+	PrivateJarCopy copy = verifiedCopyAt(codeSource.getLocation());
+	if (copy != null && "SHA-256".equalsIgnoreCase(String.valueOf(algorithm))
+		&& MessageDigest.isEqual(copy.sha256(), digest)) {
+	    return;
+	}
+	String refused = new StringBuilder("Class refused: the ").append(algorithm)
+		.append(" digest the platform computed for ").append(codeSource.getLocation())
+		.append(" is not that of the verified jar; the codebase server answered two reads differently")
+		.toString();
+	Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.SEVERE, refused);
+	throw new IllegalStateException(refused);
+    }
+
+    /** The verified copy of the jar at {@code location}, compared as RFC 3986 URIs, or {@code null}. */
+    private PrivateJarCopy verifiedCopyAt(URL location) {
+	if (location == null) {
+	    return null;
+	}
+	try {
+	    Uri wanted = Uri.urlToUri(location);
+	    for (Map.Entry<String, PrivateJarCopy> jar : verifiedJars.entrySet()) {
+		if (wanted.equals(Uri.urlToUri(new URL(jar.getKey())))) {
+		    return jar.getValue();
+		}
+	    }
+	} catch (URISyntaxException | MalformedURLException e) {
+	    Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.WARNING,
+		    "Cannot compare a code source location with the verified jars", e);
+	}
+	return null;
+    }
+
+    /**
      * Returns a string representation of this class loader.
      **/
     @Override
     public String toString() {
-	return super.toString() + "[\"" + exportAnnotation + "\"]";
+	return new StringBuilder().append(super.toString()).append("[\"").append(exportAnnotation).append("\"]").toString();
     }
 
     /**
@@ -1478,7 +1804,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 			if (endIndex != -1) {
 			    path = path.substring(0, endIndex+1);
 			    if (path.endsWith(File.separator)) {
-				path += "-";
+				path = new StringBuilder(path).append('-').toString();
 			    }
 			    Permission p2 = new FilePermission(path, "read");
 			    if (!perms.implies(p2)) {
@@ -1572,15 +1898,18 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	private final URL[] urls;
 	private final URLStreamHandler jarHandler;
 	private final ClassLoader loader;
+	private final Map<String, PrivateJarCopy> verifiedJars;
 
 	PreferredPermissionsPrivilegedAction(
 		URL[] urls,
 		URLStreamHandler jarHandler,
-		ClassLoader loader) 
+		ClassLoader loader,
+		Map<String, PrivateJarCopy> verifiedJars)
 	{
 	    this.urls = urls;
 	    this.jarHandler = jarHandler;
 	    this.loader = loader;
+	    this.verifiedJars = verifiedJars;
 	}
 
 	@Override
@@ -1590,15 +1919,13 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 	    InputStream in = null;
 	    for (int i = 0, l = urls.length; i < l; i++) {
 		try {
-		    in = getPreferredInputStream(urls[i], resource, jarHandler);
+		    in = getPreferredInputStream(urls[i], resource, jarHandler, verifiedJars);
 		    if (in != null) {
 			BufferedReader reader = new BufferedReader(
 				    new InputStreamReader(in, "UTF-8"));
 			try { 
 			    for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-				String trim = line.trim();
-				if (trim.startsWith("#") || trim.startsWith("//")
-					|| (trim.length() == 0)) {
+				if (!AdvisoryPermissionParser.isPermissionLine(line)) {
 				    continue;
 				}
 				perms.add(AdvisoryPermissionParser.parse(line, loader));
@@ -1609,7 +1936,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
 			}
 		    }
 		} catch (Exception ex) {
-		    Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.CONFIG, "No advisory permissions: " + urls[i].toString(), ex);
+		    Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.CONFIG, new StringBuilder("No advisory permissions: ").append(urls[i].toString()).toString(), ex);
 		} finally {
 		    if (in != null) {
 			try {
@@ -1629,10 +1956,13 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
         
         private final URL firstURL;
 	private final URLStreamHandler jarHandler;
-        
-        PreferredResourcesPrivilegedExceptionAction(URL first, URLStreamHandler jarHandler){
+	private final Map<String, PrivateJarCopy> verifiedJars;
+
+        PreferredResourcesPrivilegedExceptionAction(URL first, URLStreamHandler jarHandler,
+                Map<String, PrivateJarCopy> verifiedJars){
             firstURL = first;
 	    this.jarHandler = jarHandler;
+	    this.verifiedJars = verifiedJars;
         }
 
         @Override
@@ -1640,7 +1970,7 @@ public class PreferredClassLoader extends RFC3986URLClassLoader
             PreferredResources pref = null;
             InputStream prefIn = null;
             try {
-                prefIn = getPreferredInputStream(firstURL, PREF_NAME, jarHandler);
+                prefIn = getPreferredInputStream(firstURL, PREF_NAME, jarHandler, verifiedJars);
                 if (prefIn != null) pref = new PreferredResources(prefIn);
             } catch (IOException ex) {
                 Logger.getLogger(PreferredClassLoader.class.getName()).log(Level.CONFIG, "Unable to access preferred resources", ex);
