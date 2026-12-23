@@ -88,8 +88,8 @@ import net.jini.io.context.DeserializationCompletion;
  *       is {@code EXPLICIT} for the same reason: the inner record may be a {@code SEQUENCE}, a
  *       {@code [8]} proxy record or a {@code [7]} enum leaf, so its inner tag is load-bearing and must
  *       be preserved for {@link ObjectCodec#decodeNested} to dispatch. It is never DER {@code NULL}:
- *       {@link #decode} refuses that, although the design memo (§4.1) and STD-006 still name it as
- *       the form of a stateless record.</li>
+ *       {@link #decode} refuses that (STD-006 §3.12), and a stateless record is a {@code SEQUENCE}
+ *       too.</li>
  * </ul>
  *
  * <h3>Null elements</h3>
