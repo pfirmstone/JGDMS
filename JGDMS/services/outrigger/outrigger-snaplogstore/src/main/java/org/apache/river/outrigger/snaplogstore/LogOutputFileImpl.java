@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Observable;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -148,8 +149,12 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
 	}
 
 	suffix++;			// go to next suffix
-	logFile = new RandomAccessFile(baseDir.getPath() + File.separator +
-				       baseFile + suffix, "rw");
+	logFile = new RandomAccessFile(new StringBuilder()
+	    .append(baseDir.getPath())
+	    .append(File.separator)
+	    .append(baseFile)
+	    .append(suffix)
+	    .toString(), "rw");
 	logFD = logFile.getFD();
 	out = new ObjectOutputStream(new LogOutputStream(logFile));
 
@@ -194,13 +199,14 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
      * Override destroy so we can try to close logFile before calling
      * super tries to delete all the files.
      */
-    void destroy() {
+    @Override
+    List<File> destroy() {
 	try {
 	    close();
 	} catch (Throwable t) {
-	    // Don't let failure keep us from deleting the files we can	    
+	    // Don't let failure keep us from deleting the files we can
 	}
-	super.destroy();
+	return super.destroyNewestFirst();
     }
 
     /**
@@ -235,7 +241,11 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
      * Log a <code>write</code> operation.
      */
     public void writeOp(StorableResource entry, Long txnId) {
-	final Resource record = new Resource(entry);
+	writeRecord(new Resource(entry), txnId);
+    }
+
+    /** Log a <code>write</code> operation whose entry is already serialised. */
+    void writeRecord(Resource record, Long txnId) {
 	try {
 	    out.writeByte(WRITE_OP);
 	    out.writeObject(record);
@@ -252,10 +262,20 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
 
     // Inherit java doc from supertype
     public void writeOp(StorableResource entries[], Long txnId) {
+	writeRecords(resources(entries), txnId);
+    }
+
+    /** Serialises the entries of a batch <code>write</code>. */
+    static Resource[] resources(StorableResource entries[]) {
 	final Resource[] records = new Resource[entries.length];
 	for (int i=0; i<entries.length; i++) {
 	    records[i] = new Resource(entries[i]);
 	}
+	return records;
+    }
+
+    /** Log a batch <code>write</code> whose entries are already serialised. */
+    void writeRecords(Resource records[], Long txnId) {
 	try {
 	    out.writeByte(BATCH_WRITE_OP);
 	    out.writeObject(txnId);
@@ -270,7 +290,7 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
 	    // A write operation under a transaction does not need to be
 	    // flushed until it is prepared.
 	    //
-	    flush(txnId == null, entries.length);
+	    flush(txnId == null, records.length);
 	} catch (IOException e) {
 	    failed(e);
 	}
@@ -322,8 +342,11 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
     public void registerOp(StorableResource registration,
 					String type, StorableObject[] templates) 
     {
-	final Registration record =
-	    new Registration(registration, type, templates);
+	registerRecord(new Registration(registration, type, templates));
+    }
+
+    /** Log a <code>notify</code> operation that is already serialised. */
+    void registerRecord(Registration record) {
 	try {
 	    out.writeByte(REGISTER_OP);
 	    out.writeObject(record);
@@ -368,7 +391,11 @@ class LogOutputFileImpl extends LogFile implements LogOps, Closeable {
      */
     public void prepareOp(Long txnId,
 				       StorableObject transaction) {
-	final BaseObject record = new BaseObject(transaction);
+	prepareRecord(txnId, new BaseObject(transaction));
+    }
+
+    /** Log a <code>prepare</code> whose transaction is already serialised. */
+    void prepareRecord(Long txnId, BaseObject record) {
 	try {
 	    out.writeByte(PREPARE_OP);
 	    out.writeObject(txnId);

@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -55,8 +56,8 @@ class SnapshotFile extends LogFile {
 	// Make sure there are at most two snapshots
 	//
 	if (snapshots.size() > 2)
-	    throw new InternalSpaceException("More than two snapshot files "+
-					"are present");
+	    throw new InternalSpaceException(
+		"More than two snapshot files are present");
 
 	// A dummy .0 an earlier release left beside a complete snapshot
 	// (it did not track the dummy after a restart in the middle of
@@ -126,9 +127,8 @@ class SnapshotFile extends LogFile {
     ObjectOutputStream next() throws IOException {
 
 	suffix++;			// go to next suffix
-	fileName = baseFile + suffix;
-	snapshotFile = new RandomAccessFile(baseDir.getPath() + File.separator +
-				       fileName, "rw");
+	fileName = new StringBuilder(baseFile).append(suffix).toString();
+	snapshotFile = new RandomAccessFile(new File(baseDir, fileName), "rw");
 	out = new ObjectOutputStream(new LogOutputStream(snapshotFile));
 	return out;
     }
@@ -193,12 +193,13 @@ class SnapshotFile extends LogFile {
      * Override destroy so we can try to close snapshotFile before calling
      * super tries to delete all the files.
      */
-    void destroy() {
+    @Override
+    List<File> destroy() {
 	try {
 	    close();
 	} catch (Throwable t) {
-	    // Don't let failure keep us from deleting the files we can	    
+	    // Don't let failure keep us from deleting the files we can
 	}
-	super.destroy();
+	return super.destroy();
     }
 }
