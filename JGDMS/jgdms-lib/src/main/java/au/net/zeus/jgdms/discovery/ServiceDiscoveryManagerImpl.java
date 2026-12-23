@@ -2225,7 +2225,9 @@ public class ServiceDiscoveryManagerImpl implements net.jini.lookup.ServiceDisco
      * refusal. Any other failure is left to the caller's own logging.
      */
     private void warnIfRefused(ServiceRegistrar proxy, Throwable e) {
-        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+        // Bounded: the exception may come from the registrar, and its causes may loop.
+        Throwable cause = e;
+        for (int i = 0; cause != null && i < 32; i++, cause = cause.getCause()) {
             if (cause instanceof UnsupportedConstraintException) {
                 ServiceID id = proxy.getServiceID();
                 if (refused.add(id == null ? proxy : id)) {
