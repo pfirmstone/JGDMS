@@ -140,8 +140,8 @@ public class ConstrainableProxyDecodeTest {
     public void absentServerIsRefused() throws Exception {
         refused(with(eventLease(), RegistrarLease.class, "server", null), NO_SERVER);
         refused(with(registration(), Registration.class, "server", null), NO_SERVER);
-        refused(with(admin(), AdminProxy.class, "server", null), "cannot be null");
-        refused(with(registrar(), RegistrarProxy.class, "server", null), "cannot be null");
+        refused(with(admin(), AdminProxy.class, "server", null), "null server");
+        refused(with(registrar(), RegistrarProxy.class, "server", null), "null server");
     }
 
     @Test
