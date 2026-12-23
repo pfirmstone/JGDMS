@@ -469,12 +469,17 @@ public class FilterOutsideEntryLockTest {
         }
         final Thread completing = new Thread(mine::makeInactive, "completing");
         completing.setDaemon(true);
+        final Capturing capturing;
         synchronized (filed.handle) {
-            new Capturing(filed, mine, false, System.currentTimeMillis()).awaitBlockedIn("maySee");
+            capturing = new Capturing(filed, mine, false, System.currentTimeMillis());
+            capturing.awaitBlockedIn("maySee");
             completing.start();
             completing.join(500);
             assertTrue("the transaction completed while its operation was under way",
                     completing.isAlive());
         }
+        // The counter is shared by the whole VM: a capture left running would be counted
+        // in the next test.
+        assertTrue(within(capturing.result, "an entry lock nobody holds"));
     }
 }
