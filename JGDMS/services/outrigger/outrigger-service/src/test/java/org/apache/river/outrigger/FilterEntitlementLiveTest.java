@@ -97,7 +97,7 @@ import org.junit.rules.TemporaryFolder;
  * transition, and a registration's sequence numbers leave no gap for an event that
  * was generated and not yet delivered.
  * <p>
- * Runtime tier: fast (under ten seconds). Needs the VM JGDMS targets, as the TCP
+ * Runtime tier: fast (about ten seconds). Needs the VM JGDMS targets, as the TCP
  * endpoint does.
  */
 public class FilterEntitlementLiveTest {
