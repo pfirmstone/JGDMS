@@ -172,12 +172,16 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
     /**
      * Why an element of the search path could not be opened, or {@code null}
      * while every element tried so far either opened or is not there.  The
-     * element is not tried again (nor is a jar that an index names, see
-     * {@link #failedJars}), so from then on a class it holds cannot be
-     * told from a class that does not exist, except by this cause.  An element
-     * whose opening was refused or failed in another way is remembered here
-     * too, and so is a jar whose {@code Class-Path} or index could not be read:
-     * the jars it names are not searched.
+     * element is not tried again (nor is a jar in the file system that an index
+     * names, see {@link #failedJars}), so from then on a class it holds cannot
+     * be told from a class that does not exist, except by this cause.  An
+     * element whose opening was refused or failed in another way is remembered
+     * here too, and so is a jar whose {@code Class-Path} or index could not be
+     * read: the jars it names are not searched.
+     * <p>
+     * The cause stays when a jar fetched over the network opens at a later
+     * try.  There is one field for every element, the last failure in it, so
+     * clearing it could lose the cause of another element that is still unread.
      */
     private volatile IOException unopenedElement;
 
@@ -185,9 +189,11 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
      * The jars whose opening failed, as the search path or an index names
      * them; a jar that is simply not there is not listed.  A jar of the search
      * path leaves the search list when it is first tried, so it is never tried
-     * again; a jar that an index names is looked up here for the same effect.
-     * {@link #unopenedElement} is set before a jar is added, so a lookup that
-     * skips it has its cause to give.
+     * again; a jar in the file system that an index names is looked up here for
+     * the same effect.  One fetched over the network is tried again although it
+     * is listed: a server error may pass, and must not hide the jar for the
+     * life of the loader.  {@link #unopenedElement} is set before a jar is
+     * added, so a lookup that skips it has its cause to give.
      */
     private final Set<String> failedJars =
             Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
@@ -706,8 +712,11 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 if (sub != null) {
                     return sub;
                 }
-                // A jar whose opening failed is not tried again (see failedJars).
-                if (loader.failedJars.contains(url.toExternalForm())) {
+                // A jar in the file system whose opening failed is not tried
+                // again (see failedJars).  url is a jar: URL, so its file part
+                // is the URL of the jar, scheme first.
+                if (url.getFile().startsWith("file:") //$NON-NLS-1$
+                        && loader.failedJars.contains(url.toExternalForm())) {
                     return null;
                 }
                 String protocol = url.getProtocol();
@@ -1610,7 +1619,8 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
      * A jar that is not there is not remembered: it stays an ordinary absence.
      * A jar of the search path has left the search list by now and is not
      * asked for again; one that an index names is tried again at the next
-     * lookup, as before, so a jar that appears later is still found.
+     * lookup, so a jar that appears later is still found.  So is a jar an index
+     * names that failed to open and is fetched over the network.
      */
     private void couldNotOpen(URL url, URL jarURL, IOException e) {
         // Java throws FileNotFoundException for a file that is there and will
@@ -1621,7 +1631,7 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             unopenedElement = e;
             if (failedJars.add(url.toExternalForm())) {
                 logger.log(Level.WARNING,
-                        "A jar of the search path cannot be opened and is not searched again: {0}: {1}",
+                        "A jar of the search path cannot be opened: {0}: {1}",
                         new Object[]{url, e});
             }
         }

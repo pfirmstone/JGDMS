@@ -1487,8 +1487,10 @@ After the migration window, JOSS is removed from the wire entirely:
   nothing; it now reports a jar entry it has and cannot read with the `IOException` as the cause
   (Fable review 2026-12-23). A jar of the engine's class path that could not be opened when first
   needed, whether the class path names it or a jar's index does, is dropped for the life of the
-  loader. `RFC3986URLClassLoader` reports that: every later
-  "no such class" from it carries the failure as its cause, so the analysis of a jar with a super
+  loader; a jar that an index names and that is fetched over the network is instead tried again at
+  the next lookup, so that a passing server error does not hide it. `RFC3986URLClassLoader` reports
+  such a failure: every later "no such class" from it carries the failure as its cause, after a
+  network jar has opened too, so the analysis of a jar with a super
   type it does not find fails; a jar that does not exist is an ordinary absence, and a `file:` jar
   that exists and will not open is not one (Opus review 2026-12-23). It reports in the same way a
   jar it was refused when opening it (a `SecurityException`) and a jar whose `Class-Path` or index

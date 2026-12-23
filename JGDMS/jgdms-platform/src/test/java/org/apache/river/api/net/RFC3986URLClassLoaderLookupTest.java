@@ -27,6 +27,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
@@ -37,6 +38,9 @@ import java.nio.file.OpenOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.Permission;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -428,6 +432,46 @@ public class RFC3986URLClassLoaderLookupTest {
             assertNull(causeOfNotFound(loader, PRESENT));
             jar(dir, "later.jar", null);
             assertEquals(PRESENT, loader.loadClass(PRESENT).getName());
+        }
+    }
+
+    /**
+     * A jar that an index names and that is fetched over the network is asked
+     * for again after a failure: a server error may pass.
+     */
+    @Test
+    public void aJarOfTheIndexFetchedOverTheNetworkIsAskedForAgainAfterAFailure() throws Exception {
+        File dir = directory();
+        final byte[] index = Files.readAllBytes(indexJar(dir, "served.jar").toPath());
+        final byte[] served = Files.readAllBytes(jar(dir, "served.jar", null).toPath());
+        final AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/lib/", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                boolean named = exchange.getRequestURI().getPath().endsWith("/served.jar");
+                if (named && requests.incrementAndGet() == 1) {
+                    exchange.sendResponseHeaders(503, -1);
+                } else {
+                    byte[] body = named ? served : index;
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+                exchange.close();
+            }
+        });
+        server.start();
+        try {
+            URL url = new URL(new StringBuilder("http://127.0.0.1:").append(server.getAddress().getPort())
+                    .append("/lib/indexed.jar").toString());
+            try (RFC3986URLClassLoader loader = new RFC3986URLClassLoader(new URL[]{ url }, null)) {
+                Throwable cause = causeOfNotFound(loader, PRESENT);
+                assertTrue(String.valueOf(cause), String.valueOf(cause).contains("503"));
+                assertEquals(PRESENT, loader.loadClass(PRESENT).getName());
+                assertEquals("control: the server was asked twice", 2, requests.get());
+            }
+        } finally {
+            server.stop(0);
         }
     }
 
