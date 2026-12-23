@@ -32,6 +32,7 @@ import net.jini.core.constraint.MarshallingFormat;
 import net.jini.core.constraint.MethodConstraints;
 import net.jini.core.constraint.RemoteMethodControl;
 import net.jini.core.event.EventRegistration;
+import net.jini.core.lease.Lease;
 import net.jini.id.Uuid;
 import net.jini.id.UuidFactory;
 import net.jini.io.MarshalledInstance;
@@ -40,6 +41,8 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.landlord.ConstrainableLandlordLease;
+import org.apache.river.landlord.Landlord;
 import org.apache.river.test.decoy.DecoyDelegate;
 import org.apache.river.test.decoy.ReportedConstraints;
 import org.junit.Test;
@@ -170,6 +173,20 @@ public class ConstrainableProxyDecodeTest {
                 "eventReg field is null");
         refused(with(registration(), FiddlerRegistration.class, "eventReg", event("elsewhere", lease())),
                 "eventReg source is not an instance");
+    }
+
+    /**
+     * The subclass's source and lease checks are followed, in super(arg), by the same checks against
+     * the abstract bases FiddlerProxy and FiddlerLease, each of which has the constrainable class as
+     * its only subclass: removing a subclass check changes which message refuses, not what is
+     * refused. This holds the lease case; the source case is above.
+     */
+    @Test
+    public void registrationWithALeaseThatIsNotAFiddlerLeaseIsRefused() throws Exception {
+        Lease other = new ConstrainableLandlordLease(ID, stub(Landlord.class, null), LEASE, Long.MAX_VALUE, null);
+        refused(with(registration(), FiddlerRegistration.class, "eventReg",
+                        new EventRegistration(1L, service(), other, 0L)),
+                "eventReg lease is not an");
     }
 
     /**
