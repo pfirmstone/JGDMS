@@ -51,8 +51,9 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * The reggie event lease and service registration through the DER and the JOSS codec. Both
- * checks read the {@code server} field a superclass declares.
+ * Reggie's constrainable proxies through the DER and the JOSS codec. The event lease and the
+ * service registration read the {@code server} field a superclass declares; the admin and
+ * registrar proxies check it after {@code super(arg)} has read it.
  */
 public class ConstrainableProxyDecodeTest {
 
@@ -74,6 +75,33 @@ public class ConstrainableProxyDecodeTest {
     private static ConstrainableRegistration registration() {
         ServiceLease lease = ServiceLease.getInstance(server(), REGISTRAR, SERVICE, LEASE, Long.MAX_VALUE);
         return new ConstrainableRegistration(server(), lease, MarshallingFormat.ATOMIC_DER, null, true);
+    }
+
+    private static ConstrainableAdminProxy admin() {
+        return new ConstrainableAdminProxy(server(), REGISTRAR, null);
+    }
+
+    private static ConstrainableRegistrarProxy registrar() {
+        return new ConstrainableRegistrarProxy(server(), REGISTRAR, MarshallingFormat.ATOMIC_DER, null);
+    }
+
+    @Test
+    public void adminProxyRoundTrips() throws Exception {
+        for (boolean der : DER_THEN_JOSS) {
+            ConstrainableAdminProxy got = roundTrip(der, admin(), ConstrainableAdminProxy.class);
+            assertEquals(server(), got.server);
+        }
+        constrainedRoundTrips(admin(), AdminProxy.class, "server");
+    }
+
+    @Test
+    public void registrarProxyRoundTrips() throws Exception {
+        for (boolean der : DER_THEN_JOSS) {
+            ConstrainableRegistrarProxy got = roundTrip(der, registrar(), ConstrainableRegistrarProxy.class);
+            assertEquals(server(), got.server);
+            assertEquals(MarshallingFormat.ATOMIC_DER, got.entryFormat);
+        }
+        constrainedRoundTrips(registrar(), RegistrarProxy.class, "server");
     }
 
     @Test
@@ -104,18 +132,25 @@ public class ConstrainableProxyDecodeTest {
         Registrar plain = plain(Registrar.class);
         refused(with(eventLease(), RegistrarLease.class, "server", plain), NOT_CONSTRAINABLE);
         refused(with(registration(), Registration.class, "server", plain), NOT_CONSTRAINABLE);
+        refused(with(admin(), AdminProxy.class, "server", plain), NOT_CONSTRAINABLE);
+        refused(with(registrar(), RegistrarProxy.class, "server", plain), NOT_CONSTRAINABLE);
     }
 
     @Test
     public void absentServerIsRefused() throws Exception {
         refused(with(eventLease(), RegistrarLease.class, "server", null), NO_SERVER);
         refused(with(registration(), Registration.class, "server", null), NO_SERVER);
+        refused(with(admin(), AdminProxy.class, "server", null), "cannot be null");
+        refused(with(registrar(), RegistrarProxy.class, "server", null), "cannot be null");
     }
 
     @Test
     public void constraintsTheServerStubDoesNotCarryAreRefused() throws Exception {
         refused(with(eventLease(), ConstrainableEventLease.class, "constraints", INTEGRITY), INCONSISTENT);
         refused(with(registration(), ConstrainableRegistration.class, "constraints", INTEGRITY),
+                INCONSISTENT);
+        refused(with(admin(), ConstrainableAdminProxy.class, "constraints", INTEGRITY), INCONSISTENT);
+        refused(with(registrar(), ConstrainableRegistrarProxy.class, "constraints", INTEGRITY),
                 INCONSISTENT);
     }
 

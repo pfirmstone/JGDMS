@@ -171,8 +171,7 @@ public abstract class AdminProxy
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableAdminProxy(server, registrarID, null);
     }
@@ -195,7 +194,7 @@ public abstract class AdminProxy
     
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException{
 	Registrar server = (Registrar) arg.get(SERVER, null);
-	if (server == null) throw new NullPointerException();
+	if (server == null) throw new InvalidObjectException("null server");
 	return true;
     }
 
@@ -360,7 +359,7 @@ public abstract class AdminProxy
      */
     @Override
     public String toString() {
-	return getClass().getName() + "[registrar=" + registrarID
-	    + " " + server + "]";
+	return new StringBuilder().append(getClass().getName()).append("[registrar=").append(registrarID).append(" ")
+	        .append(server).append("]").toString();
     }
 }

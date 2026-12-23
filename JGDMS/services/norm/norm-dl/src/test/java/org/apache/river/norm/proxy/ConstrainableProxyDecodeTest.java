@@ -77,6 +77,19 @@ public class ConstrainableProxyDecodeTest {
         return SetProxy.create(server(), ID, lease());
     }
 
+    private static AdminProxy admin() {
+        return AdminProxy.create(server(), ID);
+    }
+
+    @Test
+    public void adminProxyRoundTrips() throws Exception {
+        for (boolean der : DER_THEN_JOSS) {
+            AdminProxy got = roundTrip(der, admin(), AdminProxy.ConstrainableAdminProxy.class);
+            assertEquals(server(), got.server);
+        }
+        constrainedRoundTrips(admin(), AbstractProxy.class, "server");
+    }
+
     @Test
     public void serviceProxyRoundTrips() throws Exception {
         for (boolean der : DER_THEN_JOSS) {
@@ -104,6 +117,8 @@ public class ConstrainableProxyDecodeTest {
         refused(with(service(), AbstractProxy.class, "server", plain),
                 "server must implement RemoteMethodControl");
         refused(with(set(), AbstractProxy.class, "server", plain), NOT_CONSTRAINABLE);
+        refused(with(admin(), AbstractProxy.class, "server", plain),
+                "server must implement RemoteMethodControl");
     }
 
     @Test
@@ -111,6 +126,7 @@ public class ConstrainableProxyDecodeTest {
         refused(with(service(), AbstractProxy.class, "server", null),
                 "server must implement RemoteMethodControl");
         refused(with(set(), AbstractProxy.class, "server", null), NOT_CONSTRAINABLE);
+        refused(with(admin(), AbstractProxy.class, "server", null), "must be non-null");
         refused(with(set(), SetProxy.class, "ourLease", null),
                 "ourLease is not a ConstrainableLandlordLease");
     }
