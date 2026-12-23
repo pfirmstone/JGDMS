@@ -1485,9 +1485,13 @@ After the migration window, JOSS is removed from the wire entirely:
   as absent with no cause, so that fault is not seen (round 4). The loader the service starter
   gives a deployed engine (`RFC3986URLClassLoader`) did the same, so there the rule decided
   nothing; it now reports a jar entry it has and cannot read with the `IOException` as the cause
-  (Fable review 2026-12-23). Still not seen: a jar of the engine's class path that could not be
-  opened when first needed is dropped by that loader and by the JDK's for the life of the loader,
-  and its types read as absent. **Which entries are classes:** the analysis reads every entry of
+  (Fable review 2026-12-23). A jar of the engine's class path that could not be opened when first
+  needed is dropped for the life of the loader. `RFC3986URLClassLoader` reports that: every later
+  "no such class" from it carries the failure as its cause, so the analysis of a jar with a super
+  type it does not find fails; a jar that does not exist is an ordinary absence, and a `file:` jar
+  that exists and will not open is not one (Opus review 2026-12-23). Still not seen: the same fault
+  in the JDK's own loaders, where the types of such a jar read as absent. **Which entries are
+  classes:** the analysis reads every entry of
   the jar's central directory and takes those whose name ends in `.class` for classes. An entry
   named as a directory (`p/C.class/`) that holds data makes the jar `NON_COMPLIANT`:
   `JarFile.getJarEntry("p/C.class")` answers with it when no entry has the exact name, so a

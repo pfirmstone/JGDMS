@@ -972,11 +972,15 @@ final class AtomicSerialComplianceVisitor extends ClassVisitor {
      * ({@code ExportClassLoader}, JGDMS's {@code RFC3986URLClassLoader}) gave
      * no cause either, so in a deployed engine this rule decided nothing; since
      * 2026-12-23 that loader reports a jar entry it has and cannot read with
-     * the {@code IOException} as the cause (Fable review, round 4).  Not
-     * solved: a jar of the class path that could not be OPENED when it was
-     * first needed is dropped by that loader and by the JDK's
-     * ({@code URLClassPath.getLoader}) for the life of the loader, and every
-     * type in it reads as absent from then on.
+     * the {@code IOException} as the cause (Fable review, round 4).
+     *
+     * <p>A jar of the class path that could not be opened when first needed is
+     * dropped for the life of the loader.  JGDMS's loader reports that: every
+     * later "no such class" from it carries the failure as its cause, so it
+     * fails the analysis here; a jar that does not exist is an ordinary
+     * absence.  Not solved: the JDK's own loaders
+     * ({@code URLClassPath.getLoader}) report nothing, and every type in such a
+     * jar reads as absent from then on.
      *
      * @throws UnresolvableSupertypeException if the class cannot be linked, or
      *         the loader reports a failure and not an absence
