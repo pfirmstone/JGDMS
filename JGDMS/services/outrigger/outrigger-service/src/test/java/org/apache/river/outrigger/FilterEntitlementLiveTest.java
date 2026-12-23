@@ -31,16 +31,21 @@ import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.AccessControlException;
+import java.security.AccessController;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.MissingResourceException;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+
+import javax.security.auth.Subject;
 
 import net.jini.core.entry.Entry;
 import net.jini.core.event.EventRegistration;
@@ -75,7 +80,9 @@ import au.net.zeus.jgdms.cel.verifier.SchemaView;
 import au.net.zeus.jgdms.der.entry.EntryRepV2Codec;
 
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -100,8 +107,15 @@ import org.junit.rules.TemporaryFolder;
  * transition, and a registration's sequence numbers leave no gap for an event that
  * was generated and not yet delivered.
  * <p>
- * Runtime tier: fast (about ten seconds). Needs the VM JGDMS targets, as the TCP
- * endpoint does.
+ * The test is not off the network, although every component is configured with an
+ * inert discovery manager. Mahalo builds a default
+ * {@code LookupDiscoveryManager} before it reads its configuration, then drops it
+ * without terminating it. Its threads send multicast discovery requests and stay in
+ * this VM until it exits, six more for each Mahalo started (measured in review,
+ * 2026-12-23).
+ * <p>
+ * Runtime tier: fast (well under a minute). Needs DirtyChai, the JDK JGDMS targets;
+ * on a JDK that lacks what the transport needs the class is skipped, saying why.
  */
 public class FilterEntitlementLiveTest {
 
@@ -149,6 +163,43 @@ public class FilterEntitlementLiveTest {
         System.setProperty("org.apache.river.thread.platform", "true");
     }
 
+    /** A JDK the transport cannot run on skips the class instead of failing each case. */
+    @BeforeClass
+    public static void requireTheTargetJdk() {
+        final String lack = lackOfThisJdk();
+        Assume.assumeTrue(new StringBuilder("SKIPPED: needs DirtyChai (release 25 or later, ")
+                .append("with permission checks); this JVM, ")
+                .append(System.getProperty("java.runtime.version")).append(", ").append(lack)
+                .toString(), lack == null);
+    }
+
+    /**
+     * What this JDK lacks, or null. Only the JDK is probed, never a JGDMS class, so a
+     * defect in JGDMS cannot turn into a skip.
+     */
+    @SuppressWarnings("removal")
+    private static String lackOfThisJdk() {
+        if (Runtime.version().feature() < 25) {
+            return "cannot load the release 25 classes of jgdms-der and jgdms-cel";
+        }
+        /* Stock JDK 24 and later: TcpServerEndpoint fails to initialise. */
+        try {
+            new RuntimePermission("getClassLoader").checkGuard(null);
+        } catch (AccessControlException e) {
+            // Refused by a check that was made, so checks are made.
+        } catch (SecurityException e) {
+            return "does not perform permission checks";
+        }
+        /* MEASURED 2026-12-23: a 25-internal build with authorization restored lacks a
+         * message this call loads, and no JERI connection is accepted on it. */
+        try {
+            Subject.getSubject(AccessController.getContext());
+        } catch (MissingResourceException e) {
+            return "cannot run Subject.getSubject: a resource is missing";
+        }
+        return null;
+    }
+
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();
 
@@ -179,7 +230,7 @@ public class FilterEntitlementLiveTest {
         space = (JavaSpace05) outrigger.getServiceProxy();
         filtered = (FilteredTupleSpace) space;
         manager = (TransactionManager) ((ServiceProxyAccessor) mahalo).getServiceProxy();
-        filter = hotOnly();
+        filter = Filters.hotOnly();
 
         sentinels = new Inbox();
         space.registerForAvailabilityEvent(Collections.singletonList(new Sentinel()),
@@ -246,13 +297,19 @@ public class FilterEntitlementLiveTest {
         return (RemoteEventListener) exporter.export(inbox);
     }
 
-    /** name.startsWith("hot") */
-    private static byte[] hotOnly() throws Exception {
-        final EntryRep template = new EntryRep(new Item());
-        final SchemaView schema = new DerSchemaChainView(
-                EntryRepV2Codec.decodeEntrySchemaChain(template.bodyBytes()).chain());
-        return FilterEnvelope.encode(CelEncoder.encode(CelRecordBuilder.predicate(
-                CelTextParser.parse("name.startsWith(\"hot\")", schema))));
+    /**
+     * The filter, built in a class of its own: verifying the test class must not load a
+     * release 25 class, or an older JDK could not reach the skip above.
+     */
+    private static final class Filters {
+        /** name.startsWith("hot") */
+        static byte[] hotOnly() throws Exception {
+            final EntryRep template = new EntryRep(new Item());
+            final SchemaView schema = new DerSchemaChainView(
+                    EntryRepV2Codec.decodeEntrySchemaChain(template.bodyBytes()).chain());
+            return FilterEnvelope.encode(CelEncoder.encode(CelRecordBuilder.predicate(
+                    CelTextParser.parse("name.startsWith(\"hot\")", schema))));
+        }
     }
 
     // ---- entries, transactions and observations -------------------------------
