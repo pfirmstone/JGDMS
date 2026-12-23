@@ -22,24 +22,16 @@ if [ ! -d "$TOOL" ]; then
     exit 0
 fi
 
-# Java needs the platform's own path separator and path form.
-SEP=":"
-native() { printf '%s' "$1"; }
-if command -v cygpath >/dev/null 2>&1; then
-    SEP=";"
-    native() { cygpath -m "$1"; }
-fi
-
-CP="$(native "$TOOL")"
+CP="$TOOL"
 SCAN=()
 for d in $(find "$ROOT" -type d -path '*/target/classes' | sort); do
-    CP="$CP$SEP$(native "$d")"
+    CP="$CP:$d"
     case "$d" in
         "$ROOT"/services/*|"$ROOT"/jgdms-lib-dl/*|"$ROOT"/phoenix-activation/*)
-            SCAN+=(--scan "$(native "$d")") ;;
+            SCAN+=(--scan "$d") ;;
     esac
 done
 # Core asm only, highest version (see check-serial-schema.sh).
-for j in $(find "$HOME/.m2/repository/org/ow2/asm/asm" -maxdepth 2 -name 'asm-[0-9]*.jar' ! -name '*-sources*' ! -name '*-javadoc*' 2>/dev/null | sort -V | tail -1); do CP="$CP$SEP$(native "$j")"; done
+for j in $(find "$HOME/.m2/repository/org/ow2/asm/asm" -maxdepth 2 -name 'asm-[0-9]*.jar' ! -name '*-sources*' ! -name '*-javadoc*' 2>/dev/null | sort -V | tail -1); do CP="$CP:$j"; done
 
 exec "$JAVA" -cp "$CP" org.apache.river.tool.serial.ConstraintMapCheck "${SCAN[@]}"
