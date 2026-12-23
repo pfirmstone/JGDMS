@@ -87,6 +87,46 @@ public abstract class Registration implements MailboxPullRegistration,
     }
 
     /**
+     * Reads {@code registrationID} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static Uuid readRegistrationID(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("registrationID", null, Uuid.class);
+    }
+
+    /**
+     * Reads {@code mailbox} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static MailboxBackEnd readMailbox(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("mailbox", null, MailboxBackEnd.class);
+    }
+
+    /**
+     * Reads {@code lease} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static Lease readLease(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("lease", null, Lease.class);
+    }
+
+    /**
+     * Reads {@code listener} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code Registration}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static ListenerProxy readListener(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("listener", null, ListenerProxy.class);
+    }
+
+    /**
      * Creates a mailbox registration proxy, returning an instance 
      * that implements RemoteMethodControl if the server does too.
      *
@@ -102,8 +142,7 @@ public abstract class Registration implements MailboxPullRegistration,
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableRegistration(id, server, lease, null);
     }
@@ -131,27 +170,22 @@ public abstract class Registration implements MailboxPullRegistration,
 	Lease lease = arg.get("lease", null, Lease.class);
 	/* Verify server */
         if(mailbox == null) {
-            throw new InvalidObjectException("Registration.readObject "
-                                             +"failure - mailbox "
-                                             +"field is null");
+            throw new InvalidObjectException("Registration.readObject failure - mailbox field is null");
         }//endif
         /* Verify registrationID */
         if(registrationID == null) {
             throw new InvalidObjectException
-                                  ("Registration.readObject "
-                                   +"failure - registrationID field is null");
+                                  ("Registration.readObject failure - registrationID field is null");
         }//endif
         /* Verify regLease */
         if(lease == null) {
             throw new InvalidObjectException
-                                        ("Registration.readObject "
-                                         +"failure - lease field is null");
+                                        ("Registration.readObject failure - lease field is null");
         }//endif
         /* Verify listener */
         if(listener == null) {
             throw new InvalidObjectException
-                                        ("Registration.readObject "
-                                         +"failure - listener field is null");
+                                        ("Registration.readObject failure - listener field is null");
         }//endif
 	return registrationID;
     }
@@ -173,8 +207,7 @@ public abstract class Registration implements MailboxPullRegistration,
         // Prevent resubmission of this registration's listener
 	if ((target instanceof ListenerProxy) &&
 	    (listener.equals((ListenerProxy)target))) {
-	    throw new IllegalArgumentException("Cannot resubmit " +
-		"a target that was provided by the EventMailbox service");
+	    throw new IllegalArgumentException("Cannot resubmit a target that was provided by the EventMailbox service");
 	} else { // OK to make the call, now
 	    try {
 	        mailbox.enableDelivery(registrationID, target);
@@ -320,20 +353,17 @@ public abstract class Registration implements MailboxPullRegistration,
 	}
 	
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass fields directly rather than constructing a
-	    // plain Registration (now abstract).  super(arg) still runs
-	    // Registration(GetArg)'s own field validation.
-	    MailboxBackEnd rMailbox = arg.get("mailbox", null, MailboxBackEnd.class);
-	    Lease rLease = arg.get("lease", null, Lease.class);
-	    ListenerProxy rListener = arg.get("listener", null, ListenerProxy.class);
-	    Uuid rRegistrationID = arg.get("registrationID", null, Uuid.class);
+	    MailboxBackEnd rMailbox = Registration.readMailbox(arg);
+	    Lease rLease = Registration.readLease(arg);
+	    ListenerProxy rListener = Registration.readListener(arg);
+	    Uuid rRegistrationID = Registration.readRegistrationID(arg);
 	    MethodConstraints methodConstraints = (MethodConstraints)
 		    arg.get("methodConstraints", null, MethodConstraints.class);
 	    MethodConstraints proxyCon = null;
 	    if (rMailbox instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)rMailbox).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		methodConstraints = ConstrainableProxyUtil.reverseTranslateConstraints(
+		methodConstraints = ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMap1);
 	    } else {
 		/* Verify the server and its constraints */
@@ -344,27 +374,27 @@ public abstract class Registration implements MailboxPullRegistration,
 	    }
             if( !(rLease instanceof ConstrainableLandlordLease) ) {
                 throw new InvalidObjectException
-                                ("Registration.readObject failure - "
-                                 +"lease is not an instance of "
-                                 +"ConstrainableLandlordLease");
+                                (new StringBuilder("Registration.readObject failure - lease is not an instance of ")
+                                        .append("ConstrainableLandlordLease").toString());
             }//endif
 
             if( !(rListener instanceof ListenerProxy.ConstrainableListenerProxy) ) {
                 throw new InvalidObjectException
-                                ("Registration.readObject failure - "
-                                 +"listener is not an instance of "
-                                 +"ListenerProxy.ConstrainableListenerProxy");
+                                (new StringBuilder("Registration.readObject failure - listener is not an instance of ")
+                                        .append("ListenerProxy.ConstrainableListenerProxy").toString());
             }//endif
+
+            if (rRegistrationID == null) {
+                throw new InvalidObjectException(
+                        "Registration.readObject failure - registrationID field is null");
+            }
 
             /* Verify listener's ID */
             if(!rRegistrationID.equals(
 	       ((ListenerProxy.ConstrainableListenerProxy)rListener).registrationID))
             {
                 throw new InvalidObjectException
-                                        ("Registration.readObject "
-                                         +"failure - listener ID "
-                                         +"is not equal to "
-                                         +"proxy ID");
+                                        ("Registration.readObject failure - listener ID is not equal to proxy ID");
             }
 	    return methodConstraints;
 	}

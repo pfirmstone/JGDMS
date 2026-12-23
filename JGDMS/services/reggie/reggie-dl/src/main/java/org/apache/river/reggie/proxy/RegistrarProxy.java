@@ -142,8 +142,7 @@ public abstract class RegistrarProxy
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableRegistrarProxy(
 	    server, registrarID, entryFormat, initialConstraints);
@@ -177,12 +176,13 @@ public abstract class RegistrarProxy
 	Object raw = arg.get("entryFormat", ENTRY_FORMAT_ABSENT);
 	if (raw == ENTRY_FORMAT_ABSENT) return MarshallingFormat.JOSS;
 	if (raw == null || raw instanceof MarshallingFormat) return (MarshallingFormat) raw;
-	throw new InvalidObjectException("entryFormat field is a "
-	    + raw.getClass().getName() + ", not assignable to MarshallingFormat");
+	throw new InvalidObjectException(new StringBuilder("entryFormat field is a ")
+	    .append(raw.getClass().getName()).append(", not assignable to MarshallingFormat")
+	    .toString());
     }
 
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException{
-	Registrar server = (Registrar) arg.get("server", null);
+	Registrar server = arg.get("server", null, Registrar.class);
 	if (server == null) throw new InvalidObjectException("null server");
 	if (resolveEntryFormat(arg) == null)
 	    throw new InvalidObjectException("null entryFormat");
@@ -194,7 +194,7 @@ public abstract class RegistrarProxy
     }
 
     RegistrarProxy(GetArg arg, boolean check) throws IOException, ClassNotFoundException{
-	server = (Registrar) arg.get("server", null);
+	server = arg.get("server", null, Registrar.class);
 	registrarID = new ServiceID(
 		arg.get("registrarIDMostSig", 0L),
 		arg.get("registrarIDLeastSig", 0L));
@@ -430,8 +430,8 @@ public abstract class RegistrarProxy
      */
     @Override
     public String toString() {
-	return this.getClass().getName() + "[registrar=" + registrarID
-	    + " " + server + "]";
+	return new StringBuilder(this.getClass().getName()).append("[registrar=").append(registrarID)
+	    .append(' ').append(server).append(']').toString();
     }
 
     @Override

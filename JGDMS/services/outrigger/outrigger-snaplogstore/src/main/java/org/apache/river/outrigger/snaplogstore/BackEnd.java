@@ -17,10 +17,10 @@
  */
 package org.apache.river.outrigger.snaplogstore;
 
-import org.apache.river.constants.TimeConstants;
 import org.apache.river.logging.Levels;
 import org.apache.river.outrigger.Recover;
 import org.apache.river.outrigger.StoredObject;
+import org.apache.river.outrigger.Teardown;
 import org.apache.river.outrigger.OutriggerServerImpl;
 
 import java.io.File;
@@ -36,6 +36,7 @@ import java.util.Date;
 import java.util.Enumeration;
 import java.util.Iterator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Observable;
 import java.util.Observer;
@@ -137,9 +138,6 @@ class BackEnd implements Observer {
      */
     private final ConsumerThread	consumer;
 
-    /** Max time to wait for the consumer thread to die on destroy */
-    private final static long WAIT_FOR_THREAD = 1 * TimeConstants.MINUTES;
-
     /** Logger for logging persistent store related information */
     private static final Logger logger = 
 	Logger.getLogger(OutriggerServerImpl.storeLoggerName);
@@ -197,8 +195,7 @@ class BackEnd implements Observer {
 	consumeLogs(true);
 
 	if (logger.isLoggable(Level.FINE)) {
-	    logger.log(Level.FINE, "recoverSnapshot: number of entries:{0}, " +
-			"number of pendingTxns:{1}, number of registrations:{2}",
+	    logger.log(Level.FINE, "recoverSnapshot: number of entries:{0}, number of pendingTxns:{1}, number of registrations:{2}",
 			new Object[]{Integer.valueOf(entries.size()),
 			Integer.valueOf(pendingTxns.size()),
 			Integer.valueOf(registrations.size())});
@@ -315,7 +312,8 @@ class BackEnd implements Observer {
 		recoveredEntryFormat = MarshallingFormat.JOSS.getFormat();
 	    } else {
 		logAndThrowRecoveryException(
-		    "Wrong file version:" + version, null);
+		    new StringBuilder().append("Wrong file version:")
+			.append(version).toString(), null);
 	    }
 
 	    sessionId.set(((Long)in.readObject()).longValue());
@@ -353,7 +351,10 @@ class BackEnd implements Observer {
 
 	volatile private boolean interrupted = false;
 
-	ConsumerThread() {}
+	/* Named: a warning that it did not finish gives the name. */
+	ConsumerThread() {
+	    super("LogStore snapshot writer");
+	}
 
 	public void run() {
 	    try {
@@ -398,6 +399,11 @@ class BackEnd implements Observer {
 	/** A log was completed since the consumer last started a pass. */
 	private boolean pending;
 
+	/** Whether this thread has been told to stop. */
+	boolean stopRequested() {
+	    return interrupted;
+	}
+
 	// Set a local flag just in case someone clears the thread's own
 	// interrupted status.
 	//
@@ -421,51 +427,62 @@ class BackEnd implements Observer {
     }
 
     /**
-     * Destroy the consumer thread and database
+     * Stops the consumer, which reads the log files and writes the snapshot,
+     * and waits for it.
+     * <p>
+     * An interrupt does not shorten the wait. Returning at once from an
+     * interrupted thread reported a consumer that was only on its way out as
+     * still writing (seen 2026-12-23, 2 of 3 runs of
+     * destroyGivesUpOnARecordThatDoesNotFinish).
+     *
+     * @param maxWaitMillis how long to wait, see
+     *        {@link Teardown#joinWithinLimit}
+     * @return false if the consumer was still running
      */
-    void destroy() {
-	try {
-	    consumer.interrupt();
-
-	    // wait for consumeLogs to finish in order to avoid errors
-	    // once the database and log files are destroyed.
-	    //
-	    consumer.join(WAIT_FOR_THREAD);
-
-	} catch (InterruptedException ignore) {
-	    Thread.currentThread().interrupt();
-	} finally {
-	    try {
-		if (snapshotFile != null)
-		    snapshotFile.destroy();
-	    } catch (Throwable t) {
-		logger.log(Level.INFO, 
-		    "Exception encounter while destroying store", t);
-	    }
-	}
+    boolean stopConsumer(long maxWaitMillis) {
+	consumer.interrupt();
+	return Teardown.joinWithinLimit(logger, maxWaitMillis,
+					  consumer);
     }
 
     /**
-     * Stop the consumer and close the database.
+     * Closes and deletes the snapshot files. Call after {@link #stopConsumer}.
+     *
+     * @return the snapshot files that could not be deleted
      */
-    void close() {
-	consumer.interrupt();
-	// Wait forever, can't close database until 
-	// consumer stops (which during startup should
-	// not be long.
-	try {
-	    consumer.join();
-	} catch (InterruptedException e) {
-	    Thread.currentThread().interrupt();
-	}
+    List<File> destroySnapshot() {
+	if (snapshotFile == null)
+	    return new ArrayList<File>();
+	return snapshotFile.destroy();
+    }
+
+    /**
+     * Stops the consumer and closes the database. The wait for the consumer is
+     * limited because the shutdown hook comes here, and whatever holds up a
+     * log record, a disk that has stopped for one, holds up a snapshot too.
+     *
+     * @param maxWaitMillis how long to wait for the consumer
+     * @return false if the consumer was still running. The snapshot is then
+     *         left open: closing it under the consumer would fail the
+     *         snapshot it is writing, and it closes the file itself when it
+     *         has finished.
+     */
+    boolean closeWithinLimit(long maxWaitMillis) {
+	if (!stopConsumer(maxWaitMillis))
+	    return false;
 	// The last chance to remove what a pass left, before a restart
-	// finds it.  Not while the consumer may still be running (the join
-	// was interrupted).
+	// finds it.
 	final LogInputFile left = unfinished;
-	if (snapshotFile != null && !consumer.isAlive() && snapshotFile.removeStale()
+	if (snapshotFile != null && snapshotFile.removeStale()
 		&& left != null && left.finished()) {
 	    unfinished = null;
 	}
+	closeSnapshot();
+	return true;
+    }
+
+    /** Closes the snapshot file. Call only once the consumer has stopped. */
+    void closeSnapshot() {
 	if (snapshotFile != null) {
 	    try {
 		snapshotFile.close();
@@ -706,6 +723,17 @@ class BackEnd implements Observer {
 	}
 
 	while (it.hasNext()) {
+	    /* Told to stop: no further log. Each log taken up costs a whole
+	     * snapshot, and a client decides how many are waiting, since one
+	     * call with maxOps entries fills a log. A writer that went through
+	     * its whole list first could not be stopped within
+	     * maxLogCloseDelay, and destroy() then deleted nothing (review
+	     * 2026-12-23 of 5a95ac682). Stopping here leaves a snapshot and
+	     * the logs that follow it, as a crash at this point does. Not
+	     * while a space starts: it must read every log.
+	     */
+	    if (!all && consumer.stopRequested())
+		return;
 	    LogInputFile log = (LogInputFile)it.next();
 	    logger.log(Level.FINE, "processing {0})", log);
 

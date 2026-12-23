@@ -65,7 +65,7 @@ public class ServiceItem implements java.io.Serializable, Cloneable {
     public static void serialize(PutArg arg, ServiceItem s) throws IOException{
         arg.put(SERVICE_ID, s.serviceID);
         arg.put(SERVICE, s.service);
-        arg.put(ATTRIBUTE_SETS, s.attributeSets.clone());
+        arg.put(ATTRIBUTE_SETS, s.attributeSets == null ? null : s.attributeSets.clone());
         arg.writeArgs();
     }
     

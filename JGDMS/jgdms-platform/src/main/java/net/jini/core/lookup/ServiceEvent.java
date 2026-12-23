@@ -58,7 +58,9 @@ public abstract class ServiceEvent extends net.jini.core.event.RemoteEvent {
     public static SerialForm[] serialForm(){
         return new SerialForm[]{
             new SerialForm(SERVICE_ID, ServiceID.class),
-            new SerialForm(TRANSITION, Long.TYPE)
+            // int, not long: it matches the field, the put and the get, and is what a
+            // 3.x stream (default serialization of the int field) carries.
+            new SerialForm(TRANSITION, Integer.TYPE)
         };
     }
 
@@ -254,8 +256,8 @@ public abstract class ServiceEvent extends net.jini.core.event.RemoteEvent {
      */
     private void writeObject(java.io.ObjectOutputStream out) throws IOException {
 	throw new NotSerializableException(
-	    "java.io serialization is disabled for " + getClass().getName()
-	    + "; use @AtomicSerial (PutArg)");
+	    new StringBuilder("java.io serialization is disabled for ").append(getClass().getName())
+	            .append("; use @AtomicSerial (PutArg)").toString());
     }
 
     /**
@@ -266,14 +268,14 @@ public abstract class ServiceEvent extends net.jini.core.event.RemoteEvent {
 	throws java.io.IOException, ClassNotFoundException
     {
 	throw new NotSerializableException(
-	    "java.io deserialization is disabled for " + getClass().getName()
-	    + "; use @AtomicSerial (GetArg)");
+	    new StringBuilder("java.io deserialization is disabled for ").append(getClass().getName())
+	            .append("; use @AtomicSerial (GetArg)").toString());
     }
 
     private void readObjectNoData() throws java.io.ObjectStreamException {
 	throw new NotSerializableException(
-	    "java.io deserialization is disabled for " + getClass().getName()
-	    + "; use @AtomicSerial (GetArg)");
+	    new StringBuilder("java.io deserialization is disabled for ").append(getClass().getName())
+	            .append("; use @AtomicSerial (GetArg)").toString());
     }
 }
 

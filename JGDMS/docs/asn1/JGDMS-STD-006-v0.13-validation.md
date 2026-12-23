@@ -18,6 +18,9 @@
 > three types, so the expected output is now `OK 62 types` / `OK 78 types`. The
 > 2026-11-20 re-run (59 / 75) is recorded in §7.1. An independent compiler (asn1c) is still
 > required before 1.0 (§7.4); downloading it needs the operator's yes.
+>
+> **Currency note (2026-12-23).** One type, `AnyValue`, was added, so the expected output is
+> now `OK 63 types` / `OK 79 types` (§7.6).
 
 **Open item addressed:** #20 ("Whole-document — validate every ASN.1 module against
 a real compiler (asn1c / pyasn1 / rasn). External review found five modules that
@@ -502,3 +505,26 @@ end-of-PROVISIONAL banner, the EntryRep-v2 status line, the `[15]` registration 
 does not show that a length of 1 to 31 octets is rejected: asn1tools does not enforce
 `SIZE` (§6.5), and no value was encoded or decoded in this run. That rejection is a decoder
 obligation (amendment §A.9, item 2). The independent-compiler gate of §7.4 is unchanged.
+
+### 7.6 Run of 2026-12-23 after `AnyValue` was added — VERIFIED
+
+Module state: the STD-006 module as committed in `c14de77cd` on branch
+`std/any-null-one-form-2026-12-23`. Same interpreter and tool as §7.2 (asn1tools printed
+`0.167.0`); the two counts were taken with `compile_files`, paths given in full.
+
+```
+OK 63 types (STD-006 alone)
+OK 79 types (both)
+```
+
+**The count was predicted before the run** (in the commit message of `c14de77cd`): 63 and 79,
+one type added (`AnyValue`, section 3.12 of the standard).
+
+**Encode and decode of `AnyValue`** (same run). `nullValue` encodes `05 00`; `element`
+`scalarInt` 5 encodes `83 01 05`. One value of each of `scalarBoolean`, `scalarInt`,
+`scalarString`, `atomicSerialObject`, `canonicalCollection` and `orderedCollection` decoded
+back equal and gave the same octets as the same value encoded as `AnyElement`. `AnyElement`
+refused `05 00`. The record and element productions are `OCTET STRING` stubs, so the last
+three arms show the tagging only. asn1tools does not check the X.680 distinct-tag rule, so
+the compile is not evidence that the untagged `CHOICE` is legal; that rests on the tags
+themselves (`NULL` universal, every `AnyElement` alternative context class).

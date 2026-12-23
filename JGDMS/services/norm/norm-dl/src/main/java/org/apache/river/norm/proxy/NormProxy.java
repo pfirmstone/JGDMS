@@ -55,8 +55,7 @@ public abstract class NormProxy extends AbstractProxy
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableNormProxy(server, serverUuid);
     }
@@ -106,9 +105,7 @@ public abstract class NormProxy extends AbstractProxy
 	}
 	
 	private static GetArg check(GetArg arg) throws IOException, ClassNotFoundException {
-	    // Read the superclass field directly rather than constructing a plain
-	    // NormProxy (now abstract); super(arg) still runs AbstractProxy checks.
-	    Object server = arg.get("server", null, NormServer.class);
+	    Object server = AbstractProxy.readServer(arg);
 	    if (!(server instanceof RemoteMethodControl)) {
 		throw new InvalidObjectException(
 		    "server must implement RemoteMethodControl");

@@ -64,7 +64,7 @@ ATOMIC net.jini.core.lease.LeaseDeniedException  -  |
 ATOMIC net.jini.core.lease.LeaseException  -  | 
 ATOMIC net.jini.core.lease.LeaseMapException  -  | exceptionMap:java.util.Map
 ATOMIC net.jini.core.lease.UnknownLeaseException  -  | 
-ATOMIC net.jini.core.lookup.ServiceEvent  -  | serviceID:net.jini.core.lookup.ServiceID, transition:long
+ATOMIC net.jini.core.lookup.ServiceEvent  -  | serviceID:net.jini.core.lookup.ServiceID, transition:int
 ATOMIC net.jini.core.lookup.ServiceID  -  | mostSig:long, leastSig:long
 ATOMIC net.jini.core.lookup.ServiceItem  -  | serviceID:net.jini.core.lookup.ServiceID, service:java.lang.Object, attributeSets:[Lnet.jini.core.entry.Entry;
 ATOMIC net.jini.core.lookup.ServiceMatches  -  | items:[Lnet.jini.core.lookup.ServiceItem;, totalMatches:int

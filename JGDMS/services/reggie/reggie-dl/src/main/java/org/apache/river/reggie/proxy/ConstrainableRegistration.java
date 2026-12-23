@@ -54,15 +54,13 @@ public final class ConstrainableRegistration
     private final MethodConstraints constraints;
 
     private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	MethodConstraints constraints = (MethodConstraints) arg.get(CONSTRAINTS, null);
-	// Read the superclass field directly rather than constructing a plain
-	// Registration (now abstract); super(arg) still runs its validation.
-	Registrar server = (Registrar) arg.get("server", null);
+	MethodConstraints constraints = arg.get(CONSTRAINTS, null, MethodConstraints.class);
+	Registrar server = Registration.readServer(arg);
 	MethodConstraints proxyCon = null;
 	if (server instanceof RemoteMethodControl &&
 	    (proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMappings);
 	}
 	ConstrainableProxyUtil.verifyConsistentConstraints(

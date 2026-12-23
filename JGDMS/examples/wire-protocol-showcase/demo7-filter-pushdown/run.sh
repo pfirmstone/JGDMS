@@ -2,12 +2,13 @@
 #
 # demo7 - "filter records server-side, by a value rule, without the class".
 #
-# Starts a LIVE transient Outrigger space + transient Mahalo transaction manager
-# in a SERVER JVM whose classpath deliberately OMITS the entry class
-# WeatherReading, then runs a CLIENT JVM (which HAS WeatherReading) that authors a
-# CEL value predicate and drives filtered space operations. The server proves,
-# class-free and server-side, that the predicate was evaluated fail-closed and
-# confused-deputy-safe. See run.ps1 for the annotated PowerShell parity version.
+# Runs ONE JVM. A LIVE transient Outrigger space and a transient Mahalo
+# transaction manager run in the application class loader, whose classpath
+# deliberately OMITS the entry class WeatherReading; a child loader over out/entry
+# supplies it to the client logic, which authors a CEL value predicate and drives
+# filtered space operations. The program checks, class-free and server-side, that
+# the predicate was evaluated fail-closed and confused-deputy-safe. See run.ps1
+# for the PowerShell version.
 #
 # Classpath note (same as demo5): the Windows Java launcher uses ';' as its
 # classpath separator and Git Bash does not convert Unix paths buried inside a
@@ -28,7 +29,7 @@ module="$(dirname "$demo")"                       # wire-protocol-showcase
 jgdms="$(dirname "$(dirname "$module")")"         # JGDMS
 
 # Modules whose freshly-compiled target/classes we prepend (they win over the
-# installed jars, so a local edit to FilterEval/FilterAdmission is exercised).
+# installed jars; a build happens only if one of them has no classes).
 mods=(
     services/outrigger/outrigger-service
     services/outrigger/outrigger-dl
@@ -52,10 +53,19 @@ roots=(
     service-starter
 )
 
-marker="$jgdms/services/outrigger/outrigger-service/target/classes/org/apache/river/outrigger/FilterAdmission.class"
 cpdir="$demo/target"; mkdir -p "$cpdir"
 
-if [[ ! -f "$marker" ]]; then
+# Build when any module the classpath takes classes from has none. Out-of-date
+# classes are not detected.
+unbuilt=()
+for m in "${mods[@]}"; do
+    if [[ -z "$(find "$jgdms/$m/target/classes" -name '*.class' -print -quit 2>/dev/null)" ]]; then
+        unbuilt+=("$m")
+    fi
+done
+
+if (( ${#unbuilt[@]} > 0 )); then
+    echo "No compiled classes in: ${unbuilt[*]}"
     echo "Building the reactor modules (offline, tests skipped)..."
     ( cd "$jgdms" && mvn -o -q -pl "$(IFS=,; echo "${mods[*]}")" -am \
         -Dmaven.test.skip=true -Dtidy.skip=true -Drat.skip=true install )

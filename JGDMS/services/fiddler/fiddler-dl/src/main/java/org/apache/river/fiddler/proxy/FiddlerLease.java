@@ -100,6 +100,16 @@ public abstract class FiddlerLease extends AbstractLease
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code FiddlerLease}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static Fiddler readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, Fiddler.class);
+    }
+
+    /**
      * Public static factory method that creates and returns an instance of
      * <code>FiddlerLease</code>. If the server associated with this proxy
      * implements <code>RemoteMethodControl</code>, then the object returned by
@@ -131,8 +141,8 @@ public abstract class FiddlerLease extends AbstractLease
         // concrete wire form (this class is abstract).
         if(!(server instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }//endif
         return new ConstrainableFiddlerLease(server,
                                              serverID,
@@ -412,21 +422,15 @@ public abstract class FiddlerLease extends AbstractLease
 {
         /* Verify server */
         if(server == null) {
-            throw new InvalidObjectException("FiddlerLease.readObject "
-                                             +"failure - server "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerLease.readObject failure - server field is null");
         }//endif
         /* Verify serverID */
         if(serverID == null) {
-            throw new InvalidObjectException("FiddlerLease.readObject "
-                                             +"failure - serverID "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerLease.readObject failure - serverID field is null");
         }//endif
         /* Verify registrationID */
         if(registrationID == null) {
-            throw new InvalidObjectException("FiddlerLease.readObject "
-                                             +"failure - registrationID "
-                                             +"field is null");
+            throw new InvalidObjectException("FiddlerLease.readObject failure - registrationID field is null");
         }//endif
 	return true;
     }
@@ -614,16 +618,14 @@ public abstract class FiddlerLease extends AbstractLease
 	}
 	
 	private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException{
-	    // Read the superclass field directly rather than constructing a plain
-	    // FiddlerLease (now abstract); super(arg) still runs its validation.
-	    Fiddler server = (Fiddler) arg.get("server", null);
+	    Fiddler server = FiddlerLease.readServer(arg);
 	    MethodConstraints methodConstraints
 		    = arg.get("methodConstraints", null, MethodConstraints.class);
 	    MethodConstraints proxyCon = null;
 	    if (server instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMapArray);
 	    }
 	    ConstrainableProxyUtil.verifyConsistentConstraints

@@ -319,11 +319,17 @@ context tag **is** the category discriminator, carried in-place on the element's
 -- are [n] IMPLICIT (the value's own tag is replaced in-place; a scalar's universal tag
 -- carries no further meaning once the category is known from the context tag). The
 -- atomicSerialObject AND collection arms MUST be EXPLICIT so the inner tag SURVIVES: for
--- atomicSerialObject the inner AtomicSerialRecord's own tag (a SEQUENCE, a [8] proxy record,
--- or DER NULL, depending on the concrete @AtomicSerial class) is itself load-bearing —
+-- atomicSerialObject the inner AtomicSerialRecord's own tag (a SEQUENCE, a [8] proxy record
+-- or a [7] enum leaf, never DER NULL) is itself load-bearing —
 -- IMPLICIT would overwrite it in place, exactly as it would the collection's SET OF/SEQUENCE
 -- OF outer tag (0x31 / 0x30, the Option-A discipline discriminator, STD-006 §3.8). You cannot
 -- IMPLICIT-tag an alternative whose own outer tag carries meaning (X.680 §31.2.7).
+
+-- What stands at every position whose wire type is any.
+AnyValue ::= CHOICE {
+    nullValue  NULL,
+    element    AnyElement
+}
 
 AnyElement ::= CHOICE {
     scalarBoolean        [0]  IMPLICIT BOOLEAN,
@@ -353,8 +359,8 @@ AnyElement ::= CHOICE {
 - **`@AtomicSerial` objects** are `[20] EXPLICIT`; the concrete class identity is the **schema digest**
   already embedded in the record — the tag says only "this is a closed record", the digest says which.
   **EXPLICIT is required, not merely conservative:** the inner `AtomicSerialRecord`'s own tag (a
-  `SEQUENCE` for most records, a `[8]` proxy record for a substituted/proxy-form
-  `@AtomicSerial` class, or DER `NULL` for a stateless no-field record) is itself load-bearing — it is
+  `SEQUENCE` for a record, with or without serial fields, a `[8]` proxy record, or a `[7]` enum
+  leaf; never DER `NULL`) is itself load-bearing — it is
   part of how a decoder (JVM or non-JVM) recognises the record's shape before it ever reads the schema
   digest. An `IMPLICIT` tag *replaces* the leading tag octet in place, exactly as it would a
   collection's outer tag; on `atomicSerialObject` that overwrite would destroy the inner record's own
@@ -363,6 +369,17 @@ AnyElement ::= CHOICE {
   instead, so the inner record's tag survives underneath it. `Any` therefore keeps *most* of the
   schema-digest machinery: an `@AtomicSerial`-valued `Any` element is fully digest-covered inside its
   record. (Reconstruction of that record is gated identically to a typed element — fence (b), §4.3.)
+- **Null (corrected 2026-12-23).** Every `any` position (field, element, map key, map value) holds
+  an `AnyValue`, and a null `Any` value is its `nullValue` alternative, the bare DER `NULL`
+  (`05 00`), not an alternative of `AnyElement`. The outer type is legal and changes no octets: an
+  untagged CHOICE with the untagged CHOICE `AnyElement` as one alternative, whose tags are all
+  distinct (X.680, the distinct-tag rule for CHOICE) because `NULL`'s universal tag differs from
+  every context tag of `AnyElement`. `NULL` is never written inside `[20]`, `[30]` or `[31]`. A decoder MUST reject
+  those forms wherever it decodes the value, and whole-stream admission MUST reject them in every
+  field, read or not: the duplicate rule compares encodings, so a second form of null would let a set
+  hold null twice and a map two null keys. The rule is about the value on the wire; what a record
+  resolves to is the receiving class's business. A position of any other wire type keeps its own
+  meaning of `NULL` (STD-006 §3.12, which is normative).
 - **Collections** split into two `EXPLICIT` arms — `canonicalCollection [30]` (`SET OF`, `0x31`) and
   `orderedCollection [31]` (`SEQUENCE OF`, `0x30`) — **because the inner outer tag `0x31`/`0x30` is the
   Option-A preserve-vs-canonicalise discriminator (§3.8) and MUST survive.** An `IMPLICIT` tag would
@@ -450,7 +467,7 @@ That shift is safe **only** behind four decoder fences. Each is a MUST for every
   error), but it is stated **normatively** so no implementation "tolerantly" skips. *Conformance test:*
   an element with an unknown or reserved context tag (and a tag that mismatches its payload) is rejected.
 - **(d) Canonical minimal tag encoding + deterministic value→category mapping.** The context tag MUST
-  be in **minimal (definite short/long-form) DER tag encoding**, and every value MUST map to **exactly
+  be in **minimal (definite short/long-form) DER tag encoding**, and every non-null value MUST map to **exactly
   one** category tag (a `String` value is *always* `[8]`, never `[9]`; an `int` is always `[3]`; a
   canonicalise collection is always `[30]`, an ordered one always `[31]`). *Rationale:* in the CHOICE
   form the context tag **is** the discriminator that octet-sort and value-equality depend on; a

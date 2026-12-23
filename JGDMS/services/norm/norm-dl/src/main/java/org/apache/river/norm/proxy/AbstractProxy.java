@@ -62,6 +62,16 @@ abstract class AbstractProxy implements ReferentUuid, ProxyAccessor {
         arg.writeArgs();
     }
 
+    /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code AbstractProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static NormServer readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, NormServer.class);
+    }
+
     /** Creates an instance of this class. */
     AbstractProxy(NormServer server, Uuid uuid) {
 	this(server, uuid, check(server, uuid));
@@ -73,8 +83,8 @@ abstract class AbstractProxy implements ReferentUuid, ProxyAccessor {
     }
     
     AbstractProxy(GetArg arg) throws IOException, ClassNotFoundException {
-	this((NormServer) arg.get("server", null),
-	    (Uuid) arg.get("uuid", null),
+	this(arg.get("server", null, NormServer.class),
+	    arg.get("uuid", null, Uuid.class),
 	    check(arg));
     }
     
@@ -88,8 +98,8 @@ abstract class AbstractProxy implements ReferentUuid, ProxyAccessor {
     }
 
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException {
-	NormServer server = (NormServer) arg.get("server", null);
-	Uuid uuid = (Uuid) arg.get("uuid", null);
+	NormServer server = arg.get("server", null, NormServer.class);
+	Uuid uuid = arg.get("uuid", null, Uuid.class);
 	if (server == null || uuid == null) {
 	    throw new InvalidObjectException(
 		"server and uuid must be non-null");

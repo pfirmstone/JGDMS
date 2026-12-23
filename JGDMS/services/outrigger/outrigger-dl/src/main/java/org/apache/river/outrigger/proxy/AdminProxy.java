@@ -76,6 +76,16 @@ public abstract class AdminProxy implements JavaSpaceAdmin, ReferentUuid {
         arg.writeArgs();
     }
 
+    /**
+     * Reads {@code admin} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code AdminProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static OutriggerAdmin readAdmin(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("admin", null, OutriggerAdmin.class);
+    }
+
     private static final boolean DEBUG = false;
 
     /**
@@ -130,8 +140,8 @@ public abstract class AdminProxy implements JavaSpaceAdmin, ReferentUuid {
 	Object raw = arg.get("entryFormat", ENTRY_FORMAT_ABSENT);
 	if (raw == ENTRY_FORMAT_ABSENT) return MarshallingFormat.JOSS;
 	if (raw == null || raw instanceof MarshallingFormat) return (MarshallingFormat) raw;
-	throw new InvalidObjectException("entryFormat field is a "
-	    + raw.getClass().getName() + ", not assignable to MarshallingFormat");
+	throw new InvalidObjectException(new StringBuilder("entryFormat field is a ").append(raw.getClass().getName())
+	        .append(", not assignable to MarshallingFormat").toString());
     }
 
     private AdminProxy(boolean check, OutriggerAdmin admin, Uuid spaceUuid, MarshallingFormat entryFormat){
@@ -257,8 +267,8 @@ public abstract class AdminProxy implements JavaSpaceAdmin, ReferentUuid {
     }
 
     public String toString() {
-	return getClass().getName() + " for " + spaceUuid + 
-	    " (through " + admin + ")";
+	return new StringBuilder().append(getClass().getName()).append(" for ").append(spaceUuid).append(" (through ")
+	        .append(admin).append(")").toString();
     }
 
     public boolean equals(Object other) {

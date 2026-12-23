@@ -128,7 +128,7 @@ public final class ConstrainableAID extends AID
 	    if (activator instanceof RemoteMethodControl && 
 		(proxyCon = ((RemoteMethodControl)activator).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMapping);
 	    }
 	    ConstrainableProxyUtil.verifyConsistentConstraints(

@@ -197,15 +197,13 @@ public final class ConstrainableAdminProxy extends AdminProxy
     }
     
     private static MethodConstraints check(GetArg arg) throws IOException, ClassNotFoundException {
-	// Read the superclass field directly rather than constructing a plain
-	// AdminProxy (now abstract); super(arg) still runs its validation.
-	Object admin = arg.get("admin", null, OutriggerAdmin.class);
+	Object admin = AdminProxy.readAdmin(arg);
 	MethodConstraints methodConstraints = arg.get("methodConstraints", null, MethodConstraints.class);
 	MethodConstraints proxyCon = null;
 	if (admin instanceof RemoteMethodControl &&
 	    (proxyCon = ((RemoteMethodControl)admin).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMapArray);
 	}
 	/* basic validation of admin and spaceUuid was performed by

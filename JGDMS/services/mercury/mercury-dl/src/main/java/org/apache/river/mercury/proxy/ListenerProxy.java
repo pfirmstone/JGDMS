@@ -84,6 +84,16 @@ public abstract class ListenerProxy implements RemoteEventListener,
     }
 
     /**
+     * Reads {@code server} for the invariant check of a subclass. {@code GetArg} resolves a
+     * name in the serial namespace of the class that calls it, so this read has to be made
+     * in {@code ListenerProxy}: made by a subclass it reads the subclass's own record, which our
+     * writers never give this field but a peer can.
+     */
+    static MailboxBackEnd readServer(GetArg arg) throws IOException, ClassNotFoundException {
+        return arg.get("server", null, MailboxBackEnd.class);
+    }
+
+    /**
      * Creates a mailbox listener proxy, returning an instance
      * that implements RemoteMethodControl if the server does too.
      *
@@ -98,8 +108,8 @@ public abstract class ListenerProxy implements RemoteEventListener,
         // concrete wire form (this class is abstract).
         if (!(server instanceof RemoteMethodControl)) {
             throw new IllegalArgumentException(
-                "service must be exported with a constrainable endpoint: "
-                + "server does not implement RemoteMethodControl");
+                new StringBuilder("service must be exported with a constrainable endpoint: server does not implement ")
+                        .append("RemoteMethodControl").toString());
         }
         return new ConstrainableListenerProxy(server, id, null);
     }
@@ -217,16 +227,14 @@ public abstract class ListenerProxy implements RemoteEventListener,
 	}
 	private static MethodConstraints check(GetArg arg)
 		throws IOException, ClassNotFoundException {
-	    // Read the superclass field directly rather than constructing a plain
-	    // ListenerProxy (now abstract); super(arg) still runs its validation.
-	    MailboxBackEnd server = arg.get("server", null, MailboxBackEnd.class);
+	    MailboxBackEnd server = ListenerProxy.readServer(arg);
 	    MethodConstraints methodConstraints =
 		    arg.get("methodConstraints", null, MethodConstraints.class);
 	    MethodConstraints proxyCon = null;
 	    if (server instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMap1);
 	    }
 	    /* Verify the server and its constraints */

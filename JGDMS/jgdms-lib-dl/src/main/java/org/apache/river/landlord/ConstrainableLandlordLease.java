@@ -235,12 +235,12 @@ final public class ConstrainableLandlordLease extends LandlordLease
 	    throws IOException, ClassNotFoundException {
 	LandlordLease ll = new LandlordLease(arg);
 	MethodConstraints methodConstraints 
-		= (MethodConstraints) arg.get("methodConstraints", null);
+		= arg.get("methodConstraints", null, MethodConstraints.class);
 	MethodConstraints proxyCon = null;
 	if (ll.landlord() instanceof RemoteMethodControl && 
 	    (proxyCon = ((RemoteMethodControl)ll.landlord()).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMapArray);
 	}
 	/* basic validation of landlord and cookie were performed by

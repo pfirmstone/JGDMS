@@ -164,7 +164,8 @@ class LogInputFile extends LogFile {
 	    int fileVer = din.readInt();
 
 	    if (fileVer != LOG_VERSION)
-		failure("unsupported log version: " + fileVer);
+		failure(new StringBuilder("unsupported log version: ")
+			.append(fileVer).toString());
 
 	    long logBytes = intBytes;
 	    int updateLen = din.readInt();
@@ -177,8 +178,9 @@ class LogInputFile extends LogFile {
 	    while (updateLen != 0) {	/* 0 is expected termination case */
 
 		if (updateLen < 0)	/* serious corruption */
-		    failure("file corrupted, negative record length at " +
-			    logBytes);
+		    failure(new StringBuilder(
+			    "file corrupted, negative record length at ")
+			    .append(logBytes).toString());
 
 		if (length - logBytes - intBytes < updateLen)
 
@@ -186,7 +188,9 @@ class LogInputFile extends LogFile {
                      * if forceToDisk is always true, but might happen if
                      * buffered updates are used.
                      */
-                    failure("file corrupted, partial record at " + logBytes);
+                    failure(new StringBuilder(
+			    "file corrupted, partial record at ")
+			    .append(logBytes).toString());
 
 		int op = in.readByte();
 
@@ -316,8 +320,9 @@ class LogInputFile extends LogFile {
      * <code>InternalSpaceException</code> containing <code>message</code>.
      */
     private void failure(String message, Exception e) {
-	String errorMsg = "Error consuming log file: " + file + ", " + 
-	    message + "Log file consumption stopped";
+	final String errorMsg = new StringBuilder("Error consuming log file: ")
+	    .append(file).append(", ").append(message)
+	    .append(" Log file consumption stopped").toString();
 
 	final InternalSpaceException ise =
 	    new InternalSpaceException(errorMsg, e);

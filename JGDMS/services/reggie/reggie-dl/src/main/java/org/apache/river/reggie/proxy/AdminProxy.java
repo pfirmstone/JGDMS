@@ -171,8 +171,7 @@ public abstract class AdminProxy
 	// concrete wire form (this class is abstract).
 	if (!(server instanceof RemoteMethodControl)) {
 	    throw new IllegalArgumentException(
-		"service must be exported with a constrainable endpoint: "
-		+ "server does not implement RemoteMethodControl");
+		"service must be exported with a constrainable endpoint: server does not implement RemoteMethodControl");
 	}
 	return new ConstrainableAdminProxy(server, registrarID, null);
     }
@@ -182,8 +181,9 @@ public abstract class AdminProxy
 		constraints, methodMappings);
     }
     
-    static MethodConstraints reverseTranslateConstraints(MethodConstraints constraints) {
-	return ConstrainableProxyUtil.reverseTranslateConstraints(
+    static MethodConstraints reverseTranslateConstraints(MethodConstraints constraints)
+	    throws InvalidObjectException {
+	return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		constraints, methodMappings);
     }
   
@@ -194,8 +194,8 @@ public abstract class AdminProxy
     }
     
     private static boolean check(GetArg arg) throws IOException, ClassNotFoundException{
-	Registrar server = (Registrar) arg.get(SERVER, null);
-	if (server == null) throw new NullPointerException();
+	Registrar server = arg.get(SERVER, null, Registrar.class);
+	if (server == null) throw new InvalidObjectException("null server");
 	return true;
     }
 
@@ -204,7 +204,7 @@ public abstract class AdminProxy
     }
 
     private AdminProxy(GetArg arg, boolean check) throws IOException, ClassNotFoundException {
-	server = (Registrar) arg.get(SERVER, null);
+	server = arg.get(SERVER, null, Registrar.class);
 	registrarID = new ServiceID(
 		arg.get("registrarIDMostSig", 0L),
 		arg.get("registrarIDLeastSig", 0L));
@@ -360,7 +360,7 @@ public abstract class AdminProxy
      */
     @Override
     public String toString() {
-	return getClass().getName() + "[registrar=" + registrarID
-	    + " " + server + "]";
+	return new StringBuilder().append(getClass().getName()).append("[registrar=").append(registrarID).append(" ")
+	        .append(server).append("]").toString();
     }
 }

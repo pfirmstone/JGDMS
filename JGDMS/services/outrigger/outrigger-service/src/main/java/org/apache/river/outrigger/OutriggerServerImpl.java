@@ -192,31 +192,31 @@ public class OutriggerServerImpl
      * Logger name for information related to starting/restarting/destroying
      * the service
      */
-    static final String lifecycleLoggerName = COMPONENT_NAME + ".lifecycle";
+    static final String lifecycleLoggerName = "org.apache.river.outrigger.lifecycle";
     
     /** Logger name for information related top level operations */
-    static final String opsLoggerName = COMPONENT_NAME + ".operations";
+    static final String opsLoggerName = "org.apache.river.outrigger.operations";
 
     /** Logger name for information related to transactions */
-    static final String txnLoggerName = COMPONENT_NAME + ".transactions";
+    static final String txnLoggerName = "org.apache.river.outrigger.transactions";
 
     /** Logger name for information related to leases and leasing */
-    static final String leaseLoggerName = COMPONENT_NAME + ".leases";
+    static final String leaseLoggerName = "org.apache.river.outrigger.leases";
 
     /** Logger name for information related to iterators */
-    static final String iteratorLoggerName = COMPONENT_NAME + ".iterator";
+    static final String iteratorLoggerName = "org.apache.river.outrigger.iterator";
 
     /** Logger name for information related to join state */
-    static final String joinLoggerName = COMPONENT_NAME + ".join";
+    static final String joinLoggerName = "org.apache.river.outrigger.join";
 
     /** Logger name for information related to entry matching */
-    static final String matchingLoggerName = COMPONENT_NAME + ".entryMatching";
+    static final String matchingLoggerName = "org.apache.river.outrigger.entryMatching";
 
     /** Logger name for information related to events */
-    static final String eventLoggerName = COMPONENT_NAME + ".event";
+    static final String eventLoggerName = "org.apache.river.outrigger.event";
 
     /** Logger name for information related to persistence */
-    static public final String storeLoggerName = COMPONENT_NAME + ".store";
+    static public final String storeLoggerName = "org.apache.river.outrigger.store";
 
     /** 
      * Logger for information related to starting/restarting/destroying
@@ -531,6 +531,13 @@ public class OutriggerServerImpl
     private final long maxUnexportDelay;
 
     /**
+     * How long closing and destroying the space wait for the threads they
+     * stop, see {@link Teardown#maxLogCloseDelay}. A space that is not
+     * persistent has it too: its threads can be held without a log.
+     */
+    private final long maxLogCloseDelay;
+
+    /**
      * Length of time to sleep between unexport attempts
      */
     private final long unexportRetryDelay;
@@ -664,6 +671,7 @@ public class OutriggerServerImpl
             nextLimit = h.nextLimit;
             takeLimit = h.takeLimit;
             maxUnexportDelay = h.maxUnexportDelay;
+            maxLogCloseDelay = h.maxLogCloseDelay;
             unexportRetryDelay = h.unexportRetryDelay;
             templateReaperThread = h.templateReaperThread;
             entryReaperThread = h.entryReaperThread;
@@ -695,6 +703,7 @@ public class OutriggerServerImpl
             nextLimit = 0;
             takeLimit = 0;
             maxUnexportDelay = 0;
+            maxLogCloseDelay = 0;
             unexportRetryDelay = 0;
             notifier = null; 
             templateReaperThread = null;
@@ -750,7 +759,7 @@ public class OutriggerServerImpl
 
 			    if (txnMonitor != null) {
 				try {
-				    txnMonitor.destroy();
+				    txnMonitor.destroy(maxLogCloseDelay);
 				} catch (Throwable t) {
 				    // Ignore and go on
 				}
@@ -773,9 +782,7 @@ public class OutriggerServerImpl
 				}	       
 			    }
 
-			    unwindReaper(templateReaperThread);
-			    unwindReaper(entryReaperThread);
-			    unwindReaper(contentsQueryReaperThread);
+			    unwindReapers();
 
 			    // Close (but do not destroy) the store
 			    if (store != null) {
@@ -812,11 +819,16 @@ public class OutriggerServerImpl
                         /* else we don't have a store, if we need one complain
                          * will be logged by constructor
                          */
-                        throw new ConfigurationException("Must provide for a " +
-                            "store for component " + COMPONENT_NAME + ", by providing " +
-                            "valid values for the store or " +
-                            PERSISTENCE_DIR_CONFIG_ENTRY + " entries if creating " +
-                            " a persistent space");
+                        throw new ConfigurationException(new StringBuilder()
+                            .append("Must provide for a ")
+                            .append("store for component ")
+                            .append(COMPONENT_NAME)
+                            .append(", by providing ")
+                            .append("valid values for the store or ")
+                            .append(PERSISTENCE_DIR_CONFIG_ENTRY)
+                            .append(" entries if creating ")
+                            .append(" a persistent space")
+                            .toString());
                     }
 
                     /* Now that we have recovered any store we have, create a
@@ -852,9 +864,11 @@ public class OutriggerServerImpl
                     // silently dropped its security constraints.
                     if (!(ourRemoteRef instanceof RemoteMethodControl)) {
                         throw new IllegalStateException(
-                            "service must be exported with a constrainable "
-                            + "endpoint: server does not implement "
-                            + "RemoteMethodControl");
+                            new StringBuilder()
+                                .append("service must be exported with a constrainable ")
+                                .append("endpoint: server does not implement ")
+                                .append("RemoteMethodControl")
+                                .toString());
                     }
                     /* Belt-and-braces (DER-only, JGDMS 4.0.0): the born
                      * entryFormat() below is what actually drives
@@ -977,7 +991,7 @@ public class OutriggerServerImpl
 
         if (txnMonitor != null) {
             try {
-                txnMonitor.destroy();
+                txnMonitor.destroy(maxLogCloseDelay);
             } catch (Throwable t) {
                 // Ignore and go on
             }
@@ -1000,9 +1014,7 @@ public class OutriggerServerImpl
             }
         }
 
-        unwindReaper(templateReaperThread);
-        unwindReaper(entryReaperThread);
-        unwindReaper(contentsQueryReaperThread);
+        unwindReapers();
 
         // Close (but do not destroy) the store
         if (store != null) {
@@ -1084,6 +1096,7 @@ public class OutriggerServerImpl
         int nextLimit;
         int takeLimit;
         long maxUnexportDelay;
+        long maxLogCloseDelay;
         long unexportRetryDelay;
         TemplateReaper templateReaperThread;
         EntryReaper entryReaperThread;
@@ -1185,14 +1198,17 @@ public class OutriggerServerImpl
 		    .booleanValue();
 	    if (!useDerForEntries) {
 		throw new ConfigurationException(
-		    "Configuration entry " + COMPONENT_NAME
-		    + ".useDerForEntries is set to false, but Outrigger is "
-		    + "ATOMIC_DER-only in JGDMS 4.0.0: the legacy JOSS "
-		    + "marshalling format has been withdrawn "
-		    + "(SOW-Outrigger-DER-Only-JOSS-Rejection.md). Remove "
-		    + "the entry or set it to true. A populated JOSS-era "
-		    + "store cannot be started by this release; convert it "
-		    + "offline first.");
+		    new StringBuilder()
+		        .append("Configuration entry ")
+		        .append(COMPONENT_NAME)
+		        .append(".useDerForEntries is set to false, but Outrigger is ")
+		        .append("ATOMIC_DER-only in JGDMS 4.0.0: the legacy JOSS ")
+		        .append("marshalling format has been withdrawn ")
+		        .append("(SOW-Outrigger-DER-Only-JOSS-Rejection.md). Remove ")
+		        .append("the entry or set it to true. A populated JOSS-era ")
+		        .append("store cannot be started by this release; convert it ")
+		        .append("offline first.")
+		        .toString());
 	    }
 
             /* Export the server. */
@@ -1224,8 +1240,11 @@ public class OutriggerServerImpl
                         Configuration.NO_DEFAULT, activationID);
                 if (deployerExporter == null) {
                     throw new ConfigurationException(
-                        "entry for component " + COMPONENT_NAME
-                        + ", name serverExporter cannot be null");
+                        new StringBuilder()
+                            .append("entry for component ")
+                            .append(COMPONENT_NAME)
+                            .append(", name serverExporter cannot be null")
+                            .toString());
                 }
             } catch (net.jini.config.NoSuchEntryException e) {
                 // No deployer override: fall through to the default below.
@@ -1261,26 +1280,31 @@ public class OutriggerServerImpl
                             .getInvocationLayerFactory();
                     if (!(ilf instanceof AtomicDerILFactory)) {
                         throw new ConfigurationException(
-                            "Configuration entry " + COMPONENT_NAME
-                            + ".serverExporter supplies a BasicJeriExporter "
-                            + "whose invocation layer factory ("
-                            + (ilf == null ? "null" : ilf.getClass().getName())
-                            + ") is not an AtomicDerILFactory. Outrigger is "
-                            + "ATOMIC_DER-only in JGDMS 4.0.0 "
-                            + "(SOW-Outrigger-DER-Only-JOSS-Rejection.md); "
-                            + "export with AtomicDerILFactory.");
+                            new StringBuilder()
+                                .append("Configuration entry ")
+                                .append(COMPONENT_NAME)
+                                .append(".serverExporter supplies a BasicJeriExporter ")
+                                .append("whose invocation layer factory (")
+                                .append((ilf == null ? "null" : ilf.getClass().getName()))
+                                .append(") is not an AtomicDerILFactory. Outrigger is ")
+                                .append("ATOMIC_DER-only in JGDMS 4.0.0 ")
+                                .append("(SOW-Outrigger-DER-Only-JOSS-Rejection.md); ")
+                                .append("export with AtomicDerILFactory.")
+                                .toString());
                     }
                 } else {
                     lifecycleLogger.log(Level.WARNING,
-                        "Configuration entry {0}.serverExporter supplies a "
-                        + "custom Exporter ({1}) that cannot be introspected "
-                        + "for its invocation layer. Outrigger is "
-                        + "ATOMIC_DER-only in JGDMS 4.0.0: the deployer is "
-                        + "responsible for ensuring this exporter uses "
-                        + "AtomicDerILFactory (or an equivalent DER "
-                        + "invocation layer); a JOSS invocation layer here "
-                        + "would violate the DER-only contract "
-                        + "(SOW-Outrigger-DER-Only-JOSS-Rejection.md).",
+                        new StringBuilder()
+                            .append("Configuration entry {0}.serverExporter supplies a ")
+                            .append("custom Exporter ({1}) that cannot be introspected ")
+                            .append("for its invocation layer. Outrigger is ")
+                            .append("ATOMIC_DER-only in JGDMS 4.0.0: the deployer is ")
+                            .append("responsible for ensuring this exporter uses ")
+                            .append("AtomicDerILFactory (or an equivalent DER ")
+                            .append("invocation layer); a JOSS invocation layer here ")
+                            .append("would violate the DER-only contract ")
+                            .append("(SOW-Outrigger-DER-Only-JOSS-Rejection.md).")
+                            .toString(),
                         new Object[]{COMPONENT_NAME,
                                      deployerExporter.getClass().getName()});
                 }
@@ -1373,7 +1397,16 @@ public class OutriggerServerImpl
             h.maxUnexportDelay = Config.getLongEntry(config, COMPONENT_NAME, 
                 "maxUnexportDelay", 2 * MINUTES, 0, Long.MAX_VALUE);
 
-            h.unexportRetryDelay = Config.getLongEntry(config, COMPONENT_NAME, 
+            /* Read for a space that is not persistent too. The threads these
+             * waits are for can be held without a log: by a lock that a remote
+             * call keeps, or the journal in Notifier.enqueueDelivery behind
+             * listeners that do not answer. Without a limit a client that held
+             * one kept such a space from being destroyed and its JVM from
+             * exiting (review 2026-12-23 of 5a95ac682).
+             */
+            h.maxLogCloseDelay = Teardown.maxLogCloseDelay(config);
+
+            h.unexportRetryDelay = Config.getLongEntry(config, COMPONENT_NAME,
                 "unexportRetryDelay", SECONDS, 1, Long.MAX_VALUE);
 
 
@@ -1427,14 +1460,23 @@ public class OutriggerServerImpl
             }
     }
 
-    /** Kill the given reaper as quickly and quietly */
-    private void unwindReaper(Reaper r) {
-	if (r == null)
-	    return;
-
+    /**
+     * Stops the reapers as quickly and quietly as may be, for a shutdown or a
+     * failed start. They are waited for no longer than
+     * <code>maxLogCloseDelay</code>: a reaper locks entries and watchers, and
+     * a lease renewal holds that lock while it writes to the log. The
+     * shutdown hook, which runs this, must end for the JVM to exit, and the
+     * thread that exits the JVM after a log I/O error holds the log.
+     */
+    private void unwindReapers() {
+	final Reaper[] reapers = { templateReaperThread, entryReaperThread,
+				   contentsQueryReaperThread };
 	try {
-	    r.kill();
-	    r.join();
+	    for (Reaper r : reapers) {
+		if (r != null)
+		    r.kill();
+	    }
+	    Teardown.joinWithinLimit(lifecycleLogger, maxLogCloseDelay, reapers);
 	} catch (Throwable t) {
 	    // Ignore and go on
 	}
@@ -1624,8 +1666,11 @@ public class OutriggerServerImpl
 	    // policy or a factory that could thrown LeaseDenied on lease
 	    // creation, re-throw as InternalSpaceException
 	    throw logAndThrow(new 
-		InternalSpaceException("OutriggerServerImpl:" + policyName +
-		    ".grant threw LeaseDeniedException", e),
+		InternalSpaceException(new StringBuilder()
+		    .append("OutriggerServerImpl:")
+		    .append(policyName)
+		    .append(".grant threw LeaseDeniedException")
+		    .toString(), e),
 		opsLogger);
 	}
 
@@ -1654,7 +1699,11 @@ public class OutriggerServerImpl
     private void checkTimeout(long timeout) {
 	if (timeout < 0) {
 	    throw logAndThrowIllegalArg(
-		"timeout = " + timeout + "must be a non-negative value");
+		new StringBuilder()
+		    .append("timeout = ")
+		    .append(timeout)
+		    .append("must be a non-negative value")
+		    .toString());
 	}
     }
 
@@ -1662,7 +1711,7 @@ public class OutriggerServerImpl
     private void checkLimit(long limit) {
 	if (limit < 1) {
 	    throw logAndThrowIllegalArg(
-		"limit = " + limit + "must be a positive value");
+		new StringBuilder().append("limit = ").append(limit).append("must be a positive value").toString());
 	}
     }
 
@@ -1974,17 +2023,20 @@ public class OutriggerServerImpl
 	final String format = handback.getPayloadFormat();
 	if (!MarshallingFormat.ATOMIC_DER.getFormat().equals(format)) {
 	    throw logAndThrowIllegalArg(
-		"Rejecting event registration: the handback "
-		+ "MarshalledInstance's payload format is " + format
-		+ ", but this space is "
-		+ MarshallingFormat.ATOMIC_DER.getFormat()
-		+ "-only (JGDMS 4.0.0 withdrew the legacy JOSS format; "
-		+ "SOW-Outrigger-DER-Only-JOSS-Rejection.md decision 5). "
-		+ "Construct the handback with new MarshalledInstance(obj, "
-		+ "Collections.EMPTY_SET, new InvocationConstraints("
-		+ "MarshallingFormat.ATOMIC_DER, null)) -- never the bare "
-		+ "new MarshalledInstance(obj), which produces a JOSS "
-		+ "payload. No lease, watcher, or log record was created.");
+		new StringBuilder()
+		    .append("Rejecting event registration: the handback ")
+		    .append("MarshalledInstance's payload format is ")
+		    .append(format)
+		    .append(", but this space is ")
+		    .append(MarshallingFormat.ATOMIC_DER.getFormat())
+		    .append("-only (JGDMS 4.0.0 withdrew the legacy JOSS format; ")
+		    .append("SOW-Outrigger-DER-Only-JOSS-Rejection.md decision 5). ")
+		    .append("Construct the handback with new MarshalledInstance(obj, ")
+		    .append("Collections.EMPTY_SET, new InvocationConstraints(")
+		    .append("MarshallingFormat.ATOMIC_DER, null)) -- never the bare ")
+		    .append("new MarshalledInstance(obj), which produces a JOSS ")
+		    .append("payload. No lease, watcher, or log record was created.")
+		    .toString());
 	}
     }
 
@@ -3368,7 +3420,7 @@ public class OutriggerServerImpl
      */
     static void dump(EntryHolder holder, String name, EntryRep rep) {
 	try {
-	    holder.dump(name + " " + rep.entry());
+	    holder.dump(new StringBuilder().append(name).append(" ").append(rep.entry()).toString());
 	} catch (Exception e) {
 	    e.printStackTrace();
 	}
@@ -3451,8 +3503,7 @@ public class OutriggerServerImpl
     {
 	if (opsLogger.isLoggable(Level.FINER)) {
 	     opsLogger.log(Level.FINER,
-		"contents:tmpls = {0}, tr = {1}, leaseTime = {2}, " +
-		"limit = {3}",
+		"contents:tmpls = {0}, tr = {1}, leaseTime = {2}, limit = {3}",
 	        new Object[]{tmpls, tr, Long.valueOf(leaseTime), Long.valueOf(limit)});
 	}
 
@@ -3471,7 +3522,11 @@ public class OutriggerServerImpl
 	 */
 	if (leaseTime < 1 && leaseTime != Lease.ANY) {
 	    throw logAndThrowIllegalArg(
-		 "leaseTime = " + leaseTime + ", must be postive or Lease.ANY");
+		 new StringBuilder()
+		     .append("leaseTime = ")
+		     .append(leaseTime)
+		     .append(", must be postive or Lease.ANY")
+		     .toString());
 	}
 
 	ServerTransaction str = serverTransaction(tr);
@@ -3954,9 +4009,11 @@ public class OutriggerServerImpl
 	    //
 	    // Attempt to stop all running threads
 	    //
+	    /* Not zero even if maxLogCloseDelay is: see destroyWait. */
+	    final long threadWait = Teardown.destroyWait(maxLogCloseDelay);
 	    try {
 		logDestroyPhase("destroying txnMonitor");
-	        txnMonitor.destroy();
+	        txnMonitor.destroy(threadWait);
 	    } catch (Exception t) {
 		logDestroyProblem("destroying txnMonitor", t);
     	    }
@@ -3980,22 +4037,20 @@ public class OutriggerServerImpl
 		expirationOpQueue.terminate();
 	    }
 
-	    try {
-		logDestroyPhase("joining operation journal");
-		operationJournal.join();
-	    } catch (InterruptedException ie) {
-		logDestroyProblem("joining operation journal", ie);
-		Thread.currentThread().interrupt();
-	    }
-	
-	    joinThread(operationJournal);
-	    joinThread(templateReaperThread);
-	    joinThread(entryReaperThread);
-	    joinThread(contentsQueryReaperThread);
-
-	    if (expirationOpQueue != null) {
-		joinThread(expirationOpQueue);
-	    }
+	    /* Not without limit. Any of these may be waiting for the log: the
+	     * journal and the expiration queue write to it, and a reaper locks
+	     * entries and watchers that a lease renewal keeps locked while it
+	     * writes. Behind a record that does not finish they never end, and
+	     * this thread would not get to the store, whose own wait for the
+	     * log is limited. All have been told to stop, so one limit covers
+	     * them together. LogStore refuses the record of one still running
+	     * once it has stopped its log; the Store contract does not ask
+	     * that of other stores.
+	     */
+	    logDestroyPhase("joining operation journal, reapers and expiration op queue");
+	    Teardown.joinWithinLimit(lifecycleLogger, threadWait, operationJournal,
+		templateReaperThread, entryReaperThread,
+		contentsQueryReaperThread, expirationOpQueue);
 
 	    if (store != null) {
 		try {
@@ -4039,32 +4094,29 @@ public class OutriggerServerImpl
 
     /** Shutdown a reaper as part of a controlled tear-down */
     private void destroyReaper(Reaper r) {
-	logDestroyPhase("stopping " + r.getName());
+	logDestroyPhase(new StringBuilder().append("stopping ").append(r.getName()).toString());
 	r.kill();
-    }
-
-    /** Join a thread as part of a controlled tear-down */
-    private void joinThread(Thread t) {
-	try {
-	    logDestroyPhase("joining " + t.getName());
-	    t.join();
-	} catch (InterruptedException ie) {
-	    logDestroyProblem("joining " + t.getName(), ie);
-	    Thread.currentThread().interrupt();
-	}
     }
 
     /** log exception encountered in destroy thread */
     private void logDestroyProblem(String part, Throwable t) {
-	lifecycleLogger.log(Level.INFO, "exception encountered " + part +
-			    ", continuing", t);
+	lifecycleLogger.log(Level.INFO, new StringBuilder()
+	    .append("exception encountered ")
+	    .append(part)
+	    .append(", continuing")
+	    .toString(), t);
     }
 
     /** log phase of destroy thread */
     private void logDestroyPhase(String part) {
 	if (lifecycleLogger.isLoggable(Level.FINER))
 	    lifecycleLogger.log(Level.FINER, 
-				"outrigger server:" + part + ":" + this);
+				new StringBuilder()
+				    .append("outrigger server:")
+				    .append(part)
+				    .append(":")
+				    .append(this)
+				    .toString());
     }
 
     // Methods required by JoinAdmin
@@ -4274,8 +4326,7 @@ public class OutriggerServerImpl
 
 	    assertOpen();
 	    if (id != null && lastId == null) {
-		throw logAndThrow(new InternalSpaceException("First call to " +
-		        "RemoteIter.next() should have id == null"),
+		throw logAndThrow(new InternalSpaceException("First call to RemoteIter.next() should have id == null"),
 		     iteratorLogger);
 	    }
 
@@ -4349,8 +4400,7 @@ public class OutriggerServerImpl
 
 		if (!found) {
 		    throw logAndThrow(
-			 new InternalSpaceException("Asked to delete entry " +
-			     "not returned by last nextReps() call"),
+			 new InternalSpaceException("Asked to delete entry not returned by last nextReps() call"),
 			 iteratorLogger);
 		}
 
@@ -4439,16 +4489,21 @@ public class OutriggerServerImpl
 	final String required = entryFormat().getFormat();
 	if (!required.equals(format)) {
 	    throw new IncompatibleStoreException(
-		"Refusing to start: this persistent store was born with "
-		+ "marshalling format " + format + ", but Outrigger is "
-		+ required + "-only in JGDMS 4.0.0: the legacy JOSS "
-		+ "marshalling format has been withdrawn "
-		+ "(SOW-Outrigger-DER-Only-JOSS-Rejection.md). The store "
-		+ "has not been modified. To keep its contents, convert "
-		+ "the store offline with the JOSS-to-DER store converter "
-		+ "(SOW-Entry-ATOMIC-DER-Migration.md sec.4, task A5) and "
-		+ "restart; to discard them, point the service at a fresh "
-		+ "persistence directory.");
+		new StringBuilder()
+		    .append("Refusing to start: this persistent store was born with ")
+		    .append("marshalling format ")
+		    .append(format)
+		    .append(", but Outrigger is ")
+		    .append(required)
+		    .append("-only in JGDMS 4.0.0: the legacy JOSS ")
+		    .append("marshalling format has been withdrawn ")
+		    .append("(SOW-Outrigger-DER-Only-JOSS-Rejection.md). The store ")
+		    .append("has not been modified. To keep its contents, convert ")
+		    .append("the store offline with the JOSS-to-DER store converter ")
+		    .append("(SOW-Entry-ATOMIC-DER-Migration.md sec.4, task A5) and ")
+		    .append("restart; to discard them, point the service at a fresh ")
+		    .append("persistence directory.")
+		    .toString());
 	}
     }
 
@@ -4494,8 +4549,7 @@ public class OutriggerServerImpl
 
 	Txn txn = recoveredTxns.get(txnId);
 	if (txn == null)
-	    throw new InternalSpaceException("recover of write/take with " +
-					     "unknown txnId" );
+	    throw new InternalSpaceException("recover of write/take with unknown txnId" );
 	return txn;
     }
 
@@ -4512,8 +4566,11 @@ public class OutriggerServerImpl
 	    reg = new StorableAvailabilityWatcher(0, 
 		operationJournal.currentOrdinal(), getSessionId());
 	} else {
-	    throw new AssertionError("Unknown registration type (" + type +
-				     ") while recovering event registration");
+	    throw new AssertionError(new StringBuilder()
+	        .append("Unknown registration type (")
+	        .append(type)
+	        .append(") while recovering event registration")
+	        .toString());
 	}
 
 	registration.restore(reg);
@@ -4554,10 +4611,12 @@ public class OutriggerServerImpl
 		fs = rebuildFilterSet(env, tmpls);
 	    } catch (FilterRejectedException | RuntimeException e) {
 		opsLogger.log(Level.SEVERE,
-		    "Dropping filtered event registration {0} on recovery: its CEL "
-		    + "filter could not be reconstructed ({1}). The registration is "
-		    + "NOT recovered (fail-closed; never delivered unfiltered); the "
-		    + "client''s lease will lapse. The durable record is retained.",
+		    new StringBuilder()
+		        .append("Dropping filtered event registration {0} on recovery: its CEL ")
+		        .append("filter could not be reconstructed ({1}). The registration is ")
+		        .append("NOT recovered (fail-closed; never delivered unfiltered); the ")
+		        .append("client''s lease will lapse. The durable record is retained.")
+		        .toString(),
 		    new Object[]{reg.getCookie(), e});
 		return; // not added to templates, not put in eventRegistrations
 	    }
@@ -4676,8 +4735,13 @@ public class OutriggerServerImpl
 	}
 
         if (txn == null) {
-	    final String msg = "unknown transaction [mgr:" + mgr + 
-		", id:" + id + "], passed to abort/prepare/commit";
+	    final String msg = new StringBuilder()
+	        .append("unknown transaction [mgr:")
+	        .append(mgr)
+	        .append(", id:")
+	        .append(id)
+	        .append("], passed to abort/prepare/commit")
+	        .toString();
 	    final UnknownTransactionException ute = 
 		new UnknownTransactionException(msg);
 	    if (txnLogger.isLoggable(Levels.FAILED))
@@ -4696,15 +4760,24 @@ public class OutriggerServerImpl
 	throws UnmarshalException
     {
 	final UnmarshalException ue = new UnmarshalException(
-            "Outrigger has a transaction with this id(" + id + "), but can't" +
-	    "unmarshal its copy of manager to confirm it is the same " +
-	    "transaction",
+            new StringBuilder()
+                .append("Outrigger has a transaction with this id(")
+                .append(id)
+                .append("), but can't")
+                .append("unmarshal its copy of manager to confirm it is the same ")
+                .append("transaction")
+                .toString(),
 	    nested);
 	
-	final String msg = "the unmarshalling/preparation failure of one " +
-	    "or more transaction managers has prevented outrigger from " +
-	    "processing an abort/prepare/commit for transaction [mgr:" +
-	    mgr + ", id:" + id + "]";
+	final String msg = new StringBuilder()
+	    .append("the unmarshalling/preparation failure of one ")
+	    .append("or more transaction managers has prevented outrigger from ")
+	    .append("processing an abort/prepare/commit for transaction [mgr:")
+	    .append(mgr)
+	    .append(", id:")
+	    .append(id)
+	    .append("]")
+	    .toString();
         
 	txnLogger.log(Level.INFO, msg, ue);
 	throw ue;
@@ -4723,8 +4796,10 @@ public class OutriggerServerImpl
         try {
             return (ServerTransaction) baseTr;
         } catch (ClassCastException e) {
-	    final String msg = "unexpected transaction type:" + 
-		baseTr.getClass();
+	    final String msg = new StringBuilder()
+	        .append("unexpected transaction type:")
+	        .append(baseTr.getClass())
+	        .toString();
 	    final UnknownTransactionException ute = 
 		new UnknownTransactionException(msg);
 	    if (txnLogger.isLoggable(Levels.FAILED))
@@ -4795,8 +4870,11 @@ public class OutriggerServerImpl
 	 * after an abort record would be recovered as a prepared transaction
 	 * without its writes and takes.
 	 *
-	 * Nothing may wait for the log under this monitor: Txn.store takes
-	 * it on the log thread.
+	 * The store writes the record on this thread and returns when it is
+	 * synced, so the monitor is held for that long. Txn.store takes the
+	 * monitor again while the record is serialised, which is safe only
+	 * because this thread holds it. A store's own lock is taken after
+	 * this monitor, never before it.
 	 */
 	final int result;
 	synchronized (txn) {
@@ -4849,8 +4927,8 @@ public class OutriggerServerImpl
 	 * would end the transaction's operations for good, and leaves the
 	 * transaction in the table for its manager to prepare or abort.
 	 *
-	 * Nothing may wait for the log under this monitor: Txn.store takes
-	 * it on the log thread.
+	 * The commit record is written and synced on this thread under the
+	 * monitor, as the prepare record is (see prepare()).
 	 */
 	synchronized (txn) {
 	    requirePreparedToCommit(txn, mgr, id);
@@ -4863,11 +4941,17 @@ public class OutriggerServerImpl
 	     */
 	    txn.makeInactive();
 	    requirePreparedToCommit(txn, mgr, id);
+
+	    /* Ahead of the try: if the log refuses the record, because it has
+	     * been closed, nothing is committed and the transaction stays in
+	     * the table for its manager to ask again. Removed, it would be
+	     * answered with UnknownTransactionException, which a manager may
+	     * take for a commit already done.
+	     */
+	    if (log != null)
+		log.commitOp(txn.getId());
+
 	    try {
-
-		if (log != null)
-		    log.commitOp(txn.getId());
-
 		txn.commit(this);
 	    } finally {
 		txnTable.remove(mgr, id);
@@ -4886,10 +4970,15 @@ public class OutriggerServerImpl
     {
 	final int state = txn.getState();
 	if (state != PREPARED && state != COMMITTED) {
-	    throw logAndThrow(new IllegalStateException("committing "
-		+ org.apache.river.constants.TxnConstants.getName(state)
-		+ " txn [mgr:" + mgr
-		+ ", id:" + id + "]"), txnLogger);
+	    throw logAndThrow(new IllegalStateException(new StringBuilder()
+	        .append("committing ")
+	        .append(org.apache.river.constants.TxnConstants.getName(state))
+	        .append(" txn [mgr:")
+	        .append(mgr)
+	        .append(", id:")
+	        .append(id)
+	        .append("]")
+	        .toString()), txnLogger);
 	}
     }
 
@@ -4918,8 +5007,13 @@ public class OutriggerServerImpl
 		 */
 		if (txn.getState() == COMMITTED) {
 		    throw logAndThrow(new IllegalStateException(
-			"aborting COMMITTED txn [mgr:" + mgr
-			+ ", id:" + id + "]"), txnLogger);
+			new StringBuilder()
+			    .append("aborting COMMITTED txn [mgr:")
+			    .append(mgr)
+			    .append(", id:")
+			    .append(id)
+			    .append("]")
+			    .toString()), txnLogger);
 		}
 
 		if (log != null)
@@ -4941,9 +5035,8 @@ public class OutriggerServerImpl
 
 	/* The vote and the commit record are made under the txn's monitor,
 	 * as in commit(), so an abort comes wholly before this, and no
-	 * commit record follows an abort record, or wholly after. Nothing
-	 * may wait for the log under this monitor: Txn.store takes it on the
-	 * log thread.
+	 * commit record follows an abort record, or wholly after. The record
+	 * is written and synced under the monitor, as in prepare().
 	 */
 	synchronized (txn) {
 	    /* Make all state changes (in memory and on disk) atomic wrt.
@@ -5147,8 +5240,10 @@ public class OutriggerServerImpl
     {
 	final UnknownLeaseException ule = new UnknownLeaseException();
 	if (leaseLogger.isLoggable(Levels.FAILED)) {
-	    leaseLogger.log(Levels.FAILED, "unable to find lease for " +
-			    cookie, ule);
+	    leaseLogger.log(Levels.FAILED, new StringBuilder()
+	        .append("unable to find lease for ")
+	        .append(cookie)
+	        .toString(), ule);
 	}
 
 	throw ule;

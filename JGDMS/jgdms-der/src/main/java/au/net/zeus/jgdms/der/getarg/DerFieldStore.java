@@ -132,9 +132,9 @@ public final class DerFieldStore {
      * Wrapper stored for an {@code Any}-resolved field (wireType {@code "any"}, STD-006 memo
      * §2.1/§3 -- a serial field declared exactly {@code Object.class}, e.g.
      * {@code net.jini.core.event.RemoteEvent.source}). Holds the raw TLV bytes of the complete
-     * {@code AnyElement} CHOICE encoding (a scalar {@code [0]}-{@code [9]} IMPLICIT primitive, an
-     * {@code atomicSerialObject [20]} / collection {@code [30]}/{@code [31]} EXPLICIT wrapper, or
-     * DER NULL). The actual decode is deferred to {@code DerGetArg.get(name, default)} (which
+     * {@code AnyValue} encoding (an {@code AnyElement}: a scalar {@code [0]}-{@code [9]} IMPLICIT
+     * primitive or an {@code atomicSerialObject [20]} / collection {@code [30]}/{@code [31]}
+     * EXPLICIT wrapper; or DER NULL). The actual decode is deferred to {@code DerGetArg.get(name, default)} (which
      * lives in {@code der.object} and can call the package-private {@code AnyCodec.decode}),
      * mirroring {@link NestedRaw} and keeping {@code der.getarg} free of any dependency on
      * {@code der.object}.
@@ -439,7 +439,7 @@ public final class DerFieldStore {
                 value = WireTypes.decodeClassFree(seq, def.wireType());
             } else if (SchemaGenerator.ANY.equals(def.wireType())) {
                 // Any-resolved field (STD-006 memo §2.1/§3/§4 -- a serial field declared exactly
-                // Object.class, e.g. RemoteEvent.source): read the complete AnyElement TLV bytes
+                // Object.class, e.g. RemoteEvent.source): read the complete AnyValue TLV bytes
                 // (an IMPLICIT scalar, an EXPLICIT atomicSerialObject/collection wrapper, or DER
                 // NULL) without decoding, mirroring readNestedRawTlv. Actual decode is deferred to
                 // DerGetArg.get() in der.object, which can call the package-private
@@ -758,7 +758,7 @@ public final class DerFieldStore {
     }
 
     /**
-     * A complete {@code AnyElement} CHOICE encoding (STD-006 memo §4): an IMPLICIT scalar, an
+     * A complete {@code AnyValue} encoding (STD-006 memo §4): an IMPLICIT scalar, an
      * EXPLICIT {@code atomicSerialObject} or collection wrapper, or DER NULL; kept undecoded.
      */
     private static AnyRaw readAnyRawTlv(DerReader seq) throws DerException {
@@ -835,8 +835,8 @@ public final class DerFieldStore {
     }
 
     /**
-     * Returns the raw TLV bytes for an {@code Any}-resolved field (a complete {@code AnyElement}
-     * CHOICE encoding). The caller (in {@code der.object}) is responsible for decoding them via
+     * Returns the raw TLV bytes for an {@code Any}-resolved field (a complete {@code AnyValue}
+     * encoding). The caller (in {@code der.object}) is responsible for decoding them via
      * the package-private {@code AnyCodec.decode}.
      *
      * @param name the field name

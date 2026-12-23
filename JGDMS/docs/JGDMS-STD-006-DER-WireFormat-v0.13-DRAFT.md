@@ -49,6 +49,13 @@ There is no Appendix B. **Appendix D — Sidecar Registrar Records**
 > §7.7.7 and the §4.5 `maxNesting` row) state refusals that the existing rules already
 > imply. Every new obligation is marked **[PROPOSED - operator]**.
 
+> **Null at an `Any` position (2026-12-23, approved by the operator).** §3.12: a null `Any`
+> value has one form, the bare DER `NULL`; `[20]`, `[30]` and `[31]` never wrap `NULL`, and §3.12
+> states where a decoder MUST reject them. Earlier text of this draft named DER `NULL` as the
+> inner record of a stateless class. The grammar admits the null through one added type,
+> `AnyValue ::= CHOICE { nullValue NULL, element AnyElement }`, held at every `any` position
+> (§3.12 and the ASN.1 module); `AnyElement` is unchanged and no encoded octet changes.
+
 > **Editorial note (v0.13-DRAFT):** This is a working scaffold. Sections marked
 > **[OPEN]** require Peter's knowledge of the exact field layout of the current
 > implementation. Sections marked **[PROPOSED]** are design suggestions for
@@ -913,12 +920,18 @@ These three exclusions are what make cross-language production/consumption,
 byte-level value-equality, and DER canonicity simultaneously achievable;
 admitting any one back would forfeit at least one of the other two.
 
-**The `Any` CHOICE.** `Any` is a context-tagged `CHOICE` over the closed-subset
-categories — one context tag per category, no `ENUMERATED` discriminator and no
-`tag`+`body` `SEQUENCE` wrapper. The `CHOICE`'s context tag **is** the category
-discriminator, carried in place on the element's own encoding:
+**The `Any` CHOICE.** Every position whose wire type is `any` holds an `AnyValue`:
+either the DER `NULL`, or an `AnyElement`. `AnyElement` is a context-tagged `CHOICE`
+over the closed-subset categories — one context tag per category, no `ENUMERATED`
+discriminator and no `tag`+`body` `SEQUENCE` wrapper. That `CHOICE`'s context tag **is**
+the category discriminator, carried in place on the element's own encoding:
 
 ```asn1
+AnyValue ::= CHOICE {
+    nullValue  NULL,
+    element    AnyElement
+}
+
 AnyElement ::= CHOICE {
     scalarBoolean        [0]  IMPLICIT BOOLEAN,
     scalarByte           [1]  IMPLICIT INTEGER,
@@ -942,14 +955,38 @@ AnyElement ::= CHOICE {
   primitive category from the context tag alone, and the value bytes past the tag
   are the scalar's ordinary canonical DER — no wrapper.
 - **`atomicSerialObject [20]` is `EXPLICIT`, not `IMPLICIT`.** The inner
-  `AtomicSerialRecord`'s own tag (a `SEQUENCE` for most records, a proxy-record
-  tag for a substituted `@AtomicSerial` class, or DER `NULL` for a stateless
-  record) is itself load-bearing: a decoder recognises the record's shape from
-  that tag before it ever reads the schema digest. `IMPLICIT` would overwrite that
+  `AtomicSerialRecord`'s own tag (a `SEQUENCE` for a record, with or without
+  serial fields, the `[8]` tag of a proxy record, or the `[7]` tag of an enum
+  leaf; never DER `NULL`) is itself load-bearing: a decoder recognises the record's
+  shape from that tag before it ever reads the schema digest. `IMPLICIT` would overwrite that
   tag in place; X.680 §31.2.7 forbids `IMPLICIT`-tagging a `CHOICE`/`ANY`
   alternative whose own outer tag carries meaning (§4.6 states the same rule for
   this standard's tagging mode generally). `EXPLICIT` wraps the tag instead, so
   the inner record's tag survives underneath it.
+- **A null `Any` value has one form, the bare DER `NULL` (`05 00`) (NORMATIVE).** This
+  holds at every position whose wire type is `any`: a field, a collection element, a map key
+  and a map value, including those of a collection held under `[30]` or `[31]`. The `NULL`
+  is the `nullValue` alternative of `AnyValue`: it is not an alternative of `AnyElement` and
+  carries no context tag. The outer type is legal and changes no octets. It is an untagged
+  `CHOICE` with the untagged `CHOICE` `AnyElement` as one alternative, which X.680 allows
+  when all the tags are distinct (its distinct-tag rule for `CHOICE`): `NULL` has a universal
+  tag, every alternative of `AnyElement` a context tag, and an untagged `CHOICE` adds no
+  octets of its own. As a `set:` or `bag:` element, or a `map:` key, the `NULL` is ordered by
+  its octets like any other, so among `any` encodings it comes first (`05` is below every
+  context tag). It need not come first in a typed collection: `BOOLEAN` (`01`), `INTEGER`
+  (`02`) and `OCTET STRING` (`04`) encodings sort before it. An encoder MUST NOT write
+  `NULL` directly inside a context tag: not inside `[20]` (`B4 02 05 00`), and not inside `[30]` or `[31]`
+  (`BE 02 05 00`, `BF 1F 02 05 00`), whose inner value is always the `SET OF` or
+  `SEQUENCE OF`. A decoder MUST reject those forms wherever it decodes the value. It need not
+  inspect a value it never decodes, such as a field the receiving class does not read, but a
+  decoder that validates a whole stream before it builds anything from it (whole-stream
+  admission) MUST reject those forms in every field, read or not. Reason: the duplicate rule
+  of §3.8 compares encodings, so a second form would let a set hold null twice and a map hold
+  two null keys. The rule is about the value on the wire; what a record resolves to is the
+  receiving class's business. A record with no serial fields is a `SEQUENCE`, not `NULL`. A
+  position of any other wire type keeps its own meaning of `NULL`: in a position typed
+  `@AtomicSerial` (field, array element, collection element, map key or value) it is a null value
+  (STD-008 §16, §17.2), and in a collection-typed position it is a null collection.
 - **`canonicalCollection [30]`/`orderedCollection [31]` are `EXPLICIT`** for the
   identical reason: the inner `SET OF` (`0x31`)/`SEQUENCE OF` (`0x30`) outer tag
   is the §3.8/§7.6 preserve-vs-canonicalise discriminator and MUST survive.
@@ -1001,7 +1038,7 @@ four fences, each a MUST for every conformant decoder (JVM and non-JVM):
    "tolerantly" skips a reserved or out-of-range tag.
 4. **Canonical minimal tag encoding + deterministic value-to-category mapping.**
    The context tag MUST be in minimal (definite short/long-form) DER tag
-   encoding, and every value MUST map to exactly one category tag (a `String`
+   encoding, and every non-null value MUST map to exactly one category tag (a `String`
    value is always `[8]`, never `[9]`; an `int` is always `[3]`; a canonicalise
    collection is always `[30]`, an ordered one always `[31]`). A non-minimal tag
    encoding or a value encodable under two tags would give two byte forms for one
@@ -3817,9 +3854,10 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     changed for this item.
 32. Appendix D — **[PROPOSED - operator]** (noted by the Opus review; older than this pass;
     the appendix is provisional.) **`EntryFieldValue` is an untagged `CHOICE`** of `NULL`
-    and `OCTET STRING`. It is valid ASN.1. But it is the only untagged `CHOICE` in the
-    module: the other seven are context-tagged (`FieldSlice`, `ProxyDescriptor` and
-    `AnyElement` among them). An untagged form may not be able to take a third arm later
+    and `OCTET STRING`. It is valid ASN.1. It and `AnyValue` (§3.12, added 2026-12-23) are
+    the only untagged `CHOICE`s in the module: the other seven are context-tagged
+    (`FieldSlice`, `ProxyDescriptor` and `AnyElement` among them). An untagged form may
+    not be able to take a third arm later
     without changing the bytes that templates match on. Also, `present` is opaque: a Registrar that only
     byte-compares never checks that the octets are the canonical DER of a §7.6 scalar, so
     it stores a non-canonical value that no canonical template can match. Proposed:

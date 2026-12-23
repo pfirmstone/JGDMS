@@ -53,6 +53,7 @@
             <scope>test</scope>
         </dependency>
         <!-- RemoteMethodControl, implemented by the check's pass-through fixtures. -->
+        <!-- Test only: the undeclared-read fixtures are @AtomicSerial classes. -->
         <dependency>
             <groupId>au.net.zeus.jgdms</groupId>
             <artifactId>jgdms-platform</artifactId>
