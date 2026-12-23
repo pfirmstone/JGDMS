@@ -43,6 +43,7 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.landlord.ConstrainableLandlordLease;
 import org.apache.river.landlord.Landlord;
 import org.apache.river.landlord.LandlordLease;
+import org.apache.river.test.decoy.DecoyDelegate;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -185,6 +186,58 @@ public class ConstrainableProxyDecodeTest {
             new BasicMethodConstraints.MethodDesc(InvocationConstraints.EMPTY) });
         refused(with(registration(), Registration.class, "mailbox", stub(MailboxBackEnd.class, uneven)),
                 INCONSISTENT);
+    }
+
+    /**
+     * A peer's subclass record may carry a field with the name of one a superclass declares.
+     * Each row makes one real field bad and gives every name the check reads a good decoy: the
+     * proxy must be refused for the real field.
+     */
+    @Test
+    public void aDecoyFieldInTheSubclassRecordIsNotWhatIsChecked() throws Exception {
+        DecoyDelegate.assertRefused(ConstrainableProxyDecodeTest.class, DecoyMarshalDelegate.class,
+                new String[][] {
+            { "listener.server", NOT_CONSTRAINABLE },
+            { "mailbox.mailbox", NOT_A_MAILBOX },
+            { "admin.server", NOT_CONSTRAINABLE },
+            { "registration.mailbox", NOT_CONSTRAINABLE },
+            { "registration.lease", "lease is not an instance of ConstrainableLandlordLease" },
+            { "registration.listener", "listener ID is not equal to proxy ID" },
+            { "registration.registrationID", "registrationID field is null" },
+        });
+    }
+
+    /** A row of the decoy table, built in the second copy of this package. */
+    public static DecoyDelegate.Case decoy(String row) throws Exception {
+        MailboxBackEnd plain = plain(MailboxBackEnd.class);
+        if (row.equals("listener.server")) {
+            return new DecoyDelegate.Case(with(listener(), ListenerProxy.class, "server", plain))
+                    .decoy("server", MailboxBackEnd.class, server());
+        }
+        if (row.equals("mailbox.mailbox")) {
+            return new DecoyDelegate.Case(with(service(), MailboxProxy.class, "mailbox", plain))
+                    .decoy("mailbox", MailboxBackEnd.class, server());
+        }
+        if (row.equals("admin.server")) {
+            return new DecoyDelegate.Case(with(admin(), MailboxAdminProxy.class, "server", plain))
+                    .decoy("server", MailboxBackEnd.class, server());
+        }
+        Registration registration = registration();
+        if (row.equals("registration.mailbox")) {
+            with(registration, Registration.class, "mailbox", plain);
+        } else if (row.equals("registration.lease")) {
+            with(registration, Registration.class, "lease",
+                    new LandlordLease(ID, stub(Landlord.class, null), OTHER, Long.MAX_VALUE));
+        } else if (row.equals("registration.listener")) {
+            with(registration, Registration.class, "listener", ListenerProxy.create(OTHER, server()));
+        } else {
+            with(registration, Registration.class, "registrationID", null);
+        }
+        return new DecoyDelegate.Case(registration)
+                .decoy("mailbox", MailboxBackEnd.class, server())
+                .decoy("lease", Lease.class, lease())
+                .decoy("listener", ListenerProxy.class, listener())
+                .decoy("registrationID", Uuid.class, ID);
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----

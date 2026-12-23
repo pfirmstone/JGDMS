@@ -50,6 +50,7 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.landlord.ConstrainableLandlordLease;
 import org.apache.river.landlord.Landlord;
 import org.apache.river.landlord.LandlordLease;
+import org.apache.river.test.decoy.DecoyDelegate;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -263,6 +264,39 @@ public class ConstrainableProxyDecodeTest {
     @Test
     public void stubOfAnotherInterfaceIsRefused() throws Exception {
         refusedWithStubOfAnotherInterface(admin());
+    }
+
+    /**
+     * A peer's subclass record may carry a field with the name of one a superclass declares.
+     * Each row makes one real field bad and gives every name the check reads a good decoy: the
+     * proxy must be refused for the real field.
+     */
+    @Test
+    public void aDecoyFieldInTheSubclassRecordIsNotWhatIsChecked() throws Exception {
+        DecoyDelegate.assertRefused(ConstrainableProxyDecodeTest.class, DecoyMarshalDelegate.class,
+                new String[][] {
+            { "service.server", "server must implement RemoteMethodControl" },
+            { "set.server", NOT_CONSTRAINABLE },
+            { "set.ourLease", "ourLease is not a ConstrainableLandlordLease" },
+        });
+    }
+
+    /** A row of the decoy table, built in the second copy of this package. */
+    public static DecoyDelegate.Case decoy(String row) throws Exception {
+        if (row.equals("service.server")) {
+            return new DecoyDelegate.Case(with(service(), AbstractProxy.class, "server", plain(NormServer.class)))
+                    .decoy("server", NormServer.class, server());
+        }
+        SetProxy set = set();
+        if (row.equals("set.server")) {
+            with(set, AbstractProxy.class, "server", plain(NormServer.class));
+        } else {
+            with(set, SetProxy.class, "ourLease",
+                    new LandlordLease(ID, stub(Landlord.class, null), OTHER, Long.MAX_VALUE));
+        }
+        return new DecoyDelegate.Case(set)
+                .decoy("server", NormServer.class, server())
+                .decoy("ourLease", Lease.class, lease());
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----

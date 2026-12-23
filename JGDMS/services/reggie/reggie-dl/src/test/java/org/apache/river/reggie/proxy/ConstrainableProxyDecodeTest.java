@@ -42,6 +42,7 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.test.decoy.DecoyDelegate;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -173,6 +174,28 @@ public class ConstrainableProxyDecodeTest {
     public void serviceLeaseStubOfAnotherInterfaceIsRefused() throws Exception {
         refusedWithStubOfAnotherInterface(
                 ServiceLease.getInstance(server(), REGISTRAR, SERVICE, LEASE, Long.MAX_VALUE));
+    }
+
+    /**
+     * A peer's subclass record may carry a field with the name of one a superclass declares.
+     * Each row makes one real field bad and gives every name the check reads a good decoy: the
+     * proxy must be refused for the real field.
+     */
+    @Test
+    public void aDecoyFieldInTheSubclassRecordIsNotWhatIsChecked() throws Exception {
+        DecoyDelegate.assertRefused(ConstrainableProxyDecodeTest.class, DecoyMarshalDelegate.class,
+                new String[][] {
+            { "eventLease.server", NOT_CONSTRAINABLE },
+            { "registration.server", NOT_CONSTRAINABLE },
+        });
+    }
+
+    /** A row of the decoy table, built in the second copy of this package. */
+    public static DecoyDelegate.Case decoy(String row) throws Exception {
+        Object proxy = row.equals("eventLease.server")
+                ? with(eventLease(), RegistrarLease.class, "server", plain(Registrar.class))
+                : with(registration(), Registration.class, "server", plain(Registrar.class));
+        return new DecoyDelegate.Case(proxy).decoy("server", Registrar.class, server());
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----

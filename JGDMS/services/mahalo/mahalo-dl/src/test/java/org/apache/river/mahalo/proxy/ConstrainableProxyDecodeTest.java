@@ -39,6 +39,7 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.test.decoy.DecoyDelegate;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -101,6 +102,30 @@ public class ConstrainableProxyDecodeTest {
                 "does not implement RemoteMethodControl");
         refused(with(service(), TxnMgrProxy.class, "proxyID", null), "Invariants unsatisfied");
         refused(with(admin(), TxnMgrAdminProxy.class, "proxyID", null), "proxyID");
+    }
+
+    /**
+     * A peer's subclass record may carry a field with the name of one a superclass declares.
+     * Each row makes one real field bad and gives every name the check reads a good decoy: the
+     * proxy must be refused for the real field.
+     */
+    @Test
+    public void aDecoyFieldInTheSubclassRecordIsNotWhatIsChecked() throws Exception {
+        DecoyDelegate.assertRefused(ConstrainableProxyDecodeTest.class, DecoyMarshalDelegate.class,
+                new String[][] {
+            { "service.backend", "does not implement constrainable functionality" },
+            { "admin.server", "does not implement RemoteMethodControl" },
+        });
+    }
+
+    /** A row of the decoy table, built in the second copy of this package. */
+    public static DecoyDelegate.Case decoy(String row) throws Exception {
+        if (row.equals("service.backend")) {
+            return new DecoyDelegate.Case(with(service(), TxnMgrProxy.class, "backend", plain(TxnManager.class)))
+                    .decoy("backend", TxnManager.class, stub(TxnManager.class, null));
+        }
+        return new DecoyDelegate.Case(with(admin(), TxnMgrAdminProxy.class, "server", plain(TxnManager.class)))
+                .decoy("server", TxnManager.class, stub(TxnManager.class, null));
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----

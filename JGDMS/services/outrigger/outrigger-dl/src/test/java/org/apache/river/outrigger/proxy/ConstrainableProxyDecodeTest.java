@@ -40,6 +40,7 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.test.decoy.DecoyDelegate;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -138,6 +139,36 @@ public class ConstrainableProxyDecodeTest {
             new BasicMethodConstraints.MethodDesc("nextBatch", new InvocationConstraints(Integrity.YES, null)),
             new BasicMethodConstraints.MethodDesc(InvocationConstraints.EMPTY) });
         refused(with(space(), SpaceProxy2.class, "space", stub(OutriggerServer.class, uneven)), INCONSISTENT);
+    }
+
+    /**
+     * A peer's subclass record may carry a field with the name of one a superclass declares.
+     * Each row makes one real field bad and gives every name the check reads a good decoy: the
+     * proxy must be refused for the real field.
+     */
+    @Test
+    public void aDecoyFieldInTheSubclassRecordIsNotWhatIsChecked() throws Exception {
+        DecoyDelegate.assertRefused(ConstrainableProxyDecodeTest.class, DecoyMarshalDelegate.class,
+                new String[][] {
+            { "space.space", NOT_CONSTRAINABLE },
+            { "admin.admin", NOT_CONSTRAINABLE },
+            { "participant.space", "space does not implement RemoteMethodControl" },
+        });
+    }
+
+    /** A row of the decoy table, built in the second copy of this package. */
+    public static DecoyDelegate.Case decoy(String row) throws Exception {
+        if (row.equals("space.space")) {
+            return new DecoyDelegate.Case(with(space(), SpaceProxy2.class, "space", plain(OutriggerServer.class)))
+                    .decoy("space", OutriggerServer.class, stub(OutriggerServer.class, null));
+        }
+        if (row.equals("admin.admin")) {
+            return new DecoyDelegate.Case(with(admin(), AdminProxy.class, "admin", plain(OutriggerAdmin.class)))
+                    .decoy("admin", OutriggerAdmin.class, stub(OutriggerAdmin.class, null));
+        }
+        return new DecoyDelegate.Case(
+                with(participant(), ParticipantProxy.class, "space", plain(TransactionParticipant.class)))
+                .decoy("space", TransactionParticipant.class, stub(TransactionParticipant.class, null));
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----

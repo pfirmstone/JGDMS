@@ -40,6 +40,7 @@ import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.test.decoy.DecoyDelegate;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -168,6 +169,44 @@ public class ConstrainableProxyDecodeTest {
                 "eventReg field is null");
         refused(with(registration(), FiddlerRegistration.class, "eventReg", event("elsewhere", lease())),
                 "eventReg source is not an instance");
+    }
+
+    /**
+     * A peer's subclass record may carry a field with the name of one a superclass declares.
+     * Each row makes one real field bad and gives every name the check reads a good decoy: the
+     * proxy must be refused for the real field.
+     */
+    @Test
+    public void aDecoyFieldInTheSubclassRecordIsNotWhatIsChecked() throws Exception {
+        DecoyDelegate.assertRefused(ConstrainableProxyDecodeTest.class, DecoyMarshalDelegate.class,
+                new String[][] {
+            { "service.server", NOT_CONSTRAINABLE },
+            { "admin.server", NOT_CONSTRAINABLE },
+            { "lease.server", NOT_CONSTRAINABLE },
+            { "registration.server", NOT_CONSTRAINABLE },
+            { "registration.eventReg", "eventReg source is not an instance" },
+        });
+    }
+
+    /** A row of the decoy table, built in the second copy of this package. */
+    public static DecoyDelegate.Case decoy(String row) throws Exception {
+        if (row.equals("service.server")) {
+            return decoyed(with(service(), FiddlerProxy.class, "server", plain(Fiddler.class)));
+        }
+        if (row.equals("admin.server")) {
+            return decoyed(with(admin(), FiddlerAdminProxy.class, "server", plain(Fiddler.class)));
+        }
+        if (row.equals("lease.server")) {
+            return decoyed(with(lease(), FiddlerLease.class, "server", plain(Fiddler.class)));
+        }
+        FiddlerRegistration registration = row.equals("registration.server")
+                ? with(registration(), FiddlerRegistration.class, "server", plain(Fiddler.class))
+                : with(registration(), FiddlerRegistration.class, "eventReg", event("elsewhere", lease()));
+        return decoyed(registration).decoy("eventReg", EventRegistration.class, event(service(), lease()));
+    }
+
+    private static DecoyDelegate.Case decoyed(Object proxy) {
+        return new DecoyDelegate.Case(proxy).decoy("server", Fiddler.class, server());
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
