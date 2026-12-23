@@ -341,15 +341,18 @@ public class ProxyPolicyGenerator {
         try {
             return runChecked(args, out, err);
         } catch (java.nio.file.InvalidPathException e) {
-            err.println("ProxyPolicyGenerator: REFUSED: a path argument is malformed: "
-                    + escaped(e.getMessage()));
+            err.println(new StringBuilder()
+                    .append("ProxyPolicyGenerator: REFUSED: a path argument is malformed: ")
+                    .append(escaped(e.getMessage())).toString());
             return 1;
         } catch (java.nio.file.NoSuchFileException | java.io.FileNotFoundException e) {
-            err.println("ProxyPolicyGenerator: REFUSED: a file does not exist or cannot be opened: "
-                    + escaped(e.getMessage()));
+            err.println(new StringBuilder()
+                    .append("ProxyPolicyGenerator: REFUSED: a file does not exist or cannot be opened: ")
+                    .append(escaped(e.getMessage())).toString());
             return 1;
         } catch (java.nio.charset.CharacterCodingException e) {
-            err.println("ProxyPolicyGenerator: REFUSED: a file is not valid UTF-8: " + escaped(e.toString()));
+            err.println(new StringBuilder().append("ProxyPolicyGenerator: REFUSED: a file is not valid UTF-8: ")
+                    .append(escaped(e.toString())).toString());
             return 1;
         }
     }
@@ -426,7 +429,7 @@ public class ProxyPolicyGenerator {
             } else if ("--allow-removals".equals(a)) {
                 allowRemovals = true;
             } else if (a.startsWith("--")) {
-                err.println("Unknown option: " + a);
+                err.println(new StringBuilder().append("Unknown option: ").append(a).toString());
                 printUsage(err);
                 return 2;
             } else {
@@ -470,16 +473,20 @@ public class ProxyPolicyGenerator {
             try {
                 contents.add(Files.readAllBytes(new File(pf).toPath()));
             } catch (IOException e) {
-                err.println("ProxyPolicyGenerator: REFUSED: cannot read the policy file "
-                        + escaped(pf) + " (" + (e instanceof java.nio.file.NoSuchFileException
-                            ? "it does not exist" : escaped(e.toString())) + "); nothing was written");
+                err.println(new StringBuilder()
+                        .append("ProxyPolicyGenerator: REFUSED: cannot read the policy file ")
+                        .append(escaped(pf)).append(" (")
+                        .append(e instanceof java.nio.file.NoSuchFileException
+                            ? "it does not exist" : escaped(e.toString()))
+                        .append("); nothing was written").toString());
                 return 1;
             }
         }
         for (int k = 0; k < policyFiles.size(); k++) {
             File policy = new File(policyFiles.get(k));
             File dir = (outDir != null) ? outDir
-                    : new File(policy.getAbsolutePath() + ".proxy-permissions");
+                    : new File(new StringBuilder().append(policy.getAbsolutePath()).append(".proxy-permissions")
+                            .toString());
             try {
                 Result r = gen.generate(policy, dir, contents.get(k));
                 totalProxies += r.proxyCount();
@@ -487,8 +494,8 @@ public class ProxyPolicyGenerator {
                 for (String note : r.notes()) err.println(note);
                 out.print(r.diff());
             } catch (GenerationException e) {
-                err.println("ProxyPolicyGenerator: " + policy.getName()
-                        + ": REFUSED: " + e.getMessage());
+                err.println(new StringBuilder().append("ProxyPolicyGenerator: ").append(policy.getName())
+                        .append(": REFUSED: ").append(e.getMessage()).toString());
                 rc = 1;
             }
         }
@@ -546,10 +553,10 @@ public class ProxyPolicyGenerator {
                 File target = p.planFile != null ? p.planFile : new File(p.outDir, "promote.plan");
                 ListPromotion.Plan plan = ListPromotion.plan(p.outDir, p.roots, map, target);
                 out.print(escaped(plan.summary()));
-                out.println("ProxyPolicyGenerator: plan written to " + target
-                        + "; nothing under the module roots was changed.");
-                out.println("plan sha256: " + sha256Hex(target)
-                        + "  (pass as --approve-plan-sha to --promote-apply)");
+                out.println(new StringBuilder().append("ProxyPolicyGenerator: plan written to ").append(target)
+                        .append("; nothing under the module roots was changed.").toString());
+                out.println(new StringBuilder().append("plan sha256: ").append(sha256Hex(target))
+                        .append("  (pass as --approve-plan-sha to --promote-apply)").toString());
             } else if (p.check) {
                 ListPromotion.CheckResult r = ListPromotion.check(p.outDir, p.roots, map, p.allowHeldNames);
                 out.print(escaped(r.report));
@@ -560,7 +567,8 @@ public class ProxyPolicyGenerator {
             }
             return 0;
         } catch (GenerationException e) {
-            err.println("ProxyPolicyGenerator: REFUSED: " + escaped(e.getMessage()));
+            err.println(new StringBuilder().append("ProxyPolicyGenerator: REFUSED: ")
+                    .append(escaped(e.getMessage())).toString());
             return 1;
         }
     }
@@ -639,7 +647,8 @@ public class ProxyPolicyGenerator {
             if (!grp.declaredNeeds().isEmpty()) proxies.add(grp);
         }
 
-        File ceilingFile = new File(policyFile.getAbsolutePath() + ".grantperm");
+        File ceilingFile = new File(new StringBuilder().append(policyFile.getAbsolutePath())
+                .append(".grantperm").toString());
         List<String> manifests = new ArrayList<String>();
         ListSource source = new ListSource(policyFile.getName(), sha256Hex(policyBytes));
         requireNoControl("policy file name", source.policy);
@@ -652,8 +661,10 @@ public class ProxyPolicyGenerator {
                 if (isOurCeiling(ceilingFile)) {
                     ceilingFile.delete();
                 } else {
-                    notes.add("KEPT " + ceilingFile.getName() + ": it was not written by"
-                            + " ProxyPolicyGenerator, so it is not deleted");
+                    notes.add(new StringBuilder().append("KEPT ").append(ceilingFile.getName())
+                            .append(": it was not written by"
+                            + " ProxyPolicyGenerator, so it is not deleted")
+                            .toString());
                 }
             }
             if (clean) {
@@ -676,13 +687,16 @@ public class ProxyPolicyGenerator {
         for (ListPlan plan : plans) {
             ListPlan first = byName.put(plan.artefact.toLowerCase(java.util.Locale.ROOT), plan);
             if (first != null) {
-                throw new GenerationException("two codebases map to the one artefact name '"
-                        + first.artefact + "'"
-                        + (first.artefact.equals(plan.artefact) ? "" : " / '" + plan.artefact + "'")
-                        + ": " + nullToAny(first.group.template.codebase) + " and "
-                        + nullToAny(plan.group.template.codebase)
-                        + "; they are never merged (a union would widen a list). Nothing was written;"
-                        + " give the policy distinct jar names, or generate them from separate policies");
+                String other = first.artefact.equals(plan.artefact) ? ""
+                        : new StringBuilder().append(" / '").append(plan.artefact).append("'").toString();
+                throw new GenerationException(new StringBuilder()
+                        .append("two codebases map to the one artefact name '").append(first.artefact)
+                        .append("'").append(other)
+                        .append(": ").append(nullToAny(first.group.template.codebase)).append(" and ")
+                        .append(nullToAny(plan.group.template.codebase))
+                        .append("; they are never merged (a union would widen a list). Nothing was written;"
+                        + " give the policy distinct jar names, or generate them from separate policies")
+                        .toString());
             }
         }
         List<String> notes = new ArrayList<String>();
@@ -696,8 +710,9 @@ public class ProxyPolicyGenerator {
         for (ListPlan plan : plans) {
             if (plan.emit.isEmpty()) {
                 empty.add(plan);
-                notes.add("NO LIST WRITTEN: all " + (plan.dropped.size() + plan.held.size())
-                        + " entries dropped or held for " + plan.artefact);
+                notes.add(new StringBuilder().append("NO LIST WRITTEN: all ")
+                        .append(plan.dropped.size() + plan.held.size()).append(" entries dropped or held for ")
+                        .append(plan.artefact).toString());
             } else {
                 writable.add(plan);
             }
@@ -706,22 +721,25 @@ public class ProxyPolicyGenerator {
         if (failOnHeld) {
             for (ListPlan plan : plans) {
                 if (!plan.held.isEmpty()) {
-                    throw new GenerationException("--fail-on-held: " + plan.artefact + " has "
-                            + plan.held.size() + " host- or run-specific entr"
-                            + (plan.held.size() == 1 ? "y" : "ies") + ": "
-                            + plan.held.keySet());
+                    throw new GenerationException(new StringBuilder().append("--fail-on-held: ")
+                            .append(plan.artefact).append(" has ").append(plan.held.size())
+                            .append(" host- or run-specific entr").append(plan.held.size() == 1 ? "y" : "ies")
+                            .append(": ").append(plan.held.keySet()).toString());
                 }
             }
         }
         if (failOnEmpty && !empty.isEmpty()) {
             List<String> names = new ArrayList<String>();
             for (ListPlan plan : empty) names.add(plan.artefact);
-            throw new GenerationException("--fail-on-empty: no live entry left for " + names);
+            throw new GenerationException(new StringBuilder().append("--fail-on-empty: no live entry left for ")
+                    .append(names).toString());
         }
 
         if (ceilingFile.exists() && !isOurCeiling(ceilingFile)) {
-            throw new GenerationException(ceilingFile + " exists and was not written by"
-                    + " ProxyPolicyGenerator; it is never overwritten, move it away first");
+            throw new GenerationException(new StringBuilder().append(ceilingFile)
+                    .append(" exists and was not written by"
+                    + " ProxyPolicyGenerator; it is never overwritten, move it away first")
+                    .toString());
         }
 
         Map<String, ListSource> existing = existingLists(outDir);
@@ -734,40 +752,53 @@ public class ProxyPolicyGenerator {
             }
         }
         if (clean && !handWritten.isEmpty()) {
-            throw new GenerationException(outDir + " holds " + handWritten + ", which this run"
-                    + " would replace but which carries neither a '" + SOURCE_POLICY_PREFIX.trim()
-                    + "' line nor a '" + OLD_HEADER_PREFIX + "' line, so this tool did not write"
+            throw new GenerationException(new StringBuilder().append(outDir).append(" holds ")
+                    .append(handWritten)
+                    .append(", which this run"
+                    + " would replace but which carries neither a '")
+                    .append(SOURCE_POLICY_PREFIX.trim()).append("' line nor a '").append(OLD_HEADER_PREFIX)
+                    .append("' line, so this tool did not write"
                     + " it; it never replaces or deletes such a file, with or without --clean."
-                    + " Move it away first");
+                    + " Move it away first")
+                    .toString());
         }
         if (!clean) {
             List<String> foreign = new ArrayList<String>();
             for (Map.Entry<String, ListSource> e : existing.entrySet()) {
                 ListSource found = e.getValue();
                 if (found.policy == null && found.oldHeader && planned(writable, e.getKey())) {
-                    notes.add("REPLACED pre-provenance list " + e.getKey() + ": it carries the old '"
-                            + OLD_HEADER_PREFIX + "' line, so this tool wrote it");
+                    notes.add(new StringBuilder().append("REPLACED pre-provenance list ").append(e.getKey())
+                            .append(": it carries the old '").append(OLD_HEADER_PREFIX)
+                            .append("' line, so this tool wrote it").toString());
                 } else if (found.policy == null) {
-                    foreign.add(e.getKey() + (found.oldHeader
-                            ? " (pre-provenance list written by this tool)" : " (no provenance line)"));
+                    foreign.add(new StringBuilder().append(e.getKey())
+                            .append(found.oldHeader
+                            ? " (pre-provenance list written by this tool)" : " (no provenance line)")
+                            .toString());
                 } else if (planned(writable, e.getKey())) {
                     // This run replaces it, whatever it was made from: only a list
                     // that survives the run unreplaced can be mixed with the new ones.
                     continue;
                 } else if (!found.policy.equals(source.policy)) {
-                    foreign.add(e.getKey() + " (from " + found.policy + ")");
+                    foreign.add(new StringBuilder().append(e.getKey()).append(" (from ").append(found.policy)
+                            .append(")").toString());
                 } else if (!source.sha256.equals(found.sha256)) {
-                    foreign.add(e.getKey() + " (from " + found.policy + " with different content: "
-                            + shortSha(found.sha256) + " there, " + shortSha(source.sha256) + " here)");
+                    foreign.add(new StringBuilder().append(e.getKey()).append(" (from ").append(found.policy)
+                            .append(" with different content: ").append(shortSha(found.sha256))
+                            .append(" there, ").append(shortSha(source.sha256)).append(" here)").toString());
                 } else {
                     notes.add(staleNote(e.getKey(), found, source));
                 }
             }
             if (!foreign.isEmpty()) {
-                throw new GenerationException(outDir + " already holds lists not generated"
-                        + " from " + source.policy + " as it is now and not replaced by this run: "
-                        + foreign + "; remove them by hand or pass --clean (which removes only"
-                        + " lists this tool wrote)");
+                throw new GenerationException(new StringBuilder().append(outDir)
+                        .append(" already holds lists not generated"
+                        + " from ")
+                        .append(source.policy).append(" as it is now and not replaced by this run: ")
+                        .append(foreign)
+                        .append("; remove them by hand or pass --clean (which removes only"
+                        + " lists this tool wrote)")
+                        .toString());
             }
         }
 
@@ -778,10 +809,13 @@ public class ProxyPolicyGenerator {
         // validate, and only then touch outDir or the ceiling.
         File parent = outDir.getAbsoluteFile().getParentFile();
         long stamp = System.nanoTime();
-        File staging = new File(parent, "." + outDir.getName() + ".staging-" + stamp);
-        File stagedCeiling = new File(ceilingFile.getAbsolutePath() + ".staging-" + stamp);
+        File staging = new File(parent, new StringBuilder().append(".").append(outDir.getName())
+                .append(".staging-").append(stamp).toString());
+        File stagedCeiling = new File(new StringBuilder().append(ceilingFile.getAbsolutePath())
+                .append(".staging-").append(stamp).toString());
         try {
-            if (!staging.mkdirs()) throw new IOException("Unable to create directory: " + staging);
+            if (!staging.mkdirs()) throw new IOException(new StringBuilder()
+                    .append("Unable to create directory: ").append(staging).toString());
             writeCeilingFragment(stagedCeiling, policyFile, proxies);
             Map<ListPlan, File> staged = new LinkedHashMap<ListPlan, File>();
             for (ListPlan plan : writable) {
@@ -808,7 +842,8 @@ public class ProxyPolicyGenerator {
     private static void moveInto(File from, File to) throws IOException {
         File dir = to.getAbsoluteFile().getParentFile();
         if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
-            throw new IOException("Unable to create directory: " + dir);
+            throw new IOException(new StringBuilder().append("Unable to create directory: ").append(dir)
+                    .toString());
         }
         Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
     }
@@ -824,18 +859,21 @@ public class ProxyPolicyGenerator {
     private static String staleNote(String artefact, ListSource found, ListSource current) {
         if (found.policy != null && found.policy.equals(current.policy)
                 && current.sha256.equals(found.sha256)) {
-            return "STALE " + artefact + ": a list from " + current.policy
-                    + " that this run did not regenerate";
+            return new StringBuilder().append("STALE ").append(artefact).append(": a list from ")
+                    .append(current.policy).append(" that this run did not regenerate").toString();
         }
-        return "STALE " + artefact + ": a list "
-                + (found.policy == null ? "with no provenance line" : "from " + found.policy
-                    + " (" + shortSha(found.sha256) + ")")
-                + ", not from " + current.policy + " (" + shortSha(current.sha256)
-                + "); this run did not regenerate it";
+        String theirs = found.policy == null ? "with no provenance line"
+                : new StringBuilder().append("from ").append(found.policy).append(" (")
+                        .append(shortSha(found.sha256)).append(")").toString();
+        return new StringBuilder().append("STALE ").append(artefact).append(": a list ")
+                .append(theirs)
+                .append(", not from ").append(current.policy).append(" (").append(shortSha(current.sha256))
+                .append("); this run did not regenerate it").toString();
     }
 
     private static String shortSha(String sha) {
-        return sha == null ? "no SHA-256" : "sha256 " + sha.substring(0, Math.min(12, sha.length()));
+        return sha == null ? "no SHA-256" : new StringBuilder().append("sha256 ")
+                .append(sha.substring(0, Math.min(12, sha.length()))).toString();
     }
 
     private static boolean planned(List<ListPlan> plans, String artefact) {
@@ -880,10 +918,12 @@ public class ProxyPolicyGenerator {
             int c = value.codePointAt(i);
             if (Character.isISOControl(c) || c == 0x2028 || c == 0x2029
                     || Character.getType(c) == Character.FORMAT) {
-                throw new GenerationException("control or format character U+"
-                        + String.format("%04X", c) + " at index " + i + " of the " + what
-                        + "; it could start a live line in PERMISSIONS.LIST or reorder what a"
-                        + " reviewer reads");
+                throw new GenerationException(new StringBuilder().append("control or format character U+")
+                        .append(String.format("%04X", c)).append(" at index ").append(i).append(" of the ")
+                        .append(what)
+                        .append("; it could start a live line in PERMISSIONS.LIST or reorder what a"
+                        + " reviewer reads")
+                        .toString());
             }
             i += Character.charCount(c);
         }
@@ -922,7 +962,7 @@ public class ProxyPolicyGenerator {
             writeApacheHeader(pw, "// ");
             pw.println("//");
             pw.println(CEILING_MARKER + " from");
-            pw.println("//   " + policyFile.getName());
+            pw.println(new StringBuilder().append("//   ").append(policyFile.getName()).toString());
             pw.println("//");
             pw.println("// Each block below is the MINIMAL GrantPermission that admits exactly the");
             pw.println("// permissions the named proxy codebase exercised during the audited run.");
@@ -939,9 +979,10 @@ public class ProxyPolicyGenerator {
                 String target = buildCeilingTarget(grp.declaredNeeds());
                 validateGrantPermission(target, grp);
 
-                pw.println("// proxy codebase: " + nullToAny(grp.template.codebase));
-                pw.println("// proxy-shape permissions present: "
-                        + (hasProxyShape(grp.template) || groupHasShape(grp)));
+                pw.println(new StringBuilder().append("// proxy codebase: ")
+                        .append(nullToAny(grp.template.codebase)).toString());
+                pw.println(new StringBuilder().append("// proxy-shape permissions present: ")
+                        .append(hasProxyShape(grp.template) || groupHasShape(grp)).toString());
                 pw.print("grant ");
                 pw.print(scopeClause(grp.template));
                 pw.println("{");
@@ -999,8 +1040,8 @@ public class ProxyPolicyGenerator {
             // a missing GrantPermission class (mis-set classpath) only degrades
             // the round-trip assertion, not the emitted (textually correct) output.
             LOG.log(Level.WARNING,
-                "Synthesised GrantPermission target for proxy " + grp.template.codebase
-                + " did not validate: " + e, e);
+                new StringBuilder().append("Synthesised GrantPermission target for proxy ")
+                        .append(grp.template.codebase).append(" did not validate: ").append(e).toString(), e);
         }
     }
 
@@ -1017,17 +1058,21 @@ public class ProxyPolicyGenerator {
         requireNoControl("codebase", grp.template.codebase);
         requireNoControl("digest", grp.template.digest);
         for (GrantBlock g : grp.members) {
-            requireNoControl("signedBy of the grant for " + grp.template.codebase, g.signedBy);
+            requireNoControl(new StringBuilder().append("signedBy of the grant for ")
+                    .append(grp.template.codebase).toString(), g.signedBy);
             for (String[] pal : g.principals) {
-                requireNoControl("principal class of the grant for " + grp.template.codebase, pal[0]);
-                requireNoControl("principal name of the grant for " + grp.template.codebase, pal[1]);
+                requireNoControl(new StringBuilder().append("principal class of the grant for ")
+                        .append(grp.template.codebase).toString(), pal[0]);
+                requireNoControl(new StringBuilder().append("principal name of the grant for ")
+                        .append(grp.template.codebase).toString(), pal[1]);
             }
         }
         for (Perm p : grp.declaredNeeds()) {
-            requireNoControl("signedBy of permission " + p.type, p.signedBy);
-            requireNoControl("permission type " + p.type, p.type);
-            requireNoControl("name of permission " + p.type, p.name);
-            requireNoControl("actions of permission " + p.type, p.actions);
+            requireNoControl(new StringBuilder().append("signedBy of permission ").append(p.type).toString(),
+                    p.signedBy);
+            requireNoControl(new StringBuilder().append("permission type ").append(p.type).toString(), p.type);
+            requireNoControl(new StringBuilder().append("name of permission ").append(p.type).toString(), p.name);
+            requireNoControl(new StringBuilder().append("actions of permission ").append(p.type).toString(), p.actions);
         }
         String artefact = artefactName(grp);
         ListPlan plan = new ListPlan(grp, artefact, new File(
@@ -1083,7 +1128,8 @@ public class ProxyPolicyGenerator {
             throws IOException {
         File dir = listFile.getParentFile();
         if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
-            throw new IOException("Unable to create directory: " + dir);
+            throw new IOException(new StringBuilder().append("Unable to create directory: ").append(dir)
+                    .toString());
         }
         ProxyGroup grp = plan.group;
 
@@ -1091,23 +1137,27 @@ public class ProxyPolicyGenerator {
         try {
             writeApacheHeader(pw, "# ");
             pw.println("# Declared-needs manifest for proxy codebase:");
-            pw.println("#   " + nullToAny(grp.template.codebase));
+            pw.println(new StringBuilder().append("#   ").append(nullToAny(grp.template.codebase)).toString());
             if (grp.template.digest != null) {
-                pw.println("# Proxy codebase digest: " + grp.template.digest);
+                pw.println(new StringBuilder().append("# Proxy codebase digest: ").append(grp.template.digest)
+                        .toString());
             }
             pw.println("# Generated by ProxyPolicyGenerator (do not edit by hand).");
-            pw.println(SOURCE_POLICY_PREFIX + source.policy);
-            pw.println(SOURCE_SHA_PREFIX + source.sha256);
-            pw.println("# Generator: ProxyPolicyGenerator " + version()
-                    + ", list format " + LIST_FORMAT);
-            pw.println("# Generated: " + LocalDate.now(clock));
-            pw.println("# Entries: " + plan.emit.size() + " live, " + plan.dropped.size()
-                    + " dropped, " + plan.held.size() + " held back");
+            pw.println(new StringBuilder().append(SOURCE_POLICY_PREFIX).append(source.policy).toString());
+            pw.println(new StringBuilder().append(SOURCE_SHA_PREFIX).append(source.sha256).toString());
+            pw.println(new StringBuilder().append("# Generator: ProxyPolicyGenerator ").append(version())
+                    .append(", list format ").append(LIST_FORMAT).toString());
+            pw.println(new StringBuilder().append("# Generated: ").append(LocalDate.now(clock)).toString());
+            pw.println(new StringBuilder().append("# Entries: ").append(plan.emit.size()).append(" live, ")
+                    .append(plan.dropped.size()).append(" dropped, ").append(plan.held.size())
+                    .append(" held back").toString());
             for (Map.Entry<String, String> e : plan.dropped.entrySet()) {
-                pw.println("# DROPPED (" + e.getValue() + "): " + e.getKey());
+                pw.println(new StringBuilder().append("# DROPPED (").append(e.getValue()).append("): ")
+                        .append(e.getKey()).toString());
             }
             for (Map.Entry<String, String> e : plan.held.entrySet()) {
-                pw.println("# HELD (" + e.getValue() + "): " + e.getKey());
+                pw.println(new StringBuilder().append("# HELD (").append(e.getValue()).append("): ")
+                        .append(e.getKey()).toString());
             }
             for (Iterator<String> it = plan.emit.iterator(); it.hasNext();) {
                 pw.println(it.next());
@@ -1152,8 +1202,10 @@ public class ProxyPolicyGenerator {
             try {
                 AdvisoryPermissionParser.parse(line, loader);
             } catch (RuntimeException | LinkageError e) {
-                throw new GenerationException(listFile + ":" + n + ": the loader would drop"
-                        + " the whole list, entry does not parse (" + e.getMessage() + "): " + line);
+                throw new GenerationException(new StringBuilder().append(listFile).append(":").append(n)
+                        .append(": the loader would drop"
+                        + " the whole list, entry does not parse (")
+                        .append(e.getMessage()).append("): ").append(line).toString());
             }
         }
     }
@@ -1226,9 +1278,10 @@ public class ProxyPolicyGenerator {
             ListSource src = listSource(list);
             if (src.handWritten()) {
                 // generate() has already refused a run that replaces such a list, so this is true
-                notes.add("KEPT " + e.getKey() + ": a list with neither a '"
-                        + SOURCE_POLICY_PREFIX.trim() + "' line nor a '" + OLD_HEADER_PREFIX
-                        + "' line was not written by this tool, so --clean does not delete it");
+                notes.add(new StringBuilder().append("KEPT ").append(e.getKey())
+                        .append(": a list with neither a '").append(SOURCE_POLICY_PREFIX.trim())
+                        .append("' line nor a '").append(OLD_HEADER_PREFIX)
+                        .append("' line was not written by this tool, so --clean does not delete it").toString());
                 continue;
             }
             File meta = list.getParentFile();
@@ -1236,12 +1289,14 @@ public class ProxyPolicyGenerator {
                 meta.delete();
                 meta.getParentFile().delete();
                 if (src.policy == null) {
-                    notes.add((replaced != null && planned(replaced, e.getKey())
-                            ? "REPLACED" : "REMOVED") + " pre-provenance list " + e.getKey()
-                            + ": it carries the old '" + OLD_HEADER_PREFIX
-                            + "' line, so this tool wrote it");
+                    notes.add(new StringBuilder()
+                            .append(replaced != null && planned(replaced, e.getKey())
+                            ? "REPLACED" : "REMOVED")
+                            .append(" pre-provenance list ").append(e.getKey()).append(": it carries the old '")
+                            .append(OLD_HEADER_PREFIX).append("' line, so this tool wrote it").toString());
                 } else if (replaced == null || !planned(replaced, e.getKey())) {
-                    notes.add("REMOVED " + e.getKey() + ": a list from " + src.policy + " (--clean)");
+                    notes.add(new StringBuilder().append("REMOVED ").append(e.getKey()).append(": a list from ")
+                            .append(src.policy).append(" (--clean)").toString());
                 }
             }
         }
@@ -1338,8 +1393,9 @@ public class ProxyPolicyGenerator {
         }
         for (ListPlan plan : plans) {
             if (targets.contains(plan.file.getCanonicalPath())) {
-                throw new GenerationException(plan.file + " is a checked-in list under "
-                        + checkedInDir + "; --out must not point into the lists being compared");
+                throw new GenerationException(new StringBuilder().append(plan.file)
+                        .append(" is a checked-in list under ").append(checkedInDir)
+                        .append("; --out must not point into the lists being compared").toString());
             }
         }
 
@@ -1402,7 +1458,8 @@ public class ProxyPolicyGenerator {
             if (d.added.remove(k) != null) {
                 d.common++;
             } else {
-                d.removed.put(k, k.startsWith("!") ? t + "   [does not parse]" : t);
+                d.removed.put(k, k.startsWith("!") ? new StringBuilder().append(t).append("   [does not parse]")
+                        .toString() : t);
             }
         }
         return d;
@@ -1438,12 +1495,14 @@ public class ProxyPolicyGenerator {
                     ProxyPolicyGenerator.class.getClassLoader());
             if (p instanceof UnresolvedPermission) {
                 UnresolvedPermission u = (UnresolvedPermission) p;
-                return u.getUnresolvedType() + "|" + nz(u.getUnresolvedName())
-                        + "|" + nz(u.getUnresolvedActions());
+                return new StringBuilder().append(u.getUnresolvedType()).append("|")
+                        .append(nz(u.getUnresolvedName())).append("|").append(nz(u.getUnresolvedActions()))
+                        .toString();
             }
-            return p.getClass().getName() + "|" + nz(p.getName()) + "|" + nz(p.getActions());
+            return new StringBuilder().append(p.getClass().getName()).append("|").append(nz(p.getName()))
+                    .append("|").append(nz(p.getActions())).toString();
         } catch (RuntimeException e) {
-            return "!" + entry;
+            return new StringBuilder().append("!").append(entry).toString();
         }
     }
 
@@ -1504,7 +1563,7 @@ public class ProxyPolicyGenerator {
         if (cb == null) {
             // Digest-only proxy: use a sanitised digest fragment.
             String d = grp.template.digest;
-            return "digest-" + sanitize(d == null ? "unknown" : d);
+            return new StringBuilder().append("digest-").append(sanitize(d == null ? "unknown" : d)).toString();
         }
         String s = cb;
         // strip httpmd / query / fragment params
@@ -1544,16 +1603,17 @@ public class ProxyPolicyGenerator {
 
     /** Identity key grouping grant blocks that target the same proxy. */
     private static String scopeKey(GrantBlock g) {
-        return (g.signedBy == null ? "" : g.signedBy) + " "
-                + (g.codebase == null ? "" : g.codebase) + " "
-                + (g.digest == null ? "" : g.digest) + " "
-                + principalKey(g.principals);
+        return new StringBuilder().append(g.signedBy == null ? "" : g.signedBy).append(" ")
+                .append(g.codebase == null ? "" : g.codebase).append(" ")
+                .append(g.digest == null ? "" : g.digest).append(" ").append(principalKey(g.principals))
+                .toString();
     }
 
     private static String principalKey(List<String[]> pals) {
         TreeSet<String> set = new TreeSet<String>();
         for (String[] p : pals) {
-            set.add((p[0] == null ? "" : p[0]) + " " + (p[1] == null ? "" : p[1]));
+            set.add(new StringBuilder().append(p[0] == null ? "" : p[0]).append(" ")
+                    .append(p[1] == null ? "" : p[1]).toString());
         }
         return set.toString();
     }
@@ -1644,7 +1704,7 @@ public class ProxyPolicyGenerator {
         for (Map.Entry<String, String> e : pathReplacements.entrySet()) {
             String value = e.getKey();
             if (value == null || value.isEmpty()) continue;
-            String token = "${" + e.getValue() + "}";
+            String token = new StringBuilder().append("${").append(e.getValue()).append("}").toString();
             String forward = value.replace('\\', '/');
             if (result.contains(value)) result = result.replace(value, token);
             if (!forward.equals(value) && result.contains(forward)) {
@@ -1913,9 +1973,11 @@ public class ProxyPolicyGenerator {
         try {
             return Files.readAllLines(f.toPath(), UTF8);
         } catch (java.nio.charset.CharacterCodingException e) {
-            throw new GenerationException(escaped(f.toString()) + " is not valid UTF-8 ("
-                    + e.getClass().getSimpleName() + "): it holds a byte that is not UTF-8, so no"
-                    + " reader here can judge it; rewrite it as UTF-8");
+            throw new GenerationException(new StringBuilder().append(escaped(f.toString()))
+                    .append(" is not valid UTF-8 (").append(e.getClass().getSimpleName())
+                    .append("): it holds a byte that is not UTF-8, so no"
+                    + " reader here can judge it; rewrite it as UTF-8")
+                    .toString());
         }
     }
 
@@ -1989,8 +2051,8 @@ public class ProxyPolicyGenerator {
 
         /** Identity used to de-duplicate permissions within a proxy group. */
         String key() {
-            return type + " " + (name == null ? "" : name)
-                    + " " + (actions == null ? "" : actions);
+            return new StringBuilder().append(type).append(" ").append(name == null ? "" : name).append(" ")
+                    .append(actions == null ? "" : actions).toString();
         }
     }
 
@@ -2060,10 +2122,12 @@ public class ProxyPolicyGenerator {
 
         void addNotes(List<String> notes) {
             for (Map.Entry<String, String> e : dropped.entrySet()) {
-                notes.add("DROPPED " + artefact + ": " + e.getKey() + " -- " + e.getValue());
+                notes.add(new StringBuilder().append("DROPPED ").append(artefact).append(": ")
+                        .append(e.getKey()).append(" -- ").append(e.getValue()).toString());
             }
             for (Map.Entry<String, String> e : held.entrySet()) {
-                notes.add("HELD " + artefact + ": " + e.getKey() + " -- " + e.getValue());
+                notes.add(new StringBuilder().append("HELD ").append(artefact).append(": ").append(e.getKey())
+                        .append(" -- ").append(e.getValue()).toString());
             }
         }
     }
@@ -2144,14 +2208,14 @@ public class ProxyPolicyGenerator {
 
         String describe() {
             if (proxyCount == 0) {
-                return "ProxyPolicyGenerator: " + policyFile.getName()
-                        + " -> no proxy-targeted grants.";
+                return new StringBuilder().append("ProxyPolicyGenerator: ").append(policyFile.getName())
+                        .append(" -> no proxy-targeted grants.").toString();
             }
-            return "ProxyPolicyGenerator: " + policyFile.getName() + " -> "
-                    + proxyCount + " proxy codebase(s); ceiling="
-                    + ceilingFile.getName() + ", manifests=" + permissionListFiles.size()
-                    + ", dropped=" + droppedCount + ", held=" + heldCount
-                    + ", no-list=" + noListCount;
+            return new StringBuilder().append("ProxyPolicyGenerator: ").append(policyFile.getName())
+                    .append(" -> ").append(proxyCount).append(" proxy codebase(s); ceiling=")
+                    .append(ceilingFile.getName()).append(", manifests=").append(permissionListFiles.size())
+                    .append(", dropped=").append(droppedCount).append(", held=").append(heldCount)
+                    .append(", no-list=").append(noListCount).toString();
         }
     }
 }
