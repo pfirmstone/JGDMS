@@ -30,6 +30,7 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -778,6 +779,69 @@ public class FilterEntitlementLiveTest {
     @Test
     public void searchesUnderAnotherTransaction() throws Exception {
         searching(true);
+    }
+
+    // ---- a batch write ----------------------------------------------------------
+
+    /**
+     * JavaSpace05's batch write builds its entries' transitions in its own code, apart
+     * from the single write, and every standing and waiting gate trusts the transaction
+     * named there.
+     */
+    @Test
+    public void batchWriteUnderTq() throws Exception {
+        final Inbox availability = new Inbox();
+        final Inbox notify = new Inbox();
+        long numbered = register(false, null, availability).getSequenceNumber() - 1;
+        long notified = register(true, null, notify).getSequenceNumber();
+
+        mark();
+        writeBatch(null, "cold-public", "hot-public");
+        barrier();
+        expect(availability, false, "hot-public", ++numbered);
+        expect(notify, true, "hot-public", ++notified);
+        assertEvaluations("both public entries, both registrations", 4);
+        remove("hot-public");
+
+        mark();
+        final Query waiting = new Query(Op.READ, null).awaitWaiting();
+        assertEvaluations("the search filtered only the public entry", 1);
+
+        mark();
+        final Transaction tq = transaction();
+        writeBatch(tq, "hot-first", "hot-second");
+        barrier();
+        assertEvaluations("INV-1: the filter ran on a batch private to Tq", 0);
+        waiting.assertStillWaiting("Tq is open");
+
+        tq.commit(WAIT_MILLIS);
+        final String answer = waiting.answer();
+        assertTrue(answer, "hot-first".equals(answer) || "hot-second".equals(answer));
+        barrier();
+        /* The two events may arrive in either order. */
+        final Set<String> delivered = new HashSet<String>();
+        final Set<Long> availabilityNumbers = new HashSet<Long>();
+        final Set<Long> notifyNumbers = new HashSet<Long>();
+        for (int i = 0; i < 2; i++) {
+            final RemoteEvent event = next(availability);
+            availabilityNumbers.add(event.getSequenceNumber());
+            delivered.add(nameIn(event));
+            notifyNumbers.add(next(notify).getSequenceNumber());
+        }
+        assertEquals(new HashSet<String>(Arrays.asList("hot-first", "hot-second")), delivered);
+        assertEquals(new HashSet<Long>(Arrays.asList(numbered + 1, numbered + 2)),
+                availabilityNumbers);
+        assertEquals(new HashSet<Long>(Arrays.asList(notified + 1, notified + 2)),
+                notifyNumbers);
+        assertEvaluations("two entries for each registration, and one for the read", 5);
+    }
+
+    private void writeBatch(Transaction txn, String... names) throws Exception {
+        final List<Entry> items = new ArrayList<Entry>();
+        for (String name : names) {
+            items.add(new Item(name));
+        }
+        space.write(items, txn, Collections.nCopies(names.length, Long.valueOf(LEASE)));
     }
 
     // ---- the writer's own view --------------------------------------------------
