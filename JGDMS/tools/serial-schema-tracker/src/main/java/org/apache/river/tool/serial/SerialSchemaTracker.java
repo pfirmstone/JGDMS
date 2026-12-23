@@ -26,8 +26,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -80,10 +82,21 @@ import org.objectweb.asm.Type;
  * {@code generate} mode) after a full build, and commit it together with the
  * change and its migration rationale.
  *
+ * <p><b>Undeclared reads &mdash; GATE.</b> {@code GetArg} resolves a field name in the
+ * serial namespace of the class whose code calls {@code get} or {@code defaulted}. A
+ * class that reads a name its own {@code serialForm()} does not declare, a superclass
+ * field for instance, therefore receives the default ({@code null}, {@code 0}) on every
+ * decode: its invariant check then refuses every object, or passes without seeing the
+ * value. Every such read in an {@code @AtomicSerial} class fails the gate. Not seen:
+ * reads made by a class that is not itself {@code @AtomicSerial} (a helper handed the
+ * {@code GetArg} resolves to its caller), and names that are not compile time constants,
+ * which are listed as {@code ?} lines and do not fail.
+ *
  * <p>Usage:
  * <pre>
  *   generate --golden &lt;file&gt; --scan &lt;classesDir&gt; [--scan &lt;dir&gt;]...
  *   check    --golden &lt;file&gt; --scan &lt;classesDir&gt; [--scan &lt;dir&gt;]... [--fail-on-change]
+ *            [--allow-reads &lt;file&gt;]
  * </pre>
  * Run with the scanned classes <i>and</i> {@code reggie-dl} (plus their
  * dependencies) on the classpath; the Entry hash is computed reflectively.
@@ -92,6 +105,7 @@ public final class SerialSchemaTracker {
 
     private static final String SERIAL_ENTRY  = "Lnet/jini/core/entry/SerialEntry;";
     private static final String ATOMIC_SERIAL = "Lorg/apache/river/api/io/AtomicSerial;";
+    private static final String GET_ARG       = "org/apache/river/api/io/AtomicSerial$GetArg";
 
     enum Kind { ENTRY, ATOMIC }
 
@@ -102,6 +116,10 @@ public final class SerialSchemaTracker {
         long hash;
         boolean hasHash;
         String note = "";
+        /** {@code method: name} for each read of a name this class does not declare. */
+        final List<String> undeclaredReads = new ArrayList<String>();
+        /** Methods holding a read whose name is not a compile time constant. */
+        final List<String> unresolvedReads = new ArrayList<String>();
         Schema(String fqcn) { this.fqcn = fqcn; }
     }
 
@@ -110,6 +128,10 @@ public final class SerialSchemaTracker {
     static final class Scan extends ClassVisitor {
         boolean isEntry, isAtomic;
         final List<String> fields = new ArrayList<String>();
+        /** Every string constant in {@code serialForm()}: the names this class declares. */
+        final Set<String> formNames = new LinkedHashSet<String>();
+        /** {method, name} for each {@code GetArg} read; a {@code null} name is not constant. */
+        final List<String[]> reads = new ArrayList<String[]>();
         Scan() { super(Opcodes.ASM9); }
         @Override public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
             if (SERIAL_ENTRY.equals(desc))       isEntry = true;
@@ -120,16 +142,85 @@ public final class SerialSchemaTracker {
                                                    String sig, String[] ex) {
             boolean ef = "entryForm".equals(name)  && desc.endsWith("Lnet/jini/core/entry/EntryWireField;");
             boolean sf = "serialForm".equals(name) && desc.contains("SerialForm;");
-            return (ef || sf) ? new FormReader(fields) : null;
+            if (ef) return new FormReader(fields, null);
+            if (sf) return new FormReader(fields, formNames);
+            return new ReadCollector(name, reads);
+        }
+
+        /** Adds the reads of names absent from {@code serialForm()} to {@code schema}. */
+        void reportReads(Schema schema) {
+            for (String[] read : reads) {
+                if (read[1] == null) {
+                    schema.unresolvedReads.add(read[0]);
+                } else if (!formNames.contains(read[1])) {
+                    schema.undeclaredReads.add(new StringBuilder(read[0]).append(": ")
+                            .append(read[1]).toString());
+                }
+            }
+        }
+    }
+
+    /**
+     * Records the field names a method passes to {@code GetArg}. A constant name is the
+     * {@code LDC} that directly follows the load of the {@code GetArg} reference; for
+     * {@code validateInvariants} it is each string stored into the names array.
+     */
+    static final class ReadCollector extends MethodVisitor {
+        private final String method;
+        private final List<String[]> out;
+        private final List<String> arrayNames = new ArrayList<String>();
+        private boolean afterLoad, inElement;
+        private String pending;
+
+        ReadCollector(String method, List<String[]> out) {
+            super(Opcodes.ASM9);
+            this.method = method;
+            this.out = out;
+        }
+
+        private void other() { afterLoad = false; inElement = false; }
+
+        @Override public void visitVarInsn(int op, int var) {
+            other();
+            afterLoad = op == Opcodes.ALOAD;
+        }
+        @Override public void visitInsn(int op) {
+            boolean constantIndex = op >= Opcodes.ICONST_0 && op <= Opcodes.ICONST_5;
+            afterLoad = false;
+            inElement = op == Opcodes.DUP || (inElement && constantIndex);
+        }
+        @Override public void visitIntInsn(int op, int operand) { afterLoad = false; }
+        @Override public void visitFieldInsn(int op, String owner, String name, String desc) { other(); }
+        @Override public void visitTypeInsn(int op, String type) { other(); }
+        @Override public void visitLdcInsn(Object cst) {
+            if (cst instanceof String) {
+                if (afterLoad) pending = (String) cst;
+                if (inElement) arrayNames.add((String) cst);
+            }
+            other();
+        }
+        @Override public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
+            other();
+            if (!GET_ARG.equals(owner)) return;
+            if ("validateInvariants".equals(name)) {
+                for (String field : arrayNames) out.add(new String[]{method, field});
+                arrayNames.clear();
+            } else if (("get".equals(name) || "defaulted".equals(name))
+                    && desc.startsWith("(Ljava/lang/String;")) {
+                out.add(new String[]{method, pending});
+                pending = null;
+            }
         }
     }
 
     /** Captures (name,type) pairs from {@code new EntryWireField(..)/new SerialForm(..)}. */
     static final class FormReader extends MethodVisitor {
         final List<String> out;
+        final Set<String> names;
         String pendName, pendType;
-        FormReader(List<String> out) { super(Opcodes.ASM9); this.out = out; }
+        FormReader(List<String> out, Set<String> names) { super(Opcodes.ASM9); this.out = out; this.names = names; }
         @Override public void visitLdcInsn(Object cst) {
+            if (names != null && cst instanceof String) names.add((String) cst);
             if (cst instanceof String)      pendName = (String) cst;
             else if (cst instanceof Type)   pendType = typeName((Type) cst);
         }
@@ -283,6 +374,7 @@ public final class SerialSchemaTracker {
                 Schema sch = new Schema(cr.getClassName().replace('/', '.'));
                 sch.kind = s.isEntry ? Kind.ENTRY : Kind.ATOMIC;
                 sch.fields.addAll(s.fields);
+                if (s.isAtomic) s.reportReads(sch);
                 out.put(sch.fqcn, sch);
             }
         }
@@ -338,26 +430,69 @@ public final class SerialSchemaTracker {
         return t.length >= 3 ? t[2] : "?";
     }
 
+    /**
+     * Prints every undeclared and every unresolved read.
+     *
+     * @param allowed accepted reads, each {@code class.method: name}
+     * @return the number of undeclared reads that are not accepted
+     */
+    static int printReads(Map<String, Schema> m, Set<String> allowed) {
+        int undeclared = 0;
+        for (Schema s : m.values()) {
+            for (String read : s.undeclaredReads) {
+                String site = new StringBuilder(s.fqcn).append('.').append(read).toString();
+                if (allowed.contains(site)) {
+                    System.out.println(new StringBuilder("  = ALLOWED   ").append(site).toString());
+                    continue;
+                }
+                System.out.println(new StringBuilder("  ! UNDECLARED ").append(site)
+                        .append("  *** BROKEN (not in this class's serialForm(): always reads as absent)")
+                        .toString());
+                undeclared++;
+            }
+            for (String method : s.unresolvedReads) {
+                System.out.println(new StringBuilder("  ? READNAME   ").append(s.fqcn).append('.').append(method)
+                        .append("  (name is not a constant: not checked)").toString());
+            }
+        }
+        return undeclared;
+    }
+
+    /** The accepted reads: one per line, {@code #} starting a comment. */
+    static Set<String> readAllowed(Path f) throws IOException {
+        Set<String> out = new LinkedHashSet<String>();
+        for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+            int comment = line.indexOf('#');
+            String site = (comment < 0 ? line : line.substring(0, comment)).trim();
+            if (!site.isEmpty()) out.add(site);
+        }
+        return out;
+    }
+
     public static void main(String[] args) throws Exception {
         String mode = args.length > 0 ? args[0] : "";
         Path golden = null;
         List<Path> scan = new ArrayList<Path>();
         boolean failOnChange = false;
+        Set<String> allowedReads = new LinkedHashSet<String>();
         for (int i = 1; i < args.length; i++) {
             switch (args[i]) {
                 case "--golden":        golden = Paths.get(args[++i]); break;
                 case "--scan":          scan.add(Paths.get(args[++i])); break;
                 case "--fail-on-change": failOnChange = true; break;
+                case "--allow-reads":    allowedReads.addAll(readAllowed(Paths.get(args[++i]))); break;
                 default: System.err.println("unknown arg: " + args[i]); System.exit(2);
             }
         }
         if (golden == null || scan.isEmpty() || (!"generate".equals(mode) && !"check".equals(mode))) {
-            System.err.println("usage: (generate|check) --golden <file> --scan <dir> [--scan <dir>]... [--fail-on-change]");
+            System.err.println("usage: (generate|check) --golden <file> --scan <dir> [--scan <dir>]..."
+                    + " [--fail-on-change] [--allow-reads <file>]");
             System.exit(2);
         }
 
         Map<String, Schema> cur = scan(scan);
         resolveHashes(cur);
+        int undeclared = printReads(cur, allowedReads);
 
         if ("generate".equals(mode)) {
             writeGolden(golden, cur);
@@ -373,7 +508,7 @@ public final class SerialSchemaTracker {
         all.addAll(old.keySet());
         for (String k : cur.keySet()) all.add(k);
 
-        int gateFailures = 0, infoChanges = 0;
+        int gateFailures = undeclared, infoChanges = 0;
         for (String fqcn : all) {
             String o = old.get(fqcn);
             Schema c = cur.get(fqcn);
@@ -435,11 +570,13 @@ public final class SerialSchemaTracker {
             System.out.println("  ? NOHASH  " + s.fqcn + "  " + s.note);
 
         System.out.println();
-        System.out.println("Summary: " + gateFailures + " breaking (gate), " + infoChanges + " informative schema change(s).");
+        System.out.println(new StringBuilder("Summary: ").append(gateFailures).append(" breaking (gate), ")
+                .append(infoChanges).append(" informative schema change(s).").toString());
         if (gateFailures > 0 && failOnChange) {
             System.out.println("GATE: FAIL");
-            System.out.println("If a breaking change above is intentional, regenerate the golden from a FULL build");
+            System.out.println("If a breaking schema change above is intentional, regenerate the golden from a FULL build");
             System.out.println("(check-serial-schema.sh --regenerate) and commit it with the migration rationale.");
+            System.out.println("An UNDECLARED read is a defect: read the field in the class that declares it.");
             System.exit(1);
         }
         System.out.println("GATE: PASS");

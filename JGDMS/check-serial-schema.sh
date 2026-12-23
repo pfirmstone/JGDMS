@@ -23,6 +23,11 @@
 #       REORDER -> informative (fields are read by name)
 #     Whole-class disappearance stays informative (indistinguishable from a
 #     module that was not built in this reactor run).
+#   - Undeclared reads (GATE): an @AtomicSerial class that reads, through GetArg,
+#     a name its own serialForm() does not declare always gets the default. A
+#     subclass reading a superclass field is the usual case, and its invariant
+#     check then refuses every object -> FAIL. Accepted sites are listed in
+#     serial-read-allowlist.txt.
 #
 # Run AFTER a full build: needs every module's target/classes plus reggie-dl,
 # ASM and reggie's deps on the classpath.
@@ -33,7 +38,7 @@
 #     ./check-serial-schema.sh --regenerate
 #
 # Exit 0 = clean (or not built); exit 1 = breaking @SerialEntry hash change,
-# or @AtomicSerial serialForm() field RETYPE/REMOVE.
+# @AtomicSerial serialForm() field RETYPE/REMOVE, or an undeclared read.
 
 set -u
 MODE="check"; MODE_ARGS="--fail-on-change"
@@ -66,4 +71,4 @@ for j in $(find "$ROOT/dist/target" -path '*/lib/*.jar' 2>/dev/null); do CP="$CP
 for j in $(find "$HOME/.m2/repository/org/ow2/asm/asm" -maxdepth 2 -name 'asm-[0-9]*.jar' ! -name '*-sources*' ! -name '*-javadoc*' 2>/dev/null | sort -V | tail -1); do CP="$CP:$j"; done
 
 exec "$JAVA" -cp "$CP" org.apache.river.tool.serial.SerialSchemaTracker \
-     "$MODE" --golden "$GOLDEN" $SCAN $MODE_ARGS
+     "$MODE" --golden "$GOLDEN" --allow-reads "$ROOT/serial-read-allowlist.txt" $SCAN $MODE_ARGS

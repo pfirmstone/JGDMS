@@ -1,0 +1,18 @@
+# Reads of a name the reading class's serialForm() does not declare, accepted by the
+# serial-schema gate (check-serial-schema.sh). One site per line: class.method: name
+#
+# Such a read always yields the default. Add a site only when that is what is wanted, or to
+# carry a defect that is booked elsewhere. A subclass reading a superclass field is neither:
+# read it in the superclass.
+
+# Deliberate: a field of an earlier serial form, read for its type check and default.
+net.jini.core.event.RemoteEvent.check: handback
+net.jini.core.event.RemoteEvent.<init>: handback
+
+# Open defects (found 2026-12-23, not fixed here).
+# Misspelt "location": ActivationGroupDescImpl loses its location when decoded.
+net.jini.activation.ActivationGroupDescImpl.<init>: lcoation
+# "source" is not written: DiscoveryEvent(GetArg) passes null to super.
+net.jini.discovery.DiscoveryEvent.<init>: source
+# "perm" is not written: a decoded AccessControlException has no permission.
+org.apache.river.api.io.ThrowableSerializer.check: perm
