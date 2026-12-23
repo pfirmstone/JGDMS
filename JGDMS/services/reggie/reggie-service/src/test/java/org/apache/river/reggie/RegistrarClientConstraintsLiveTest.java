@@ -21,6 +21,7 @@ import au.net.zeus.jgdms.discovery.ServiceDiscoveryManagerImpl;
 import java.io.IOException;
 import java.io.Serializable;
 import java.net.NetworkInterface;
+import java.rmi.RemoteException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -28,6 +29,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import net.jini.config.AbstractConfiguration;
 import net.jini.config.Configuration;
 import net.jini.config.ConfigurationException;
@@ -61,15 +66,17 @@ import net.jini.jeri.tcp.TcpServerEndpoint;
 import net.jini.lookup.LookupCache;
 import net.jini.lookup.SafeServiceRegistrar;
 import net.jini.security.BasicProxyPreparer;
+import net.jini.security.ProxyPreparer;
 import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
+import org.apache.river.reggie.proxy.ConstrainableEventLease;
 import org.apache.river.reggie.proxy.Registrar;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -78,10 +85,19 @@ import static org.junit.Assert.fail;
  * registrar's stub records the constraints every outgoing request is made
  * under, which is what the transport is asked to satisfy.
  *
- * <p>Most tests export the registrar with the atomic JOSS invocation layer:
- * the DER layer cannot yet return the {@code Object[]} that {@code lookUp}
- * answers with. The reply to {@code notiFy} is not asserted: the event lease it
- * carries does not yet decode. Both are apart from what a call goes out under.
+ * <p>Two defects, both apart from what a call goes out under, are worked around
+ * here (as of 2026-12-23, on the code this branch starts from):
+ * <ul>
+ *   <li>D1: the DER invocation layer cannot return the {@code Object[]} that
+ *       {@code lookUp} answers with, so most tests export the registrar with
+ *       the atomic JOSS layer.</li>
+ *   <li>D2: the event lease in the reply to {@code notiFy} does not decode
+ *       ({@code NullPointerException} in
+ *       {@code ConstrainableEventLease.verifyConsistentConstraints}), so
+ *       {@code send} passes over that one failure and no other. Trunk fixes it
+ *       in merge a9e71df38 (branch fix/constrainable-proxy-decode-2026-12-23);
+ *       once that is in, the exception to the rule can go.</li>
+ * </ul>
  */
 public class RegistrarClientConstraintsLiveTest {
 
@@ -219,19 +235,19 @@ public class RegistrarClientConstraintsLiveTest {
     }
 
     /**
-     * Sends notiFy. The caller asserts what the request went out under, so a
-     * reply that fails to decode is passed over; a refusal of the constraints
-     * still fails the test.
+     * Sends notiFy. Any failure fails the test except D2, the reply's event
+     * lease not decoding: the caller asserts what the request went out under.
      */
     private static void send(SafeServiceRegistrar registrar) throws Exception {
         try {
             notiFy(registrar);
-        } catch (Exception e) {
-            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                if (cause instanceof UnsupportedConstraintException) {
-                    throw e;
+        } catch (NullPointerException e) {
+            for (StackTraceElement frame : e.getStackTrace()) {
+                if (ConstrainableEventLease.class.getName().equals(frame.getClassName())) {
+                    return;
                 }
             }
+            throw e;
         }
     }
 
@@ -305,7 +321,7 @@ public class RegistrarClientConstraintsLiveTest {
     /** Hands one registrar to its listeners and notes what is discarded. */
     private static final class OneRegistrar implements DiscoveryManagement {
         final List<ServiceRegistrar> discarded = new CopyOnWriteArrayList<ServiceRegistrar>();
-        private final ServiceRegistrar registrar;
+        final ServiceRegistrar registrar;
 
         OneRegistrar(Object registrar) {
             this.registrar = (ServiceRegistrar) registrar;
@@ -337,8 +353,13 @@ public class RegistrarClientConstraintsLiveTest {
 
     private static ServiceDiscoveryManagerImpl discoveryManager(DiscoveryManagement discovery,
             MethodConstraints constraints) throws Exception {
+        return discoveryManager(discovery, new BasicProxyPreparer(false, constraints, null));
+    }
+
+    private static ServiceDiscoveryManagerImpl discoveryManager(DiscoveryManagement discovery,
+            ProxyPreparer registrarPreparer) throws Exception {
         Map<String, Object> entries = new HashMap<String, Object>();
-        entries.put("registrarPreparer", new BasicProxyPreparer(false, constraints, null));
+        entries.put("registrarPreparer", registrarPreparer);
         return new ServiceDiscoveryManagerImpl(discovery, null,
                 configuration("net.jini.lookup.ServiceDiscoveryManager", entries));
     }
@@ -378,10 +399,98 @@ public class RegistrarClientConstraintsLiveTest {
         ServiceDiscoveryManagerImpl sdm =
                 discoveryManager(discovery, constraints(secret, secret));
         try {
-            assertNull(sdm.lookup(ANY, null));
-            assertTrue(discovery.discarded.toString(), !discovery.discarded.isEmpty());
+            SENT.clear();
+            sdm.lookup(ANY, null);
+            assertEquals(Collections.singletonList(discovery.registrar),
+                    discovery.discarded);
+            // One attempt, under the client's constraint: no weaker retry.
+            assertEquals(Collections.singletonList(secret), SENT);
+            // Refused again, warned about once.
+            sdm.lookup(ANY, null);
+            assertEquals(2, discovery.discarded.size());
+            assertOneWarning();
         } finally {
             sdm.terminate();
         }
+    }
+
+    @Test
+    public void aLookupCacheWarnsOfARefusedRegistrar() throws Exception {
+        InvocationConstraints secret = require(Confidentiality.YES);
+        OneRegistrar discovery = new OneRegistrar(startReggie(false));
+        ServiceDiscoveryManagerImpl sdm =
+                discoveryManager(discovery, constraints(secret, secret));
+        try {
+            LookupCache cache = sdm.createLookupCache(NONE, null, null);
+            assertOneWarning();
+            cache.terminate();
+        } finally {
+            sdm.terminate();
+        }
+    }
+
+    @Test
+    public void onlyARefusalForConstraintsIsWarnedOf() throws Exception {
+        final Object proxy = startReggie(false);
+        RemoteException unrelated = new RemoteException("unrelated");
+        discoveryManager(new OneRegistrar(proxy), refusing(unrelated)).terminate();
+        discoveryManager(new OneRegistrar(proxy), refusing(new RemoteException("refused",
+                new UnsupportedConstraintException("cannot meet")))).terminate();
+        assertOneWarning();
+        assertTrue(WARNINGS.get(0).getThrown().toString(),
+                WARNINGS.get(0).getThrown().getCause() instanceof UnsupportedConstraintException);
+    }
+
+    private static ProxyPreparer refusing(final RemoteException e) {
+        return new ProxyPreparer() {
+            @Override
+            public Object prepareProxy(Object proxy) throws RemoteException {
+                throw e;
+            }
+        };
+    }
+
+    /** Waits for the warning, which is logged on another thread, and for no second. */
+    private static void assertOneWarning() throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 30000L;
+        while (WARNINGS.isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20L);
+        }
+        Thread.sleep(500L);
+        assertEquals(WARNINGS.toString(), 1, WARNINGS.size());
+    }
+
+    private static final List<LogRecord> WARNINGS = new CopyOnWriteArrayList<LogRecord>();
+
+    /** Held here so that the logger keeps its handler. */
+    private static final Logger SDM_LOGGER =
+            Logger.getLogger("net.jini.lookup.ServiceDiscoveryManager");
+
+    private final Handler warnings = new Handler() {
+        @Override
+        public void publish(LogRecord record) {
+            if (record.getLevel() == Level.WARNING) {
+                WARNINGS.add(record);
+            }
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
+    @Before
+    public void listenForWarnings() {
+        WARNINGS.clear();
+        SDM_LOGGER.addHandler(warnings);
+    }
+
+    @After
+    public void stopListening() {
+        SDM_LOGGER.removeHandler(warnings);
     }
 }
