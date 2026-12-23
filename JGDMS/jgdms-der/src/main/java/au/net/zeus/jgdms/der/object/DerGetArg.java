@@ -364,7 +364,7 @@ public final class DerGetArg extends AtomicSerial.GetArg {
         }
         // Any-resolved field (STD-006 memo §2.1/§3/§4 -- a serial field declared exactly
         // Object.class, e.g. RemoteEvent.source): decode lazily. The store holds the raw
-        // AnyElement TLV bytes; AnyCodec.decode does the actual decode here in der.object
+        // AnyValue TLV bytes; AnyCodec.decode does the actual decode here in der.object
         // (mirroring the nested-@AtomicSerial arm above) so that der.getarg stays cycle-free.
         if (store.isAny(name)) {
             try {

@@ -54,6 +54,11 @@ import net.jini.io.context.DeserializationCompletion;
  * collection.
  *
  * <pre>
+ *   AnyValue ::= CHOICE {          -- what stands at every position whose wire type is any
+ *       nullValue  NULL,
+ *       element    AnyElement
+ *   }
+ *
  *   AnyElement ::= CHOICE {
  *       scalarBoolean        [0]  IMPLICIT BOOLEAN,
  *       scalarByte           [1]  IMPLICIT INTEGER,
@@ -86,14 +91,18 @@ import net.jini.io.context.DeserializationCompletion;
  *       {@code IMPLICIT} tag would overwrite that load-bearing outer tag (X.680 §31.2.7 forbids
  *       {@code IMPLICIT}-tagging a type whose outer tag carries meaning). {@code atomicSerialObject}
  *       is {@code EXPLICIT} for the same reason: the inner record may be a {@code SEQUENCE}, a
- *       {@code [8]} proxy record, or DER {@code NULL}, so its inner tag is load-bearing and must be
- *       preserved for {@link ObjectCodec#decodeNested} to dispatch.</li>
+ *       {@code [8]} proxy record or a {@code [7]} enum leaf, so its inner tag is load-bearing and must
+ *       be preserved for {@link ObjectCodec#decodeNested} to dispatch. It is never DER {@code NULL}:
+ *       {@link #decode} refuses that (STD-006 §3.12), and a stateless record is a {@code SEQUENCE}
+ *       too.</li>
  * </ul>
  *
- * <h3>Null elements</h3>
- * <p>A {@code null} collection element is carried verbatim as DER {@code NULL} ({@code 05 00}) — the
- * same null sentinel the rest of the codec uses. {@code NULL} is not a registry category; it is the
- * absence of a value, permitted wherever a nullable element travels.
+ * <h3>Null values</h3>
+ * <p>A {@code null} at an {@code any} position is the {@code nullValue} alternative of
+ * {@code AnyValue}, DER {@code NULL} ({@code 05 00}) — the same null sentinel the rest of the codec
+ * uses. {@code NULL} is not an alternative of {@code AnyElement} and not a registry category; it is
+ * the absence of a value. {@code AnyValue} is untagged, so it adds no octets, and its tags are
+ * distinct: {@code NULL} is universal, every {@code AnyElement} tag is context class.
  *
  * <h2>The four SECURITY FENCES (memo §4.3 — NORMATIVE, each conformance-tested)</h2>
  * <ol type="a">
@@ -193,14 +202,14 @@ final class AnyCodec {
     // =========================================================================
 
     /**
-     * Encodes one collection element as an {@code AnyElement} (memo §4.1). The value's runtime
+     * Encodes one collection element as an {@code AnyValue} (memo §4.1). The value's runtime
      * category selects the context tag deterministically (fence (d)); the category tag is the sole
      * discriminator on the wire.
      *
      * @param value     the element value (may be {@code null})
      * @param fieldName diagnostics
      * @param depth     current nesting depth (threaded into object/collection recursion)
-     * @return the complete {@code AnyElement} TLV
+     * @return the complete {@code AnyValue} TLV: an {@code AnyElement}, or {@code 05 00} for null
      * @throws DerException if the value is not a closed-subset value (fence: the closed model
      *                      excludes arbitrary {@code Object} graphs and {@code Serializable})
      */
@@ -331,12 +340,13 @@ final class AnyCodec {
     // =========================================================================
 
     /**
-     * Decodes one {@code AnyElement} from {@code reader}, advancing the cursor past its complete
-     * TLV. Dispatches solely on the context tag (fence (c)/(d)); threads {@code depth} into every
+     * Decodes one {@code AnyValue} from {@code reader}, advancing the cursor past its complete
+     * TLV: {@code NULL} is null, anything else is an {@code AnyElement}, which dispatches solely on
+     * the context tag (fence (c)/(d)); threads {@code depth} into every
      * object/collection recursion (fence (a)); reconstructs {@code atomicSerialObject} through the
      * identical gated path as a typed element (fence (b)).
      *
-     * @param reader     positioned at the start of the {@code AnyElement} TLV
+     * @param reader     positioned at the start of the {@code AnyValue} TLV
      * @param depth      current nesting depth (for the {@link ObjectCodec#MAX_NESTING} guard)
      * @param decodeUnit the per-decode-unit completion sink, or {@code null}
      * @param resolution the endpoint resolution context
@@ -371,7 +381,7 @@ final class AnyCodec {
      * {@code Any} collection. It does not bound the collection arms: their elements are built at
      * {@code Object}, and a narrowly typed field's own typed read refuses the container afterwards.
      *
-     * @param reader             positioned at the start of the {@code AnyElement} TLV
+     * @param reader             positioned at the start of the {@code AnyValue} TLV
      * @param expectedSupertype  the receiving slot's declared type (never {@code null})
      * @param depth              current nesting depth (for the {@link ObjectCodec#MAX_NESTING} guard)
      * @param decodeUnit         the per-decode-unit completion sink, or {@code null}
@@ -424,6 +434,17 @@ final class AnyCodec {
                         .append("constructed (EXPLICIT), got primitive (fail-secure)").toString());
             }
             byte[] innerTlv = readExplicitInner(reader);
+            // Fence (d), one encoding per value: a null Any value is the bare DER NULL handled
+            // above and is never written inside this wrapper. decodeNested reads NULL as null, which
+            // is right for a typed nested field and wrong here: with both forms read, a set:any held
+            // null twice and a map:{any}{any} two null keys, each pair passing the strictly ascending
+            // check because the two encodings differ (measured 2026-12-23 at 0a752ddfd: the set
+            // 31 06 05 00 B4 02 05 00 decoded to [null, null]).
+            if (ObjectCodec.isAnyObjectArmNull(innerTlv[0])) {
+                throw new DerException(new StringBuilder("AnyCodec.decode: atomicSerialObject Any tag [20] must not ")
+                        .append("wrap NULL: a null Any value is the bare DER NULL (fail-secure, one encoding per value)")
+                        .toString());
+            }
             // Fence (a): EVERY Any->atomicSerialObject step counts as one nesting level and is
             // bounded, BEFORE recursing -- under Any the wire (not the schema) chooses to nest an
             // object, so an unbounded chain is a StackOverflow DoS.
@@ -607,9 +628,9 @@ final class AnyCodec {
             return false; // empty -> canonicalise:[30]->Set, ordered:[31]->List (F2, deterministic)
         }
         Tag first = body.peekTag();
-        // A map entry is an inner SEQUENCE{key,value} (0x30). A set/list element is an AnyElement,
-        // whose leading tag is a CONTEXT tag (or DER NULL). So a universal SEQUENCE first element
-        // means map; anything else (context tag, NULL) means set/list.
+        // A map entry is an inner SEQUENCE{key,value} (0x30). A set/list element is an AnyValue,
+        // whose leading tag is a CONTEXT tag (an AnyElement) or the universal NULL. So a universal
+        // SEQUENCE first element means map; anything else (context tag, NULL) means set/list.
         return Tag.SEQUENCE.equals(first);
     }
 }

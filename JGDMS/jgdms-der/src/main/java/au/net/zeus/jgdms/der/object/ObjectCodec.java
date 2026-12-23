@@ -347,7 +347,7 @@ public final class ObjectCodec {
             if (cause instanceof RuntimeException re) throw re;
             if (cause instanceof Error err) throw err;
             DerException de = new DerException(
-                    "Construction of " + clazz.getName() + " failed: " + cause);
+                    new StringBuilder("Construction of ").append(clazz.getName()).append(" failed: ").append(cause).toString());
             de.initCause(cause);
             throw de;
         } catch (IllegalAccessException | InstantiationException ex) {
@@ -424,8 +424,8 @@ public final class ObjectCodec {
         Objects.requireNonNull(chain, "chain");
         if (depth > MAX_NESTING) {
             throw new DerException(
-                    "ObjectCodec: nesting depth " + depth
-                    + " exceeds MAX_NESTING (" + MAX_NESTING + ")");
+                    new StringBuilder("ObjectCodec: nesting depth ").append(depth)
+                    .append(" exceeds MAX_NESTING (").append(MAX_NESTING).append(")").toString());
         }
 
         // chain.chain() is leaf-first; we need superclass-first (root-first) for wire order.
@@ -451,9 +451,9 @@ public final class ObjectCodec {
             Class<?> cls = hierarchy.get(schemaRecord.className());
             if (cls == null) {
                 throw new DerException(
-                        "ObjectCodec: schema class '" + schemaRecord.className()
-                        + "' is not in the runtime hierarchy of "
-                        + instance.getClass().getName());
+                        new StringBuilder("ObjectCodec: schema class '").append(schemaRecord.className())
+                        .append("' is not in the runtime hierarchy of ")
+                        .append(instance.getClass().getName()).toString());
             }
             encodeTo(instance, cls, schemaRecord, depth, enc);
         }
@@ -714,10 +714,10 @@ public final class ObjectCodec {
         // (see admissibleConstructClass). Fail closed BEFORE any (GetArg) ctor / check runs.
         if (!admissibleConstructClass(expectedSupertype, constructClass)) {
             throw new DerException(
-                    "ObjectCodec.decodeHierarchy: the chain's construct class '"
-                    + constructClassName + "' is not admissible into a slot declared '"
-                    + expectedSupertype.getName() + "' (not a subtype, not a @Serializer for it, "
-                    + "and not a Resolve serialization proxy) -- fail-closed before construction.");
+                    new StringBuilder("ObjectCodec.decodeHierarchy: the chain's construct class '")
+                    .append(constructClassName).append("' is not admissible into a slot declared '")
+                    .append(expectedSupertype.getName()).append("' (not a subtype, not a @Serializer for it, ")
+                    .append("and not a Resolve serialization proxy) -- fail-closed before construction.").toString());
         }
 
         // Reverse for superclass-first wire order
@@ -739,8 +739,8 @@ public final class ObjectCodec {
             storeMap.put(cls, store);
         }
         if (outerSeq.hasMore()) {
-            throw new DerException("ObjectCodec.decodeHierarchy: trailing bytes in outer SEQUENCE "
-                    + "(more SEQUENCEs than schema records)");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeHierarchy: trailing bytes in outer SEQUENCE ")
+                    .append("(more SEQUENCEs than schema records)").toString());
         }
 
         // S3.9 / S11.6 namespace-isolation fix: every @AtomicSerial class in the
@@ -791,7 +791,7 @@ public final class ObjectCodec {
             if (cause instanceof RuntimeException re) throw re;
             if (cause instanceof Error err) throw err;
             DerException de = new DerException(
-                    "Construction of " + constructClass.getName() + " failed: " + cause);
+                    new StringBuilder("Construction of ").append(constructClass.getName()).append(" failed: ").append(cause).toString());
             de.initCause(cause);
             throw de;
         } catch (IllegalAccessException | InstantiationException ex) {
@@ -877,9 +877,9 @@ public final class ObjectCodec {
             String wireType = fieldDef.wireType();
             if (!values.containsKey(wireName)) {
                 throw new DerException(
-                        "Class " + declaringClass.getName()
-                        + ".serialize(PutArg) did not put serial field '" + wireName
-                        + "' declared by serialForm(); serialize must put every serial field");
+                        new StringBuilder("Class ").append(declaringClass.getName())
+                        .append(".serialize(PutArg) did not put serial field '").append(wireName)
+                        .append("' declared by serialForm(); serialize must put every serial field").toString());
             }
             Object value = values.get(wireName);
             encodeValueTo(value, wireType, wireName, depth, enc);
@@ -912,7 +912,7 @@ public final class ObjectCodec {
                 throw de;
             } catch (IOException ex) {
                 DerException de = new DerException(
-                        "serialize(PutArg) of " + declaringClass.getName() + " failed: " + ex);
+                        new StringBuilder("serialize(PutArg) of ").append(declaringClass.getName()).append(" failed: ").append(ex).toString());
                 de.initCause(ex);
                 throw de;
             }
@@ -928,12 +928,12 @@ public final class ObjectCodec {
                 throw de;
             }
             DerException de = new DerException(
-                    "serialize(PutArg) of " + declaringClass.getName() + " failed: " + cause);
+                    new StringBuilder("serialize(PutArg) of ").append(declaringClass.getName()).append(" failed: ").append(cause).toString());
             de.initCause(cause);
             throw de;
         } catch (ReflectiveOperationException ex) {
             throw new DerException(
-                    "Unable to invoke serialize(PutArg) of " + declaringClass.getName(), ex);
+                    new StringBuilder("Unable to invoke serialize(PutArg) of ").append(declaringClass.getName()).toString(), ex);
         }
         return putArg.captured();
     }
@@ -1027,8 +1027,8 @@ public final class ObjectCodec {
         }
 
         if (outerSeq.hasMore()) {
-            throw new DerException("decodeToFieldMap: trailing bytes in outer SEQUENCE "
-                    + "(more SEQUENCEs than schema records)");
+            throw new DerException(new StringBuilder("decodeToFieldMap: trailing bytes in outer SEQUENCE ")
+                    .append("(more SEQUENCEs than schema records)").toString());
         }
 
         return result;
@@ -1087,9 +1087,9 @@ public final class ObjectCodec {
             for (AtomicSerialFieldDef f : rec.fields()) {
                 if (!classSeq.hasMore()) {
                     throw new DerException(
-                            "decodeToScalarFieldMapClassFree: class '" + rec.className()
-                            + "' payload SEQUENCE has fewer TLVs than its schema declares"
-                            + " (missing field '" + f.wireName() + "')");
+                            new StringBuilder("decodeToScalarFieldMapClassFree: class '").append(rec.className())
+                            .append("' payload SEQUENCE has fewer TLVs than its schema declares")
+                            .append(" (missing field '").append(f.wireName()).append("')").toString());
                 }
                 // Class-free, scalar-only: a non-scalar sub-field fail-closes here (no loadClass).
                 Object v = DerFieldStore.decodeScalarFieldClassFree(classSeq, f.wireType());
@@ -1097,15 +1097,15 @@ public final class ObjectCodec {
             }
             if (classSeq.hasMore()) {
                 throw new DerException(
-                        "decodeToScalarFieldMapClassFree: class '" + rec.className()
-                        + "' payload SEQUENCE has more TLVs than its schema declares");
+                        new StringBuilder("decodeToScalarFieldMapClassFree: class '").append(rec.className())
+                        .append("' payload SEQUENCE has more TLVs than its schema declares").toString());
             }
             result.put(rec.className(), Collections.unmodifiableMap(vals));
         }
         if (outerSeq.hasMore()) {
             throw new DerException(
-                    "decodeToScalarFieldMapClassFree: trailing per-class SEQUENCEs"
-                    + " (more SEQUENCEs than schema records)");
+                    new StringBuilder("decodeToScalarFieldMapClassFree: trailing per-class SEQUENCEs")
+                    .append(" (more SEQUENCEs than schema records)").toString());
         }
         return result;
     }
@@ -1154,8 +1154,8 @@ public final class ObjectCodec {
                 if (sv != null) return sv;
                 return ctor;
             } catch (NoSuchMethodException ex) {
-                return "Class " + clazz.getName()
-                        + " has no (AtomicSerial.GetArg) deserialization constructor";
+                return new StringBuilder("Class ").append(clazz.getName())
+                        .append(" has no (AtomicSerial.GetArg) deserialization constructor").toString();
             }
         }
     };
@@ -1168,15 +1168,15 @@ public final class ObjectCodec {
             try {
                 m = clazz.getDeclaredMethod("serialize", AtomicSerial.PutArg.class, clazz);
             } catch (NoSuchMethodException ex) {
-                return "Class " + clazz.getName()
-                        + " has no 'public static void serialize(AtomicSerial.PutArg, "
-                        + clazz.getSimpleName() + ")' method. Every @AtomicSerial class"
-                        + " MUST implement the serialize(PutArg) write contract; the DER codec"
-                        + " does not read fields by reflection.";
+                return new StringBuilder("Class ").append(clazz.getName())
+                        .append(" has no 'public static void serialize(AtomicSerial.PutArg, ")
+                        .append(clazz.getSimpleName()).append(")' method. Every @AtomicSerial class")
+                        .append(" MUST implement the serialize(PutArg) write contract; the DER codec")
+                        .append(" does not read fields by reflection.").toString();
             }
             if (!Modifier.isStatic(m.getModifiers())) {
-                return "Class " + clazz.getName()
-                        + " serialize(PutArg, " + clazz.getSimpleName() + ") must be static";
+                return new StringBuilder("Class ").append(clazz.getName())
+                        .append(" serialize(PutArg, ").append(clazz.getSimpleName()).append(") must be static").toString();
             }
             String sv = MarshalDelegates.strictBlockClass(clazz, "serialize(PutArg, T)");
             if (sv != null) return sv;
@@ -1220,9 +1220,9 @@ public final class ObjectCodec {
     }
 
     private static DerException expected(String what, Object value, String fieldName, String wireType) {
-        return new DerException("Expected " + what + " for field '" + fieldName
-                + "' (wireType " + wireType + ") but got "
-                + (value == null ? "null" : value.getClass().getName()));
+        return new DerException(new StringBuilder("Expected ").append(what).append(" for field '").append(fieldName)
+                .append("' (wireType ").append(wireType).append(") but got ")
+                .append(value == null ? "null" : value.getClass().getName()).toString());
     }
 
     private static void encodeValueTo(Object value, String wireType,
@@ -1308,8 +1308,8 @@ public final class ObjectCodec {
             // Nested @AtomicSerial object field (STD-008 sec.16)
             case "@AtomicSerial" -> encodeNestedTo(value, fieldName, depth, enc);
             default -> throw new DerException(
-                    "ObjectCodec: unsupported wire type '" + wireType
-                    + "' for field '" + fieldName + "'");
+                    new StringBuilder("ObjectCodec: unsupported wire type '").append(wireType)
+                    .append("' for field '").append(fieldName).append("'").toString());
         }
     }
 
@@ -1332,9 +1332,9 @@ public final class ObjectCodec {
     /** The four content octets of a float field's OCTET STRING (STD-008 sec.17.3.1), canonicalised. */
     static byte[] floatContent(Object value, String fieldName) throws DerException {
         if (!(value instanceof Float f)) {
-            throw new DerException("Expected Float for field '" + fieldName
-                    + "' (wireType float) but got "
-                    + (value == null ? "null" : value.getClass().getName()));
+            throw new DerException(new StringBuilder("Expected Float for field '").append(fieldName)
+                    .append("' (wireType float) but got ")
+                    .append(value == null ? "null" : value.getClass().getName()).toString());
         }
         int bits;
         if (Float.isNaN(f)) {
@@ -1353,9 +1353,9 @@ public final class ObjectCodec {
     /** The eight content octets of a double field's OCTET STRING (STD-008 sec.17.3.1), canonicalised. */
     static byte[] doubleContent(Object value, String fieldName) throws DerException {
         if (!(value instanceof Double d)) {
-            throw new DerException("Expected Double for field '" + fieldName
-                    + "' (wireType double) but got "
-                    + (value == null ? "null" : value.getClass().getName()));
+            throw new DerException(new StringBuilder("Expected Double for field '").append(fieldName)
+                    .append("' (wireType double) but got ")
+                    .append(value == null ? "null" : value.getClass().getName()).toString());
         }
         long bits;
         if (Double.isNaN(d)) {
@@ -1376,18 +1376,18 @@ public final class ObjectCodec {
     /** The code point of a char field (STD-008 sec.17.3.2); an unpaired surrogate is rejected. */
     static int charValue(Object value, String fieldName) throws DerException {
         if (!(value instanceof Character c)) {
-            throw new DerException("Expected Character for field '" + fieldName
-                    + "' (wireType char) but got "
-                    + (value == null ? "null" : value.getClass().getName()));
+            throw new DerException(new StringBuilder("Expected Character for field '").append(fieldName)
+                    .append("' (wireType char) but got ")
+                    .append(value == null ? "null" : value.getClass().getName()).toString());
         }
         int cp = c.charValue();
         // Surrogate code units are legal Java char values but NOT valid Unicode codepoints.
         // The wire is clean -- leaky abstraction stays on the Java side. STD-008 sec.17.3.2.
         if (cp >= 0xD800 && cp <= 0xDFFF) {
-            throw new DerException("Field '" + fieldName
-                    + "' (wireType char): unpaired surrogate code unit 0x"
-                    + Integer.toHexString(cp).toUpperCase()
-                    + " is not a valid Unicode codepoint");
+            throw new DerException(new StringBuilder("Field '").append(fieldName)
+                    .append("' (wireType char): unpaired surrogate code unit 0x")
+                    .append(Integer.toHexString(cp).toUpperCase())
+                    .append(" is not a valid Unicode codepoint").toString());
         }
         return cp;
     }
@@ -1413,18 +1413,18 @@ public final class ObjectCodec {
         }
         if (!(value instanceof Enum<?> ev)) {
             throw new DerException(
-                    "ObjectCodec: expected Enum for field '" + fieldName
-                    + "' (wireType " + wireType + ") but got "
-                    + value.getClass().getName());
+                    new StringBuilder("ObjectCodec: expected Enum for field '").append(fieldName)
+                    .append("' (wireType ").append(wireType).append(") but got ")
+                    .append(value.getClass().getName()).toString());
         }
         // Type-check: runtime class must match the declared enum class in the wireType.
         String className = wireType.substring(5); // strip "enum:"
         Class<?> declaredClass = loadClass(className, ResolutionContext.NONE);
         if (!declaredClass.isInstance(value)) {
             throw new DerException(
-                    "ObjectCodec: enum field '" + fieldName
-                    + "' has declared class '" + className
-                    + "' but got runtime class '" + value.getClass().getName() + "'");
+                    new StringBuilder("ObjectCodec: enum field '").append(fieldName)
+                    .append("' has declared class '").append(className)
+                    .append("' but got runtime class '").append(value.getClass().getName()).append("'").toString());
         }
         enc.utf8(ev.name());
     }
@@ -1454,9 +1454,9 @@ public final class ObjectCodec {
         }
         if (!value.getClass().isArray()) {
             throw new DerException(
-                    "ObjectCodec: expected array for field '" + fieldName
-                    + "' (wireType " + wireType + ") but got "
-                    + value.getClass().getName());
+                    new StringBuilder("ObjectCodec: expected array for field '").append(fieldName)
+                    .append("' (wireType ").append(wireType).append(") but got ")
+                    .append(value.getClass().getName()).toString());
         }
 
         // Strip "array:" prefix to get the component wireType.
@@ -1468,7 +1468,7 @@ public final class ObjectCodec {
         enc.begin(Tag.SEQUENCE);
         for (int i = 0; i < n; i++) {
             Object elem = Array.get(value, i);
-            String elemFieldName = fieldName + "[" + i + "]";
+            String elemFieldName = new StringBuilder().append(fieldName).append("[").append(i).append("]").toString();
             if (componentWT.startsWith("@AtomicSerial")) {
                 // @AtomicSerial element: use encodeNested (handles null and depth-bound)
                 encodeNestedTo(elem, elemFieldName, depth, enc);
@@ -1536,8 +1536,8 @@ public final class ObjectCodec {
         // nested-collection value is rejected fail-secure before StackOverflowError.
         if (depth > MAX_NESTING) {
             throw new DerException(
-                    "ObjectCodec.encodeCollection: nesting depth " + depth
-                    + " exceeds MAX_NESTING (" + MAX_NESTING + ")");
+                    new StringBuilder("ObjectCodec.encodeCollection: nesting depth ").append(depth)
+                    .append(" exceeds MAX_NESTING (").append(MAX_NESTING).append(")").toString());
         }
         if (value == null) {
             enc.nul();
@@ -1547,8 +1547,8 @@ public final class ObjectCodec {
 
         if (CollectionWireTypes.isMap(wireType)) {
             if (!(value instanceof Map<?, ?> map)) {
-                throw new DerException("ObjectCodec: expected Map for field '" + fieldName
-                        + "' (wireType " + wireType + ") but got " + value.getClass().getName());
+                throw new DerException(new StringBuilder("ObjectCodec: expected Map for field '").append(fieldName)
+                        .append("' (wireType ").append(wireType).append(") but got ").append(value.getClass().getName()).toString());
             }
             String[] kv = CollectionWireTypes.mapKeyValueWireTypes(wireType);
             String keyWT = kv[0];
@@ -1572,8 +1572,8 @@ public final class ObjectCodec {
                 requireWithinMaxCollection(i + 1, fieldName);   // a concurrently growing map
                 // entry := SEQUENCE { key, value }
                 enc.begin(Tag.SEQUENCE);
-                encodeElementValueTo(e.getKey(),   keyWT, fieldName + ".key[" + i + "]",   depth, enc);
-                encodeElementValueTo(e.getValue(), valWT, fieldName + ".value[" + i + "]", depth, enc);
+                encodeElementValueTo(e.getKey(),   keyWT, new StringBuilder().append(fieldName).append(".key[").append(i).append("]").toString(),   depth, enc);
+                encodeElementValueTo(e.getValue(), valWT, new StringBuilder().append(fieldName).append(".value[").append(i).append("]").toString(), depth, enc);
                 enc.end();
                 i++;
             }
@@ -1583,8 +1583,8 @@ public final class ObjectCodec {
 
         // set: / orderedset: / list:
         if (!(value instanceof Collection<?> coll)) {
-            throw new DerException("ObjectCodec: expected Collection for field '" + fieldName
-                    + "' (wireType " + wireType + ") but got " + value.getClass().getName());
+            throw new DerException(new StringBuilder("ObjectCodec: expected Collection for field '").append(fieldName)
+                    .append("' (wireType ").append(wireType).append(") but got ").append(value.getClass().getName()).toString());
         }
         String elemWT = CollectionWireTypes.elementWireType(wireType);
         requireWithinMaxCollection(coll.size(), fieldName);
@@ -1599,7 +1599,7 @@ public final class ObjectCodec {
         int i = 0;
         for (Object elem : coll) {
             requireWithinMaxCollection(i + 1, fieldName);   // a concurrently growing collection
-            encodeElementValueTo(elem, elemWT, fieldName + "[" + i + "]", depth, enc);
+            encodeElementValueTo(elem, elemWT, new StringBuilder().append(fieldName).append("[").append(i).append("]").toString(), depth, enc);
             i++;
         }
         enc.end();
@@ -1621,12 +1621,25 @@ public final class ObjectCodec {
         AnyCodec.decodeScalar(contextTag, content);
     }
 
+    /**
+     * Whether the TLV inside an {@code atomicSerialObject [20]} wrapper is a NULL, which STD-006 sec.3.12 forbids: a null
+     * {@code Any} value is the bare DER NULL, so it has one encoding. The three readers of {@code any} ({@code AnyCodec}, the
+     * stream admission walk and {@code EndpointLocator}) each ask here and refuse in their own words. Judged on the
+     * identifier octet alone, so a malformed NULL counts; a reader that words a malformed NULL differently tests for that first.
+     *
+     * @param identifierOctet the first octet of the wrapped TLV
+     * @return {@code true} if the wrapped TLV is a NULL
+     */
+    public static boolean isAnyObjectArmNull(byte identifierOctet) {
+        return identifierOctet == 0x05;
+    }
+
     private static void requireWithinMaxCollection(int count, String fieldName) throws DerException {
         if (count > MAX_COLLECTION) {
             throw new DerException(
-                    "ObjectCodec.encodeCollection: element count " + count + " exceeds maxCollection ("
-                    + MAX_COLLECTION + ", §4.5) for field '" + fieldName
-                    + "' -- a conforming decoder would reject it");
+                    new StringBuilder("ObjectCodec.encodeCollection: element count ").append(count).append(" exceeds maxCollection (")
+                    .append(MAX_COLLECTION).append(", §4.5) for field '").append(fieldName)
+                    .append("' -- a conforming decoder would reject it").toString());
         }
     }
 
@@ -1672,14 +1685,14 @@ public final class ObjectCodec {
     /** {@link #encodeTopLevelArray} appended to {@code enc}: two consecutive TLVs, no wrapper. */
     public static void encodeTopLevelArrayTo(Object array, DerEncoder enc) throws DerException {
         if (array == null || !array.getClass().isArray()) {
-            throw new DerException("ObjectCodec.encodeTopLevelArray: not an array: "
-                    + (array == null ? "null" : array.getClass().getName()));
+            throw new DerException(new StringBuilder("ObjectCodec.encodeTopLevelArray: not an array: ")
+                    .append(array == null ? "null" : array.getClass().getName()).toString());
         }
         String arrayWireType = SchemaGenerator.toWireType(array.getClass(), array.getClass());
         if (!arrayWireType.startsWith("array:")) {
             // byte[] maps to "byte[]" (CTX_BYTES handles it); anything else is a caller bug.
-            throw new DerException("ObjectCodec.encodeTopLevelArray: unsupported top-level array '"
-                    + array.getClass().getName() + "' (wireType " + arrayWireType + ")");
+            throw new DerException(new StringBuilder("ObjectCodec.encodeTopLevelArray: unsupported top-level array '")
+                    .append(array.getClass().getName()).append("' (wireType ").append(arrayWireType).append(")").toString());
         }
         enc.utf8(arrayWireType);
         encodeArrayTo(array, arrayWireType, "<top-level array>", 0, enc);
@@ -1726,9 +1739,9 @@ public final class ObjectCodec {
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(token, "token");
         if (!CollectionWireTypes.isCollection(token)) {
-            throw new DerException("ObjectCodec.encodeTopLevelCollection: '" + token
-                    + "' is not a collection wire-type token (expected set:/bag:/orderedset:/list:/"
-                    + "map:/orderedmap:)");
+            throw new DerException(new StringBuilder("ObjectCodec.encodeTopLevelCollection: '").append(token)
+                    .append("' is not a collection wire-type token (expected set:/bag:/orderedset:/list:/")
+                    .append("map:/orderedmap:)").toString());
         }
         validateCollectionTokenGrammar(token);
         enc.utf8(token);
@@ -1796,19 +1809,19 @@ public final class ObjectCodec {
         try {
             token = r.readUtf8String();
         } catch (DerException e) {
-            throw new DerException("ObjectCodec.decodeTopLevelCollection: malformed collection"
-                    + " wire-type token", e);
+            throw new DerException(new StringBuilder("ObjectCodec.decodeTopLevelCollection: malformed collection")
+                    .append(" wire-type token").toString(), e);
         }
         if (!CollectionWireTypes.isCollection(token)) {
-            throw new DerException("ObjectCodec.decodeTopLevelCollection: '" + token
-                    + "' is not a collection wire-type token (expected set:/bag:/orderedset:/list:/"
-                    + "map:/orderedmap:)");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeTopLevelCollection: '").append(token)
+                    .append("' is not a collection wire-type token (expected set:/bag:/orderedset:/list:/")
+                    .append("map:/orderedmap:)").toString());
         }
         validateCollectionTokenGrammar(token);
         byte[] collTlv = Arrays.copyOfRange(content, r.position(), content.length);
         if (collTlv.length == 0) {
-            throw new DerException("ObjectCodec.decodeTopLevelCollection: missing collection TLV"
-                    + " after token '" + token + "'");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeTopLevelCollection: missing collection TLV")
+                    .append(" after token '").append(token).append("'").toString());
         }
         // AnyCodec Option-A fence: the outer tag MUST agree with the token's discipline. A
         // CANONICALISE token demands SET OF (0x31); a PRESERVE token demands SEQUENCE OF (0x30).
@@ -1818,10 +1831,10 @@ public final class ObjectCodec {
         int outerTag = collTlv[0] & 0xFF;
         int expectedTag = canonicalise ? 0x31 : 0x30;
         if (outerTag != expectedTag) {
-            throw new DerException("ObjectCodec.decodeTopLevelCollection: token '" + token
-                    + "' (" + (canonicalise ? "CANONICALISE" : "PRESERVE") + ") requires outer tag 0x"
-                    + Integer.toHexString(expectedTag) + " but the collection TLV opens with 0x"
-                    + Integer.toHexString(outerTag) + " -- lying Option-A encoding, rejected");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeTopLevelCollection: token '").append(token)
+                    .append("' (").append(canonicalise ? "CANONICALISE" : "PRESERVE").append(") requires outer tag 0x")
+                    .append(Integer.toHexString(expectedTag)).append(" but the collection TLV opens with 0x")
+                    .append(Integer.toHexString(outerTag)).append(" -- lying Option-A encoding, rejected").toString());
         }
         return new TopLevelCollectionContent(token, collTlv);
     }
@@ -1836,14 +1849,14 @@ public final class ObjectCodec {
         if (CollectionWireTypes.isMap(token)) {
             String[] kv = CollectionWireTypes.mapKeyValueWireTypes(token); // throws on unbalanced braces
             if (kv[0].isEmpty() || kv[1].isEmpty()) {
-                throw new DerException("ObjectCodec: malformed map wire-type token (empty key or"
-                        + " value sub-token): " + token);
+                throw new DerException(new StringBuilder("ObjectCodec: malformed map wire-type token (empty key or")
+                        .append(" value sub-token): ").append(token).toString());
             }
         } else {
             String elemWT = CollectionWireTypes.elementWireType(token);
             if (elemWT.isEmpty()) {
-                throw new DerException("ObjectCodec: malformed collection wire-type token (empty"
-                        + " element sub-token): " + token);
+                throw new DerException(new StringBuilder("ObjectCodec: malformed collection wire-type token (empty")
+                        .append(" element sub-token): ").append(token).toString());
             }
         }
     }
@@ -1867,7 +1880,7 @@ public final class ObjectCodec {
             return res.loadClass(className);
         } catch (ClassNotFoundException ex) {
             throw new DerException(
-                    "ObjectCodec: cannot load class '" + className + "'", ex);
+                    new StringBuilder("ObjectCodec: cannot load class '").append(className).append("'").toString(), ex);
         }
     }
 
@@ -1930,19 +1943,27 @@ public final class ObjectCodec {
         // DER replacement: a registered non-@AtomicSerial value (e.g. an
         // AccessControlContext) is substituted with its @AtomicSerial serializer
         // before encoding; unregistered/already-@AtomicSerial values pass through.
+        Class<?> replaced = value.getClass();
         try {
             value = au.net.zeus.jgdms.der.serial.DerReplacer.replace(value);
         } catch (java.io.IOException e) {
-            throw new DerException("DER replacement failed for nested field '"
-                    + fieldName + "': " + e.getMessage(), e);
+            throw new DerException(new StringBuilder("DER replacement failed for nested field '")
+                    .append(fieldName).append("': ").append(e.getMessage()).toString(), e);
+        }
+        // Refused, not written as NULL: in an any position this call is inside the [20] wrapper, where NULL is never written
+        // (STD-006 sec.3.12), and in a typed field it would turn a value the sender holds into null without a word.
+        if (value == null) {
+            throw new DerException(new StringBuilder("ObjectCodec: writeReplace() of ").append(replaced.getName())
+                    .append(" gave null for nested field '").append(fieldName)
+                    .append("': a null is encoded only from a null value").toString());
         }
 
         // Depth check BEFORE recursing (depth + 1 will be the child's depth)
         if (depth + 1 > MAX_NESTING) {
             throw new DerException(
-                    "ObjectCodec: nesting depth " + (depth + 1)
-                    + " exceeds MAX_NESTING (" + MAX_NESTING
-                    + ") for nested field '" + fieldName + "'");
+                    new StringBuilder("ObjectCodec: nesting depth ").append(depth + 1)
+                    .append(" exceeds MAX_NESTING (").append(MAX_NESTING)
+                    .append(") for nested field '").append(fieldName).append("'").toString());
         }
 
         Class<?> cls = value.getClass();
@@ -1994,9 +2015,9 @@ public final class ObjectCodec {
         // with no @AtomicSerial ancestor is rejected here; a dynamic Proxy is handled above).
         if (nearestAtomicSerial(cls) == null) {
             throw new DerException(
-                    "ObjectCodec: nested field '" + fieldName
-                    + "' has wireType @AtomicSerial but runtime type "
-                    + cls.getName() + " has no @AtomicSerial class in its hierarchy");
+                    new StringBuilder("ObjectCodec: nested field '").append(fieldName)
+                    .append("' has wireType @AtomicSerial but runtime type ")
+                    .append(cls.getName()).append(" has no @AtomicSerial class in its hierarchy").toString());
         }
 
         // Generate chain and encode payload (generateChain walks to the @AtomicSerial leaf)
@@ -2049,15 +2070,15 @@ public final class ObjectCodec {
         }
         Class<?>[] ifaces = proxy.getClass().getInterfaces();
         if (ifaces.length == 0 || ifaces.length > ProxyWireSupport.MAX_PROXY_INTERFACES) {
-            throw new DerException("ObjectCodec: nested proxy field '" + fieldName
-                    + "' interface count " + ifaces.length
-                    + " out of range (1.." + ProxyWireSupport.MAX_PROXY_INTERFACES + ")");
+            throw new DerException(new StringBuilder("ObjectCodec: nested proxy field '").append(fieldName)
+                    .append("' interface count ").append(ifaces.length)
+                    .append(" out of range (1..").append(ProxyWireSupport.MAX_PROXY_INTERFACES).append(")").toString());
         }
         InvocationHandler h = Proxy.getInvocationHandler(proxy);
         if (nearestAtomicSerial(h.getClass()) == null) {
-            throw new DerException("ObjectCodec: nested proxy field '" + fieldName
-                    + "' InvocationHandler " + h.getClass().getName()
-                    + " is not @AtomicSerial");
+            throw new DerException(new StringBuilder("ObjectCodec: nested proxy field '").append(fieldName)
+                    .append("' InvocationHandler ").append(h.getClass().getName())
+                    .append(" is not @AtomicSerial").toString());
         }
         enc.begin(CTX_PROXY).integer(ifaces.length);
         for (Class<?> iface : ifaces) {
@@ -2065,7 +2086,7 @@ public final class ObjectCodec {
         }
         // Handler as a nested @AtomicSerial value (depth + 1): reuses the depth bound,
         // ResolutionContext and DGC decode-unit threading of the nested-field path.
-        encodeNestedTo(h, fieldName + ".proxyHandler", depth + 1, enc);
+        encodeNestedTo(h, new StringBuilder().append(fieldName).append(".proxyHandler").toString(), depth + 1, enc);
         enc.end();
     }
 
@@ -2112,7 +2133,7 @@ public final class ObjectCodec {
         DerReader r = new DerReader(enumTlv);
         DerReader.TlvHeader hdr = r.readTlvHeader();
         if (!CTX_ENUM.equals(hdr.tag())) {
-            throw new DerException("ObjectCodec.decodeEnumLeaf: expected [7] CTX_ENUM, got " + hdr.tag());
+            throw new DerException(new StringBuilder("ObjectCodec.decodeEnumLeaf: expected [7] CTX_ENUM, got ").append(hdr.tag()).toString());
         }
         byte[] content = r.readRawContent(hdr.contentLength());
         if (r.hasMore()) {
@@ -2127,21 +2148,21 @@ public final class ObjectCodec {
         // Endpoint-assigned resolution (NEVER the thread-context loader -- Warres).
         Class<?> enumClass = loadClass(className, resolution);
         if (!enumClass.isEnum()) {
-            throw new DerException("ObjectCodec.decodeEnumLeaf: [7] enum class '" + className
-                    + "' is not an enum");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeEnumLeaf: [7] enum class '").append(className)
+                    .append("' is not an enum").toString());
         }
         // Pre-resolution admission gate: fail closed BEFORE resolving the constant if the named
         // enum class is not admissible into the declared slot type (clause 1 assignability).
         if (!admissibleConstructClass(expectedSupertype, enumClass)) {
-            throw new DerException("ObjectCodec.decodeEnumLeaf: enum class '" + className
-                    + "' is not admissible into a slot declared '" + expectedSupertype.getName()
-                    + "' (not assignable) -- fail-closed before resolution.");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeEnumLeaf: enum class '").append(className)
+                    .append("' is not admissible into a slot declared '").append(expectedSupertype.getName())
+                    .append("' (not assignable) -- fail-closed before resolution.").toString());
         }
         try {
             return enumValueOf(enumClass, constant);
         } catch (IllegalArgumentException e) {
-            throw new DerException("ObjectCodec.decodeEnumLeaf: unknown enum constant '" + constant
-                    + "' in " + className, e);
+            throw new DerException(new StringBuilder("ObjectCodec.decodeEnumLeaf: unknown enum constant '").append(constant)
+                    .append("' in ").append(className).toString(), e);
         }
     }
 
@@ -2294,8 +2315,8 @@ public final class ObjectCodec {
         Objects.requireNonNull(expectedSupertype, "expectedSupertype");
         if (depth > MAX_NESTING) {
             throw new DerException(
-                    "ObjectCodec.decodeNested: nesting depth " + depth
-                    + " exceeds MAX_NESTING (" + MAX_NESTING + ")");
+                    new StringBuilder("ObjectCodec.decodeNested: nesting depth ").append(depth)
+                    .append(" exceeds MAX_NESTING (").append(MAX_NESTING).append(")").toString());
         }
         if (nestedRecordBytes.length == 0) {
             throw new DerException("ObjectCodec.decodeNested: empty bytes");
@@ -2389,7 +2410,7 @@ public final class ObjectCodec {
         DerReader r = new DerReader(proxyTlv);
         DerReader.TlvHeader hdr = r.readTlvHeader();
         if (!CTX_PROXY.equals(hdr.tag())) {
-            throw new DerException("ObjectCodec.decodeProxy: expected [8] CTX_PROXY, got " + hdr.tag());
+            throw new DerException(new StringBuilder("ObjectCodec.decodeProxy: expected [8] CTX_PROXY, got ").append(hdr.tag()).toString());
         }
         byte[] content = r.readRawContent(hdr.contentLength());
         if (r.hasMore()) {
@@ -2403,8 +2424,8 @@ public final class ObjectCodec {
             throw new DerException("ObjectCodec.decodeProxy: interface count overflow", e);
         }
         if (count <= 0 || count > ProxyWireSupport.MAX_PROXY_INTERFACES) {
-            throw new DerException("ObjectCodec.decodeProxy: interface count " + count
-                    + " out of range (1.." + ProxyWireSupport.MAX_PROXY_INTERFACES + ")");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeProxy: interface count ").append(count)
+                    .append(" out of range (1..").append(ProxyWireSupport.MAX_PROXY_INTERFACES).append(")").toString());
         }
         String[] names = new String[count];
         for (int i = 0; i < count; i++) {
@@ -2446,8 +2467,8 @@ public final class ObjectCodec {
         Object handler = decodeNested(handlerTlv, InvocationHandler.class, depth + 1, decodeUnit,
                                       resolution, injected);
         if (!(handler instanceof InvocationHandler)) {
-            throw new DerException("ObjectCodec.decodeProxy: handler is not an InvocationHandler ("
-                    + (handler == null ? "null" : handler.getClass().getName()) + ")");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeProxy: handler is not an InvocationHandler (")
+                    .append(handler == null ? "null" : handler.getClass().getName()).append(")").toString());
         }
         try {
             return Proxy.newProxyInstance(
@@ -2475,8 +2496,8 @@ public final class ObjectCodec {
         Objects.requireNonNull(hierarchyPayload, "hierarchyPayload");
         if (depth > MAX_NESTING) {
             throw new DerException(
-                    "ObjectCodec.decodeHierarchy: nesting depth " + depth
-                    + " exceeds MAX_NESTING (" + MAX_NESTING + ")");
+                    new StringBuilder("ObjectCodec.decodeHierarchy: nesting depth ").append(depth)
+                    .append(" exceeds MAX_NESTING (").append(MAX_NESTING).append(")").toString());
         }
 
         List<AtomicSerialSchemaRecord> leafFirst = chain.chain();
@@ -2492,10 +2513,10 @@ public final class ObjectCodec {
         // (documented residual). See admissibleConstructClass.
         if (!admissibleConstructClass(expectedSupertype, constructClass)) {
             throw new DerException(
-                    "ObjectCodec.decodeHierarchy: the chain's construct class '"
-                    + constructClassName + "' is not admissible into a nested slot declared '"
-                    + expectedSupertype.getName() + "' (not a subtype, not a @Serializer for it, "
-                    + "and not a Resolve serialization proxy) -- fail-closed before construction.");
+                    new StringBuilder("ObjectCodec.decodeHierarchy: the chain's construct class '")
+                    .append(constructClassName).append("' is not admissible into a nested slot declared '")
+                    .append(expectedSupertype.getName()).append("' (not a subtype, not a @Serializer for it, ")
+                    .append("and not a Resolve serialization proxy) -- fail-closed before construction.").toString());
         }
 
         List<AtomicSerialSchemaRecord> rootFirst = new ArrayList<>(leafFirst);
@@ -2514,8 +2535,8 @@ public final class ObjectCodec {
             storeMap.put(cls, store);
         }
         if (outerSeq.hasMore()) {
-            throw new DerException("ObjectCodec.decodeHierarchy: trailing bytes in outer SEQUENCE "
-                    + "(more SEQUENCEs than schema records)");
+            throw new DerException(new StringBuilder("ObjectCodec.decodeHierarchy: trailing bytes in outer SEQUENCE ")
+                    .append("(more SEQUENCEs than schema records)").toString());
         }
 
         for (Class<?> c = constructClass; c != null && c != Object.class; c = c.getSuperclass()) {
@@ -2553,7 +2574,7 @@ public final class ObjectCodec {
             if (cause instanceof RuntimeException re) throw re;
             if (cause instanceof Error err) throw err;
             DerException de = new DerException(
-                    "Construction of " + constructClass.getName() + " failed: " + cause);
+                    new StringBuilder("Construction of ").append(constructClass.getName()).append(" failed: ").append(cause).toString());
             de.initCause(cause);
             throw de;
         } catch (IllegalAccessException | InstantiationException ex) {
@@ -2841,8 +2862,8 @@ public final class ObjectCodec {
         // the @AtomicSerial (decodeNested) path.
         if (depth > MAX_NESTING) {
             throw new DerException(
-                    "ObjectCodec.decodeCollection: nesting depth " + depth
-                    + " exceeds MAX_NESTING (" + MAX_NESTING + ")");
+                    new StringBuilder("ObjectCodec.decodeCollection: nesting depth ").append(depth)
+                    .append(" exceeds MAX_NESTING (").append(MAX_NESTING).append(")").toString());
         }
         if (rawBytes.length == 0) {
             throw new DerException("ObjectCodec.decodeCollection: empty bytes");
@@ -2918,8 +2939,8 @@ public final class ObjectCodec {
         byte[] prevEnc = null; // immediate predecessor encoding (O(1) memory, O(n) total)
         while (body.hasMore()) {
             if (++count > MAX_COLLECTION) {
-                throw new DerException("ObjectCodec.decodeCollection: element count exceeds "
-                        + "maxCollection (" + MAX_COLLECTION + ", §4.5) for field '" + wireType + "'");
+                throw new DerException(new StringBuilder("ObjectCodec.decodeCollection: element count exceeds ")
+                        .append("maxCollection (").append(MAX_COLLECTION).append(", §4.5) for field '").append(wireType).append("'").toString());
             }
             int start = body.position();
             Object element = decodeElementValue(body, elemWT, depth, decodeUnit, resolution,
@@ -2931,11 +2952,11 @@ public final class ObjectCodec {
                     int cmp = CollectionWireTypes.compareOctets(prevEnc, enc);
                     if (CollectionWireTypes.orderViolated(cmp, multiset)) {
                         throw new DerException(multiset
-                                ? "ObjectCodec.decodeCollection: canonicalise multiset field (wireType "
-                                    + wireType + ") is not in non-decreasing X.690 §11.6 octet order (fail-secure)"
-                                : "ObjectCodec.decodeCollection: canonicalise set field (wireType "
-                                    + wireType + ") is not in strictly ascending X.690 §11.6 octet order -- "
-                                    + "unsorted or duplicate element encoding (fail-secure, §2/§11.6)");
+                                ? new StringBuilder("ObjectCodec.decodeCollection: canonicalise multiset field (wireType ")
+                                    .append(wireType).append(") is not in non-decreasing X.690 §11.6 octet order (fail-secure)").toString()
+                                : new StringBuilder("ObjectCodec.decodeCollection: canonicalise set field (wireType ")
+                                    .append(wireType).append(") is not in strictly ascending X.690 §11.6 octet order -- ")
+                                    .append("unsorted or duplicate element encoding (fail-secure, §2/§11.6)").toString());
                     }
                 }
                 prevEnc = enc;
@@ -3002,8 +3023,8 @@ public final class ObjectCodec {
         byte[] prevKeyEnc = null;
         while (body.hasMore()) {
             if (++count > MAX_COLLECTION) {
-                throw new DerException("ObjectCodec.decodeCollection: entry count exceeds "
-                        + "maxCollection (" + MAX_COLLECTION + ", §4.5) for field '" + wireType + "'");
+                throw new DerException(new StringBuilder("ObjectCodec.decodeCollection: entry count exceeds ")
+                        .append("maxCollection (").append(MAX_COLLECTION).append(", §4.5) for field '").append(wireType).append("'").toString());
             }
             // Each entry is a SEQUENCE{key,value} (0x30) regardless of the outer SET/SEQUENCE tag.
             DerReader entry = body.readSequence();
@@ -3014,17 +3035,17 @@ public final class ObjectCodec {
             Object val = decodeElementValue(entry, valWT, depth, decodeUnit, resolution,
                                             expectedValueType);
             if (entry.hasMore()) {
-                throw new DerException("ObjectCodec.decodeCollection: map entry SEQUENCE has "
-                        + "more than {key,value} (wireType " + wireType + ")");
+                throw new DerException(new StringBuilder("ObjectCodec.decodeCollection: map entry SEQUENCE has ")
+                        .append("more than {key,value} (wireType ").append(wireType).append(")").toString());
             }
             if (canonicalise) {
                 byte[] keyEnc = entry.slice(keyStart, keyEnd);
                 if (prevKeyEnc != null
                         && CollectionWireTypes.orderViolated(CollectionWireTypes.compareOctets(prevKeyEnc, keyEnc), false)) {
-                    throw new DerException("ObjectCodec.decodeCollection: canonicalise map field "
-                            + "(wireType " + wireType + ") keys are not in strictly ascending "
-                            + "X.690 §11.6 octet order -- unsorted or duplicate key encoding "
-                            + "(fail-secure, §2/§11.6)");
+                    throw new DerException(new StringBuilder("ObjectCodec.decodeCollection: canonicalise map field ")
+                            .append("(wireType ").append(wireType).append(") keys are not in strictly ascending ")
+                            .append("X.690 §11.6 octet order -- unsorted or duplicate key encoding ")
+                            .append("(fail-secure, §2/§11.6)").toString());
                 }
                 prevKeyEnc = keyEnc;
             }
@@ -3104,7 +3125,7 @@ public final class ObjectCodec {
         }
         if (AnyCodec.ANY.equals(elemWT)) {
             // The self-describing Any element (memo §4): dispatch on the element's own context tag.
-            // AnyCodec.decode reads exactly one AnyElement TLV, advancing the reader, and enforces
+            // AnyCodec.decode reads exactly one AnyValue TLV, advancing the reader, and enforces
             // the four decoder fences (depth-thread, ATOMIC-gate reuse, hard-reject, canonical tag).
             return AnyCodec.decode(reader, depth, decodeUnit, resolution);
         }
