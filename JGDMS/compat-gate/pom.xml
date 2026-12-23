@@ -154,6 +154,53 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <!--
+          The modules that hold constrainable proxies (besides jgdms-lib-dl
+          above): check-constraint-maps.sh fails for a proxy it does not see, so
+          they must be built before this module, also under -T and -am.
+        -->
+        <dependency>
+            <groupId>au.net.zeus.jgdms.fiddler</groupId>
+            <artifactId>fiddler-dl</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>au.net.zeus.jgdms.mahalo</groupId>
+            <artifactId>mahalo-dl</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>au.net.zeus.jgdms.mercury</groupId>
+            <artifactId>mercury-dl</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>au.net.zeus.jgdms.norm</groupId>
+            <artifactId>norm-dl</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>au.net.zeus.jgdms.outrigger</groupId>
+            <artifactId>outrigger-dl</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>au.net.zeus.jgdms.reggie</groupId>
+            <artifactId>reggie-dl</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>au.net.zeus.jgdms.phoenix-activation</groupId>
+            <artifactId>phoenix-dl</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -201,6 +248,10 @@
                                 <argument>${maven.multiModuleProjectDirectory}/check-constraint-maps.sh</argument>
                             </arguments>
                             <workingDirectory>${maven.multiModuleProjectDirectory}</workingDirectory>
+                            <environmentVariables>
+                                <!-- Where the script looks for asm; honours maven.repo.local. -->
+                                <MAVEN_REPO_LOCAL>${settings.localRepository}</MAVEN_REPO_LOCAL>
+                            </environmentVariables>
                         </configuration>
                     </execution>
                 </executions>

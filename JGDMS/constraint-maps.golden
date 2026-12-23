@@ -1,0 +1,30 @@
+# The proxies check-constraint-maps.sh must see; it fails when one is missing.
+# After adding, removing or renaming a proxy, build every module, run
+# check-constraint-maps.sh --regenerate and commit the result.
+au.net.zeus.jgdms.proxy.AdminProxy$ConstrainableAdminProxy
+org.apache.river.fiddler.proxy.FiddlerAdminProxy$ConstrainableFiddlerAdminProxy
+org.apache.river.fiddler.proxy.FiddlerLease$ConstrainableFiddlerLease
+org.apache.river.fiddler.proxy.FiddlerLeaseMap$ConstrainableFiddlerLeaseMap
+org.apache.river.fiddler.proxy.FiddlerProxy$ConstrainableFiddlerProxy
+org.apache.river.fiddler.proxy.FiddlerRegistration$ConstrainableFiddlerRegistration
+org.apache.river.landlord.ConstrainableLandlordLease
+org.apache.river.mahalo.proxy.TxnMgrAdminProxy$ConstrainableTxnMgrAdminProxy
+org.apache.river.mahalo.proxy.TxnMgrProxy$ConstrainableTxnMgrProxy
+org.apache.river.mercury.proxy.ListenerProxy$ConstrainableListenerProxy
+org.apache.river.mercury.proxy.MailboxAdminProxy$ConstrainableMailboxAdminProxy
+org.apache.river.mercury.proxy.MailboxProxy$ConstrainableMailboxProxy
+org.apache.river.mercury.proxy.Registration$ConstrainableRegistration
+org.apache.river.norm.proxy.AdminProxy$ConstrainableAdminProxy
+org.apache.river.norm.proxy.NormProxy$ConstrainableNormProxy
+org.apache.river.norm.proxy.SetProxy$ConstrainableSetProxy
+org.apache.river.outrigger.proxy.ConstrainableAdminProxy
+org.apache.river.outrigger.proxy.ConstrainableIteratorProxy
+org.apache.river.outrigger.proxy.ConstrainableParticipantProxy
+org.apache.river.outrigger.proxy.ConstrainableSpaceProxy2
+org.apache.river.phoenix.dl.ConstrainableAID
+org.apache.river.reggie.proxy.ConstrainableAdminProxy
+org.apache.river.reggie.proxy.ConstrainableEventLease
+org.apache.river.reggie.proxy.ConstrainableRegistrarLeaseMap
+org.apache.river.reggie.proxy.ConstrainableRegistrarProxy
+org.apache.river.reggie.proxy.ConstrainableRegistration
+org.apache.river.reggie.proxy.ConstrainableServiceLease

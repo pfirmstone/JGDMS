@@ -27,10 +27,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.TreeSet;
 
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** The verdicts of {@link ConstraintMapCheck} on small fixture proxies. */
 public class ConstraintMapCheckTest {
@@ -179,23 +181,67 @@ public class ConstraintMapCheckTest {
         }
     }
 
-    private static List<String> failures(Class<?>... fixtures) throws IOException {
-        List<byte[]> bytes = new ArrayList<byte[]>();
-        for (Class<?> c : fixtures) {
-            String name = c.getName();
-            name = name.substring(name.lastIndexOf('.') + 1);
-            try (InputStream in = c.getResourceAsStream(
-                    new StringBuilder(name).append(".class").toString())) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buffer = new byte[4096];
-                for (int n = in.read(buffer); n > 0; n = in.read(buffer)) {
-                    out.write(buffer, 0, n);
-                }
-                bytes.add(out.toByteArray());
+    static class NullInMap extends Calls {
+        static final Method[] MAP = withNull();
+
+        private static Method[] withNull() {
+            Method[] map = map("a", "b");
+            map[3] = null;
+            return map;
+        }
+    }
+
+    /* The next fixtures are defined by a loader that cannot find Gone, as a
+       class cannot when the module it needs was not built. They use nothing
+       package-private, which another loader could not reach. */
+    public static class Gone {
+    }
+
+    static class CutBase {
+        Gone gone;
+        Server server;
+    }
+
+    static class CutProxy extends CutBase {
+        static final Method[] MAP = own();
+
+        private static Method[] own() {
+            try {
+                Method a = Server.class.getMethod("a");
+                return new Method[] {a, a};
+            } catch (NoSuchMethodException e) {
+                throw new AssertionError(e);
             }
         }
-        return ConstraintMapCheck.check(bytes, ConstraintMapCheckTest.class.getClassLoader())
-                .failures;
+
+        void a() throws RemoteException {
+            server.a();
+        }
+    }
+
+    private static byte[] bytes(String binaryName) throws IOException {
+        String file = new StringBuilder("/").append(binaryName.replace('.', '/'))
+                .append(".class").toString();
+        try (InputStream in = ConstraintMapCheckTest.class.getResourceAsStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            for (int n = in.read(buffer); n > 0; n = in.read(buffer)) {
+                out.write(buffer, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static ConstraintMapCheck.Result result(Class<?>... fixtures) throws IOException {
+        List<byte[]> bytes = new ArrayList<byte[]>();
+        for (Class<?> c : fixtures) {
+            bytes.add(bytes(c.getName()));
+        }
+        return ConstraintMapCheck.check(bytes, ConstraintMapCheckTest.class.getClassLoader());
+    }
+
+    private static List<String> failures(Class<?>... fixtures) throws IOException {
+        return result(fixtures).failures;
     }
 
     private static String unmapped(Class<?> proxy, String calls) {
@@ -245,6 +291,64 @@ public class ConstraintMapCheckTest {
     public void seesMethodReferences() throws IOException {
         assertEquals(Arrays.asList(unmapped(Reference.class, "[b()]")),
                 failures(Reference.class));
+    }
+
+    @Test
+    public void reportsANullInAMapAsAFailure() throws IOException {
+        assertEquals(Arrays.asList(
+                new StringBuilder("method map ").append(NullInMap.class.getName())
+                        .append(".MAP holds a null at element 3").toString(),
+                unmapped(NullInMap.class, "[b()]")),
+                failures(NullInMap.class, Calls.class));
+    }
+
+    @Test
+    public void reportsAClassThatCannotLinkAsAFailure() throws IOException {
+        final String cut = new StringBuilder(ConstraintMapCheckTest.class.getName())
+                .append("$Cut").toString();
+        ClassLoader hiding = new ClassLoader(ConstraintMapCheckTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve)
+                    throws ClassNotFoundException {
+                if (name.equals(Gone.class.getName())) {
+                    throw new ClassNotFoundException(name);
+                }
+                if (!name.startsWith(cut)) {
+                    return super.loadClass(name, resolve);
+                }
+                synchronized (getClassLoadingLock(name)) {
+                    Class<?> c = findLoadedClass(name);
+                    if (c == null) {
+                        try {
+                            byte[] b = bytes(name);
+                            c = defineClass(name, b, 0, b.length);
+                        } catch (IOException e) {
+                            throw new ClassNotFoundException(name, e);
+                        }
+                    }
+                    return c;
+                }
+            }
+        };
+        List<String> failures = ConstraintMapCheck.check(Arrays.asList(
+                bytes(CutBase.class.getName()), bytes(CutProxy.class.getName())), hiding)
+                .failures;
+        assertTrue(failures.toString(), failures.get(0).startsWith(
+                new StringBuilder("cannot load ").append(CutBase.class.getName()).toString()));
+        assertTrue(failures.toString(), failures.get(1).startsWith(
+                new StringBuilder("cannot link ").append(CutProxy.class.getName()).toString()));
+    }
+
+    @Test
+    public void failsWhenAnExpectedProxyIsNotSeen() throws IOException {
+        ConstraintMapCheck.Result result = result(Complete.class, Calls.class);
+        List<String> unlisted = ConstraintMapCheck.compare(result,
+                new TreeSet<String>(Arrays.asList("example.Gone")));
+        assertEquals(1, result.failures.size());
+        assertTrue(result.failures.get(0), result.failures.get(0).startsWith(
+                "expected proxy example.Gone was not found"));
+        assertTrue(result.failures.get(0), result.failures.get(0).contains("--regenerate"));
+        assertEquals(Arrays.asList(Complete.class.getName()), unlisted);
     }
 
     @Test

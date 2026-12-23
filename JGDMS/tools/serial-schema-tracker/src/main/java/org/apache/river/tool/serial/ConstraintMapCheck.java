@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -122,8 +123,10 @@ import org.objectweb.asm.Type;
  * receives a call is not followed.
  *
  * <p>Also a failure, so that the check cannot pass by seeing nothing: no proxy
- * with a map found, such a proxy with no server call, or a map naming a
- * {@code Remote} method that belongs to no proxy.
+ * with a map found, such a proxy with no server call, a map naming a
+ * {@code Remote} method that belongs to no proxy, a proxy of the expected list
+ * that was not seen, a class that cannot be loaded or linked, or a map that
+ * holds a null.
  */
 public final class ConstraintMapCheck {
 
@@ -161,7 +164,6 @@ public final class ConstraintMapCheck {
         String name;
         String superName;
         String[] interfaces = new String[0];
-        int access;
         final Map<String, MethodInfo> methods = new LinkedHashMap<String, MethodInfo>();
     }
 
@@ -186,22 +188,53 @@ public final class ConstraintMapCheck {
         final List<String> failures = new ArrayList<String>();
     }
 
+    /**
+     * {@code --expect <list> [--regenerate] --scan <classes dir> ...}. The list
+     * names the proxies the check must see, one a line; with
+     * {@code --regenerate} it is written from this run instead, unless the run
+     * has failures.
+     */
     public static void main(String[] args) throws IOException {
         List<byte[]> classes = new ArrayList<byte[]>();
+        Path list = null;
+        boolean regenerate = false;
         for (int i = 0; i < args.length; i++) {
-            if (!"--scan".equals(args[i]) || i + 1 == args.length) {
-                throw new IllegalArgumentException("usage: --scan <classes dir> ...");
-            }
-            try (Stream<Path> files = Files.walk(Paths.get(args[++i]))) {
-                for (Path p : (Iterable<Path>) files::iterator) {
-                    String file = p.getFileName().toString();
-                    if (file.endsWith(".class") && !"module-info.class".equals(file)) {
-                        classes.add(Files.readAllBytes(p));
+            if ("--regenerate".equals(args[i])) {
+                regenerate = true;
+            } else if ("--expect".equals(args[i]) && i + 1 < args.length) {
+                list = Paths.get(args[++i]);
+            } else if ("--scan".equals(args[i]) && i + 1 < args.length) {
+                try (Stream<Path> files = Files.walk(Paths.get(args[++i]))) {
+                    for (Path p : (Iterable<Path>) files::iterator) {
+                        String file = p.getFileName().toString();
+                        if (file.endsWith(".class") && !"module-info.class".equals(file)) {
+                            classes.add(Files.readAllBytes(p));
+                        }
                     }
                 }
+            } else {
+                list = null;
+                break;
             }
         }
+        if (list == null) {
+            throw new IllegalArgumentException(
+                    "usage: --expect <list> [--regenerate] --scan <classes dir> ...");
+        }
         Result result = check(classes, ConstraintMapCheck.class.getClassLoader());
+        if (!regenerate) {
+            if (Files.isRegularFile(list)) {
+                for (String name : compare(result, expected(list))) {
+                    System.out.println(new StringBuilder("NOTE: proxy ").append(name)
+                            .append(" is not in the expected list: run")
+                            .append(" check-constraint-maps.sh --regenerate and commit it")
+                            .toString());
+                }
+            } else {
+                result.failures.add(new StringBuilder("expected proxy list not found: ")
+                        .append(list).toString());
+            }
+        }
         int calls = 0;
         int passThrough = 0;
         for (Proxy proxy : result.proxies.values()) {
@@ -222,12 +255,57 @@ public final class ConstraintMapCheck {
                 .append(result.proxies.size()).append(" (no map ").append(passThrough)
                 .append(") server calls=").append(calls)
                 .append(" failures=").append(result.failures.size()).toString());
+        if (regenerate && result.failures.isEmpty()) {
+            write(list, result.proxies.keySet());
+            System.out.println(new StringBuilder("wrote ").append(list).toString());
+        }
         System.exit(result.failures.isEmpty() ? 0 : 1);
+    }
+
+    private static Set<String> expected(Path list) throws IOException {
+        Set<String> names = new TreeSet<String>();
+        for (String line : Files.readAllLines(list, StandardCharsets.UTF_8)) {
+            String name = line.trim();
+            if (!name.isEmpty() && name.charAt(0) != '#') {
+                names.add(name);
+            }
+        }
+        return names;
+    }
+
+    private static void write(Path list, Set<String> names) throws IOException {
+        StringBuilder sb = new StringBuilder()
+                .append("# The proxies check-constraint-maps.sh must see; it fails when one is missing.\n")
+                .append("# After adding, removing or renaming a proxy, build every module, run\n")
+                .append("# check-constraint-maps.sh --regenerate and commit the result.\n");
+        for (String name : names) {
+            sb.append(name).append('\n');
+        }
+        Files.write(list, sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Fails for every expected proxy the check did not see, so that a module
+     * that was not built, or a proxy that stopped being one, cannot pass
+     * unnoticed. Returns the proxies seen that the list lacks.
+     */
+    static List<String> compare(Result result, Set<String> expected) {
+        for (String name : expected) {
+            if (!result.proxies.containsKey(name)) {
+                result.failures.add(new StringBuilder("expected proxy ").append(name)
+                        .append(" was not found: build every module first; if it was removed")
+                        .append(" or renamed on purpose, run check-constraint-maps.sh")
+                        .append(" --regenerate and commit the list").toString());
+            }
+        }
+        List<String> unlisted = new ArrayList<String>(result.proxies.keySet());
+        unlisted.removeAll(expected);
+        return unlisted;
     }
 
     /**
      * Checks the given classes; every class they refer to must be loadable
-     * through {@code loader}.
+     * through {@code loader}, and each one that is not is a failure.
      */
     static Result check(List<byte[]> classFiles, ClassLoader loader) throws IOException {
         Map<String, ClassInfo> classes = new TreeMap<String, ClassInfo>();
@@ -247,50 +325,59 @@ public final class ConstraintMapCheck {
             if (c == null) {
                 continue;
             }
-            for (Field f : mapFields(c)) {
-                if (namesRemoteMethod(read(f, result))) {
-                    mapFields.add(fieldName(f));
+            // A superclass or a member type may still be missing.
+            try {
+                for (Field f : mapFields(c)) {
+                    if (namesRemoteMethod(read(f, result))) {
+                        mapFields.add(fieldName(f));
+                    }
                 }
-            }
-            if (c.isInterface() || Modifier.isAbstract(c.getModifiers())) {
-                continue;
-            }
-            Set<Class<?>> stubs = stubTypes(c);
-            Set<String> names = new HashSet<String>();
-            Set<String> used = new HashSet<String>();
-            for (Class<?> k = c; k != null; k = k.getSuperclass()) {
-                if (!classes.containsKey(k.getName())) {
+                if (c.isInterface() || Modifier.isAbstract(c.getModifiers())) {
                     continue;
                 }
-                for (Field f : mapFields(k)) {
-                    used.add(fieldName(f));
-                    Method[] map = read(f, result);
-                    if (translatesTo(map, stubs)) {
-                        // Constraints are matched by name and parameter types.
-                        for (int i = 1; i < map.length; i += 2) {
-                            names.add(signature(map[i]));
+                Set<Class<?>> stubs = stubTypes(c);
+                Set<String> names = new HashSet<String>();
+                Set<String> used = new HashSet<String>();
+                for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+                    if (!classes.containsKey(k.getName())) {
+                        continue;
+                    }
+                    for (Field f : mapFields(k)) {
+                        used.add(fieldName(f));
+                        Method[] map = read(f, result);
+                        if (translatesTo(map, stubs)) {
+                            // Constraints are matched by name and parameter types.
+                            for (int i = 1; i < map.length; i += 2) {
+                                names.add(signature(map[i]));
+                            }
                         }
                     }
                 }
-            }
-            if (!names.isEmpty()) {
-                stubTypes.put(info.name, stubs);
-                mapped.put(info.name, names);
-                proxyMapFields.addAll(used);
-            } else if (!stubs.isEmpty() && isMethodControl(c)) {
-                Set<String> own = new HashSet<String>();
-                for (Method m : c.getMethods()) {
-                    own.add(signature(m));
+                if (!names.isEmpty()) {
+                    stubTypes.put(info.name, stubs);
+                    mapped.put(info.name, names);
+                    proxyMapFields.addAll(used);
+                } else if (!stubs.isEmpty() && isMethodControl(c)) {
+                    Set<String> own = new HashSet<String>();
+                    for (Method m : c.getMethods()) {
+                        own.add(signature(m));
+                    }
+                    stubTypes.put(info.name, stubs);
+                    exposed.put(info.name, own);
                 }
-                stubTypes.put(info.name, stubs);
-                exposed.put(info.name, own);
+            } catch (LinkageError | TypeNotPresentException e) {
+                cannotLink(info.name, e, result);
             }
         }
 
         for (String name : stubTypes.keySet()) {
             boolean passThrough = exposed.containsKey(name);
             Proxy proxy = new Proxy(name, passThrough);
-            serverCalls(proxy, classes, stubTypes, loader, result);
+            try {
+                serverCalls(proxy, classes, stubTypes, loader, result);
+            } catch (LinkageError | TypeNotPresentException e) {
+                cannotLink(name, e, result);
+            }
             Set<String> allowed = passThrough ? exposed.get(name) : mapped.get(name);
             for (String call : proxy.calls) {
                 if (!allowed.contains(call)) {
@@ -303,12 +390,14 @@ public final class ConstraintMapCheck {
                         .append(" has a method map and no server call was found").toString());
             }
             if (!proxy.unmapped.isEmpty()) {
-                result.failures.add(new StringBuilder(name)
-                        .append(passThrough
-                                ? " has no method map and calls server methods whose name and"
-                                        + " parameters it does not expose: "
-                                : " calls server methods that no method map names: ")
-                        .append(proxy.unmapped).toString());
+                StringBuilder sb = new StringBuilder(name);
+                if (passThrough) {
+                    sb.append(" has no method map and calls server methods whose name and")
+                            .append(" parameters it does not expose: ");
+                } else {
+                    sb.append(" calls server methods that no method map names: ");
+                }
+                result.failures.add(sb.append(proxy.unmapped).toString());
             }
         }
         for (String field : mapFields) {
@@ -321,6 +410,17 @@ public final class ConstraintMapCheck {
             result.failures.add("no constrainable proxy found: nothing was checked");
         }
         return result;
+    }
+
+    private static void cannotLink(String name, Throwable e, Result result) {
+        addOnce(new StringBuilder("cannot link ").append(name).append(": ").append(e)
+                .toString(), result);
+    }
+
+    private static void addOnce(String failure, Result result) {
+        if (!result.failures.contains(failure)) {
+            result.failures.add(failure);
+        }
     }
 
     /** Collects the server calls of one proxy. */
@@ -639,11 +739,25 @@ public final class ConstraintMapCheck {
                 .append(f.getName()).toString();
     }
 
+    /** The pairs of a map field, without any that holds a null, which is reported. */
     private static Method[] read(Field f, Result result) {
         try {
             f.setAccessible(true);
             Method[] map = (Method[]) f.get(null);
-            return map == null ? new Method[0] : map;
+            if (map == null) {
+                return new Method[0];
+            }
+            List<Method> pairs = new ArrayList<Method>();
+            for (int i = 0; i < map.length; i++) {
+                if (map[i] == null) {
+                    addOnce(new StringBuilder("method map ").append(fieldName(f))
+                            .append(" holds a null at element ").append(i).toString(), result);
+                } else if ((i & 1) == 1 && map[i - 1] != null) {
+                    pairs.add(map[i - 1]);
+                    pairs.add(map[i]);
+                }
+            }
+            return pairs.toArray(new Method[0]);
         } catch (IllegalAccessException | LinkageError e) {
             result.failures.add(new StringBuilder("cannot read ").append(fieldName(f))
                     .append(": ").append(e).toString());
@@ -704,11 +818,8 @@ public final class ConstraintMapCheck {
             c.getDeclaredFields();
             return c;
         } catch (ClassNotFoundException | LinkageError e) {
-            String failure = new StringBuilder("cannot load ").append(name)
-                    .append(": ").append(e).toString();
-            if (!result.failures.contains(failure)) {
-                result.failures.add(failure);
-            }
+            addOnce(new StringBuilder("cannot load ").append(name).append(": ").append(e)
+                    .toString(), result);
             return null;
         }
     }
@@ -727,7 +838,6 @@ public final class ConstraintMapCheck {
                         info.interfaces[i] = interfaces[i].replace('/', '.');
                     }
                 }
-                info.access = access;
             }
 
             @Override
