@@ -124,7 +124,7 @@ public final class ConstrainableRegistrarProxy
 	if (server instanceof RemoteMethodControl &&
 	    (proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMappings);
 	}
 	ConstrainableProxyUtil.verifyConsistentConstraints(

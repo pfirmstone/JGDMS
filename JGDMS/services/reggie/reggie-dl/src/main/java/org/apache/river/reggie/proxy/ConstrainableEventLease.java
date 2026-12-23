@@ -76,8 +76,9 @@ public final class ConstrainableEventLease
 	    constraints, proxy, methodMappings);
     }
     
-    static MethodConstraints reverseTranslateConstraints(MethodConstraints constraints) {
-	return ConstrainableProxyUtil.reverseTranslateConstraints(
+    static MethodConstraints reverseTranslateConstraints(MethodConstraints constraints)
+	    throws InvalidObjectException {
+	return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		constraints, methodMappings);
     }
 

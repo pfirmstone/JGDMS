@@ -1241,7 +1241,7 @@ public abstract class FiddlerRegistration implements LookupDiscoveryRegistration
 	    if (frServer instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)frServer).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		methodConstraints = ConstrainableProxyUtil.reverseTranslateConstraints(
+		methodConstraints = ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMapArray);
 	    } else {
 		ConstrainableProxyUtil.verifyConsistentConstraints

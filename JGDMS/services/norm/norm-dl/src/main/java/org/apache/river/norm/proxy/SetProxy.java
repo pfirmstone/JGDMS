@@ -556,7 +556,7 @@ public abstract class SetProxy extends AbstractProxy implements LeaseRenewalSet 
 	    MethodConstraints proxyCon = null;
 	    if ((proxyCon = ((RemoteMethodControl)spServer).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMap1And2);
 	    }
 	    ConstrainableProxyUtil.verifyConsistentConstraints(

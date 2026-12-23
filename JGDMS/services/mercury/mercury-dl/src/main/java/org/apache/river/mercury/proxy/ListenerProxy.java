@@ -233,7 +233,7 @@ public abstract class ListenerProxy implements RemoteEventListener,
 	    if (server instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMap1);
 	    }
 	    /* Verify the server and its constraints */

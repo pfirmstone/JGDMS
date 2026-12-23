@@ -240,7 +240,7 @@ final public class ConstrainableLandlordLease extends LandlordLease
 	if (ll.landlord() instanceof RemoteMethodControl && 
 	    (proxyCon = ((RemoteMethodControl)ll.landlord()).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMapArray);
 	}
 	/* basic validation of landlord and cookie were performed by

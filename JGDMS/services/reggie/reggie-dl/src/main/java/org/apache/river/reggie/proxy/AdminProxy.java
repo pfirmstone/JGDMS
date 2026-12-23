@@ -181,8 +181,9 @@ public abstract class AdminProxy
 		constraints, methodMappings);
     }
     
-    static MethodConstraints reverseTranslateConstraints(MethodConstraints constraints) {
-	return ConstrainableProxyUtil.reverseTranslateConstraints(
+    static MethodConstraints reverseTranslateConstraints(MethodConstraints constraints)
+	    throws InvalidObjectException {
+	return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		constraints, methodMappings);
     }
   

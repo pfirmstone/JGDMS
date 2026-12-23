@@ -459,7 +459,7 @@ public abstract class FiddlerProxy implements Administrable, LookupDiscoveryServ
 	    if (server instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMapArray);
 	    }
             ConstrainableProxyUtil.verifyConsistentConstraints

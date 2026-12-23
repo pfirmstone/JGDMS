@@ -203,7 +203,7 @@ public final class ConstrainableAdminProxy extends AdminProxy
 	if (admin instanceof RemoteMethodControl &&
 	    (proxyCon = ((RemoteMethodControl)admin).getConstraints()) != null) {
 	    // Constraints set during proxy deserialization.
-	    return ConstrainableProxyUtil.reverseTranslateConstraints(
+	    return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 		    proxyCon, methodMapArray);
 	}
 	/* basic validation of admin and spaceUuid was performed by

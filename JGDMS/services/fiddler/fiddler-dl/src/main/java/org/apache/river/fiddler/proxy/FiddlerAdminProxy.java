@@ -852,7 +852,7 @@ public abstract class FiddlerAdminProxy implements FiddlerAdmin, ReferentUuid {
 	    if (server instanceof RemoteMethodControl &&
 		(proxyCon = ((RemoteMethodControl)server).getConstraints()) != null) {
 		// Constraints set during proxy deserialization.
-		return ConstrainableProxyUtil.reverseTranslateConstraints(
+		return ConstrainableProxyUtil.reverseTranslateStubConstraints(
 			proxyCon, methodMapArray);
 	    }
 	    /* Verify the server and its constraints */
