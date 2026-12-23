@@ -59,11 +59,30 @@ class SnapshotFile extends LogFile {
 	    throw new InternalSpaceException(
 		"More than two snapshot files are present");
 
+	// A dummy .0 an earlier release left beside a complete snapshot
+	// (it did not track the dummy after a restart in the middle of
+	// the first snapshot): the newer is complete, as the older is only
+	// deleted when the newer commits. Keep it, and not the dummy.
+	//
+	if (snapshots.size() == 2 && suffix > 1
+		&& ((File)snapshots.get(0)).getName().equals(baseFile + "0")) {
+	    if (!deleteLogged((File)snapshots.get(0))) {
+		throw new InternalSpaceException("Cannot remove the dummy " +
+		    "snapshot " + snapshots.get(0) + "; remove it and restart");
+	    }
+	    recover[0] = (File)(snapshots.get(1));
+	    previousFilename = recover[0].getName();
+	}
 	// If there are two snapshots, delete the second (newest) one
 	//
-	if (snapshots.size() == 2) {
+	else if (snapshots.size() == 2) {
 	    File file = (File)snapshots.get(1);
-	    file.delete();
+	    // If the partial snapshot stays, the next start would take it
+	    // for the older of two and delete the good one.
+	    if (!deleteLogged(file)) {
+		throw new InternalSpaceException("Cannot remove the partial " +
+		    "snapshot " + file + "; remove it and restart");
+	    }
 
 	    // if there are two files and suffix==1 then we restarted while
 	    // writing the first (real) snapshot file. So report back null
@@ -72,6 +91,10 @@ class SnapshotFile extends LogFile {
 	    if (suffix == 1) {
 		suffix = 0;
 		recover[0] = null;
+		// The dummy stays until the next snapshot commits.  Left
+		// untracked it would stay for good, and a later restart
+		// with two snapshots would delete the good newer one.
+		previousFilename = ((File)snapshots.get(0)).getName();
 	    } else {
 		recover[0] = (File)(snapshots.get(0));
 		previousFilename = recover[0].getName();
@@ -110,7 +133,17 @@ class SnapshotFile extends LogFile {
 	return out;
     }
 
-    void commit() throws IOException {
+    /**
+     * Make the snapshot just written the current one and remove the one
+     * before it.
+     *
+     * @return <code>true</code> if no older snapshot remains.  If
+     *         <code>false</code> a restart finds two snapshots, takes the
+     *         newest for a partial one and recovers the older, so the log
+     *         files applied to the newest must be kept until
+     *         {@link #removeStale} succeeds.
+     */
+    synchronized boolean commit() throws IOException {
 	if (snapshotFile != null) {
 	    try {
 		close();   	        // close the stream and the file
@@ -119,11 +152,28 @@ class SnapshotFile extends LogFile {
 
 	// delete previous snapshot file if there was one
 	if (previousFilename != null) {
-	    File file = new File(baseDir, previousFilename);
-	    file.delete();
+	    stale.add(previousFilename);	// removed just below
 	}
 	previousFilename = fileName;
+	return removeStale();
     }
+
+    /**
+     * Retry removing the snapshots a commit could not remove.
+     *
+     * @return <code>true</code> if no older snapshot remains
+     */
+    synchronized boolean removeStale() {
+	for (java.util.Iterator<String> i = stale.iterator(); i.hasNext(); ) {
+	    if (deleteLogged(new File(baseDir, i.next()))) {
+		i.remove();
+	    }
+	}
+	return stale.isEmpty();
+    }
+
+    /** Older snapshots that could not be deleted, oldest first. */
+    private final java.util.Set<String> stale = new java.util.LinkedHashSet<String>();
 
     /**
      * Close the log, but don't remove it.

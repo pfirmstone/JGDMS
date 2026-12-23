@@ -19,6 +19,8 @@ package org.apache.river.norm.event;
 
 import java.io.IOException;
 import java.io.Serializable;
+import java.util.Collections;
+import net.jini.core.constraint.InvocationConstraints;
 import net.jini.core.event.RemoteEvent;
 import net.jini.core.event.RemoteEventListener;
 import net.jini.core.event.UnknownEventException;
@@ -129,8 +131,7 @@ public class EventTypeListenerDerFormatTest {
         MarshalledInstance mi = (MarshalledInstance)
             DerFormatTestSupport.getField(et, "marshalledListener");
 
-        assertEquals("EventType.setListener must use MarshallingFormat.ATOMIC_DER "
-            + "(not the legacy JOSS default)",
+        assertEquals("EventType.setListener must use MarshallingFormat.ATOMIC_DER (not the legacy JOSS default)",
             MarshallingFormat.ATOMIC_DER.getFormat(),
             DerFormatTestSupport.payloadFormatOf(mi));
     }
@@ -144,8 +145,7 @@ public class EventTypeListenerDerFormatTest {
         simulateRecoveredState(et);
 
         RemoteEventListener recovered = getListener(et);
-        assertEquals("getListener() must decode the DER-encoded marshalledListener "
-            + "back to an equivalent listener",
+        assertEquals("getListener() must decode the DER-encoded marshalledListener back to an equivalent listener",
             listener, recovered);
     }
 
@@ -172,13 +172,27 @@ public class EventTypeListenerDerFormatTest {
         // escaped a doPrivileged block (which only wraps checked exceptions),
         // silently killing the event-retry task.
         RemoteEventListener recovered = getListener(et);
-        assertNull("an unresolvable payloadFormat must be caught and treated as "
-            + "'listener not yet available', not propagate", recovered);
+        assertNull("an unresolvable payloadFormat must be caught and treated as 'listener not yet available', not propagate", recovered);
 
         // haveListener() must still report true -- the registration itself is
         // still there (marshalledListener != null); it just couldn't be
         // unpacked this attempt, so the caller (SendTask.tryOnce) schedules a
         // retry rather than dropping the registration outright.
         assertTrue(et.haveListener());
+    }
+
+    // ── the handback, a serial field declared Object ────────────────────────
+
+    @Test
+    public void handbackSurvivesADerRoundTripOfTheEventType() throws Exception {
+        InvocationConstraints der = new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null);
+        EventType et = new EventType(new EventTypeGenerator(), NOOP_MONITOR, 4L, new TestListener("l4"),
+                new MarshalledInstance("kept", Collections.emptyList(), der), null);
+
+        EventType recovered = (EventType)
+                new MarshalledInstance(et, Collections.emptyList(), der).get(false);
+
+        MarshalledInstance handback = (MarshalledInstance) DerFormatTestSupport.getField(recovered, "handback");
+        assertEquals("kept", handback.get(false));
     }
 }

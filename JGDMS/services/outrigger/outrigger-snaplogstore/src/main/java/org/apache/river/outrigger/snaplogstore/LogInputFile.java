@@ -117,7 +117,7 @@ class LogInputFile extends LogFile {
 	    try {
 		return new LogInputFile(baseLogFile, file);
 	    } catch (IOException e) {
-		file.delete();	// file is malformed -- remove it
+		deleteLogged(file);	// file is malformed -- remove it
 		return null;	// can't throw any reasonable exception,
 				// so signal the problem with a null
 	    }
@@ -153,11 +153,11 @@ class LogInputFile extends LogFile {
      * the given object.
      */
     synchronized void consume(BackEnd opOn) {
-	FileInputStream fin = null;
-	try {
-	    fin = new FileInputStream(file);
-	    DataInputStream din =
-		new DataInputStream(new BufferedInputStream(fin));
+	// The stream is closed on every path: while it is open Windows
+	// refuses to delete the file, so finished() could not remove it.
+	try (DataInputStream din =
+		new DataInputStream(new BufferedInputStream(
+					new FileInputStream(file)))) {
 	    ObjectInputStream in = new ObjectInputStream(din);
 
 	    long length = file.length();
@@ -304,21 +304,6 @@ class LogInputFile extends LogFile {
 
 	} catch (ClassNotFoundException e) {
 	    failure("unexpected class?", e);
-	} finally {
-	    /* Closed here, not left to the garbage collector: Windows does not
-	     * delete a file that is open, so finished() left every log it had
-	     * read in the store directory, and so did destroy() (seen
-	     * 2026-12-22 at 284ab193d: "Could not delete ...\image\LogStore.0",
-	     * then "Log destroyed"). A space started on that directory later
-	     * reads such a log again.
-	     */
-	    if (fin != null) {
-		try {
-		    fin.close();
-		} catch (IOException ignore) {
-		    // read to its end or already reported; nothing to add
-		}
-	    }
 	}
     }
 
@@ -348,9 +333,13 @@ class LogInputFile extends LogFile {
     /**
      * This log has been successfully drained, and committed -- it can be
      * removed.
+     *
+     * @return <code>true</code> if the file is gone, <code>false</code> if
+     *         it could not be removed.  The caller must then not apply the
+     *         file again: its contents are already in the snapshot.
      */
-    void finished() {
-	file.delete();
+    boolean finished() {
+	return deleteLogged(file);
     }
 
     public String toString() {

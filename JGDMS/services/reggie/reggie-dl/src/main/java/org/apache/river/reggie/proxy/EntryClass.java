@@ -26,6 +26,7 @@ import java.rmi.MarshalException;
 import java.rmi.UnmarshalException;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
+import net.jini.core.entry.Entry;
 import net.jini.core.entry.EntryWireField;
 import net.jini.core.entry.SerialEntry;
 import org.apache.river.api.io.AtomicSerial;
@@ -275,6 +276,18 @@ public class EntryClass {
     {
 	Class cls = 
 	    CodebaseProvider.loadClass(codebase, name, null, integrity, null);
+	/* The class name was chosen by whoever registered the attribute, and
+	 * so was the hash compared below. Nothing of the class is run
+	 * (entryForm() for the local hash here, entryForm() and a constructor
+	 * in EntryRep.get(), and with any of them its static initializer)
+	 * until it is known to be an entry class. MEASURED 2026-12-22 at
+	 * 189320f3e (EntryRepNonEntryClassTest, without this check): a public
+	 * class that is not an Entry was constructed, and the entryForm() of
+	 * a @SerialEntry one was run, before the cast to Entry refused it.
+	 */
+	if (!Entry.class.isAssignableFrom(cls))
+	    throw new UnmarshalException("incoming entry type: " + toString()
+					 + " is not an Entry");
 	EntryClass local;
 	try {
 	    local = ClassMapper.toEntryClassBase(cls).eclass;

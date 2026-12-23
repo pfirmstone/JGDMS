@@ -1012,6 +1012,17 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
 	    // bad/undecodable v2 body (codec) -- all surface as an UnusableEntryException.
 	    throw throwNewUnusableEntryException(message("Encountered an ",
 		"IOException while unmarshalling ", className), e);
+	} catch (LinkageError e) {
+	    /* The class name is the writer's, and a name can fail to link in
+	     * the reader. MEASURED 2026-12-22 at 189320f3e (review probes P4,
+	     * P5): a name differing only in case from a class in a classpath
+	     * directory on a case-insensitive file system gave
+	     * NoClassDefFoundError ("wrong name"), and an entry class whose
+	     * static initializer throws gave ExceptionInInitializerError. Each
+	     * left entry() as an Error, which a caller written to handle
+	     * UnusableEntryException does not catch.
+	     */
+	    throw throwNewUnusableEntryException(e);
 	}
     }
 

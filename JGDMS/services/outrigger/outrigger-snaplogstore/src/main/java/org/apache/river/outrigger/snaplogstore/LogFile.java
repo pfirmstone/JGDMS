@@ -21,6 +21,7 @@ import org.apache.river.outrigger.OutriggerServerImpl;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -191,6 +192,46 @@ class LogFile {
 
 	return highest;
     }
+
+    /**
+     * Delete <code>file</code>, logging at <code>WARNING</code> if that
+     * fails (typically because another process, such as a virus scanner or
+     * indexer, holds it open on Windows).  A log or snapshot that stays
+     * behind can be applied or recovered again by a later start, so the
+     * failure is never silent.
+     *
+     * @return <code>true</code> if the file no longer exists
+     */
+    static boolean deleteLogged(File file) {
+	IOException failure = null;
+	// A scanner or indexer usually lets go within moments.
+	for (int attempt = 0; attempt < DELETE_ATTEMPTS; attempt++) {
+	    try {
+		Files.deleteIfExists(file.toPath());
+		return true;
+	    } catch (IOException e) {
+		failure = e;
+	    }
+	    if (attempt + 1 < DELETE_ATTEMPTS) {
+		try {
+		    Thread.sleep(DELETE_PAUSE_MILLIS);
+		} catch (InterruptedException ie) {
+		    Thread.currentThread().interrupt();
+		    break;
+		}
+	    }
+	}
+	logger.log(Level.WARNING, new StringBuilder("Could not delete ")
+	    .append(file)
+	    .append(" (")
+	    .append(failure)
+	    .append("); it is retried, but a restart while it remains may recover stale state, so it must not be left in place")
+	    .toString());
+	return false;
+    }
+
+    private static final int DELETE_ATTEMPTS = 3;
+    private static final long DELETE_PAUSE_MILLIS = 50;
 
     /**
      * Destroy all log files associated with this stream. A delete that fails

@@ -1,0 +1,3 @@
+-exportcontents: \
+    au.net.zeus.jgdms.client
+-sources: true

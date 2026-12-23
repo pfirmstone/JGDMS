@@ -22,6 +22,7 @@ import au.net.zeus.jgdms.der.DerReader;
 import au.net.zeus.jgdms.der.DerWriter;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
+import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -123,6 +124,23 @@ public final class DerFieldStore {
      */
     record NestedRaw(byte[] rawBytes) {
         NestedRaw {
+            rawBytes = rawBytes.clone(); // defensive copy
+        }
+    }
+
+    /**
+     * Wrapper stored for an {@code Any}-resolved field (wireType {@code "any"}, STD-006 memo
+     * §2.1/§3 -- a serial field declared exactly {@code Object.class}, e.g.
+     * {@code net.jini.core.event.RemoteEvent.source}). Holds the raw TLV bytes of the complete
+     * {@code AnyElement} CHOICE encoding (a scalar {@code [0]}-{@code [9]} IMPLICIT primitive, an
+     * {@code atomicSerialObject [20]} / collection {@code [30]}/{@code [31]} EXPLICIT wrapper, or
+     * DER NULL). The actual decode is deferred to {@code DerGetArg.get(name, default)} (which
+     * lives in {@code der.object} and can call the package-private {@code AnyCodec.decode}),
+     * mirroring {@link NestedRaw} and keeping {@code der.getarg} free of any dependency on
+     * {@code der.object}.
+     */
+    record AnyRaw(byte[] rawBytes) {
+        AnyRaw {
             rawBytes = rawBytes.clone(); // defensive copy
         }
     }
@@ -378,13 +396,17 @@ public final class DerFieldStore {
         while (schemaIdx < fieldDefs.size()) {
             if (!seq.hasMore()) {
                 throw new DerException(
-                        "DerFieldStore: payload SEQUENCE for class '" + schema.className()
-                        + "' has fewer TLVs than its schema declares (missing field '"
-                        + fieldDefs.get(schemaIdx).wireName() + "', " + (fieldDefs.size() - schemaIdx)
-                        + " of " + fieldDefs.size() + " schema field(s) unfulfilled); per STD-006 "
-                        + "S3.9/S11.8 a TLV-count mismatch against the transmitted schema is "
-                        + "corruption or tampering, not schema evolution -- evolution is "
-                        + "@AtomicSerial's responsibility via GetArg, never the wire decoder's");
+                        new StringBuilder("DerFieldStore: payload SEQUENCE for class '")
+                        .append(schema.className())
+                        .append("' has fewer TLVs than its schema declares (missing field '")
+                        .append(fieldDefs.get(schemaIdx).wireName()).append("', ")
+                        .append(fieldDefs.size() - schemaIdx)
+                        .append(" of ").append(fieldDefs.size())
+                        .append(" schema field(s) unfulfilled); per STD-006 ")
+                        .append("S3.9/S11.8 a TLV-count mismatch against the transmitted schema is ")
+                        .append("corruption or tampering, not schema evolution -- evolution is ")
+                        .append("@AtomicSerial's responsibility via GetArg, never the wire decoder's")
+                        .toString());
             }
             AtomicSerialFieldDef def = fieldDefs.get(schemaIdx);
             final Object value;
@@ -412,8 +434,21 @@ public final class DerFieldStore {
                 value = readCollectionRawTlv(seq, def.wireType());
             } else if (classFree) {
                 // No class is resolved: enum and Class values are returned as their names
-                // (res is null here and must not be used).
+                // (res is null here and must not be used). This arm stays ahead of the "any"
+                // arm: a class-free decode refuses an Any field.
                 value = WireTypes.decodeClassFree(seq, def.wireType());
+            } else if (SchemaGenerator.ANY.equals(def.wireType())) {
+                // Any-resolved field (STD-006 memo §2.1/§3/§4 -- a serial field declared exactly
+                // Object.class, e.g. RemoteEvent.source): read the complete AnyElement TLV bytes
+                // (an IMPLICIT scalar, an EXPLICIT atomicSerialObject/collection wrapper, or DER
+                // NULL) without decoding, mirroring readNestedRawTlv. Actual decode is deferred to
+                // DerGetArg.get() in der.object, which can call the package-private
+                // AnyCodec.decode with the threaded nesting depth, DeserializationCompletion unit,
+                // and endpoint ResolutionContext -- keeping der.getarg free of any der.object
+                // dependency, same as the nested-record arm. WireTypes.decode's default arm
+                // hard-rejects "any" (fail-secure): this branch is what deliberately opts the
+                // token in, exactly as for "@AtomicSerial".
+                value = readAnyRawTlv(seq);
             } else {
                 value = WireTypes.decode(seq, def.wireType(), res);
             }
@@ -427,12 +462,14 @@ public final class DerFieldStore {
         // tampering), not a legitimate "new data, old schema" evolution case.
         if (seq.hasMore()) {
             throw new DerException(
-                    "DerFieldStore: payload SEQUENCE for class '" + schema.className()
-                    + "' has more TLVs than its schema declares (" + fieldDefs.size()
-                    + " schema field(s) exhausted with payload TLVs remaining); per STD-006 "
-                    + "S3.9/S11.8 a TLV-count mismatch against the transmitted schema is "
-                    + "corruption or tampering, not schema evolution -- evolution is "
-                    + "@AtomicSerial's responsibility via GetArg, never the wire decoder's");
+                    new StringBuilder("DerFieldStore: payload SEQUENCE for class '")
+                    .append(schema.className())
+                    .append("' has more TLVs than its schema declares (").append(fieldDefs.size())
+                    .append(" schema field(s) exhausted with payload TLVs remaining); per STD-006 ")
+                    .append("S3.9/S11.8 a TLV-count mismatch against the transmitted schema is ")
+                    .append("corruption or tampering, not schema evolution -- evolution is ")
+                    .append("@AtomicSerial's responsibility via GetArg, never the wire decoder's")
+                    .toString());
         }
 
         return new DecodeResult(Collections.unmodifiableMap(map), 0);
@@ -701,7 +738,7 @@ public final class DerFieldStore {
      * for decoding them via {@code ObjectCodec.decodeNested}.
      *
      * @param name the field name
-     * @return a defensive copy of the raw TLV bytes
+     * @return the stored raw TLV bytes, not a copy: the caller must not modify them
      * @throws IllegalStateException if the field is not a nested raw field
      *                               (check {@link #isNested(String)} first)
      */
@@ -709,19 +746,30 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof NestedRaw nr)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a nested raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a nested raw field").toString());
         }
-        return nr.rawBytes(); // NestedRaw.rawBytes() already returns a defensive copy
+        return nr.rawBytes();
+    }
+
+    /** A nested {@code @AtomicSerial} record (SEQUENCE or NULL), kept undecoded. */
+    private static NestedRaw readNestedRawTlv(DerReader seq) throws DerException {
+        return new NestedRaw(readTlvBytes(seq));
+    }
+
+    /**
+     * A complete {@code AnyElement} CHOICE encoding (STD-006 memo §4): an IMPLICIT scalar, an
+     * EXPLICIT {@code atomicSerialObject} or collection wrapper, or DER NULL; kept undecoded.
+     */
+    private static AnyRaw readAnyRawTlv(DerReader seq) throws DerException {
+        return new AnyRaw(readTlvBytes(seq));
     }
 
     /**
      * Reads the complete TLV bytes (tag + length + content) of the next item in
-     * {@code seq} as a raw byte array, without interpreting the TLV. Used to
-     * capture nested {@code @AtomicSerial} records (SEQUENCE or NULL) without
-     * decoding them here.
+     * {@code seq}, without interpreting the TLV.
      */
-    private static NestedRaw readNestedRawTlv(DerReader seq) throws DerException {
-        // Peek the tag to determine whether this is NULL (2 bytes) or a SEQUENCE
+    private static byte[] readTlvBytes(DerReader seq) throws DerException {
         DerReader.TlvHeader hdr = seq.readTlvHeader();
         byte[] content = seq.readRawContent(hdr.contentLength());
 
@@ -733,7 +781,7 @@ public final class DerFieldStore {
         System.arraycopy(tagBytes,    0, raw, pos, tagBytes.length);    pos += tagBytes.length;
         System.arraycopy(lengthBytes, 0, raw, pos, lengthBytes.length); pos += lengthBytes.length;
         System.arraycopy(content,     0, raw, pos, content.length);
-        return new NestedRaw(raw);
+        return raw;
     }
 
     /**
@@ -749,17 +797,7 @@ public final class DerFieldStore {
     private static NestedArrayRaw readNestedArrayRawTlv(DerReader seq,
                                                          String componentClassName)
             throws DerException {
-        DerReader.TlvHeader hdr = seq.readTlvHeader();
-        byte[] content = seq.readRawContent(hdr.contentLength());
-
-        byte[] tagBytes    = hdr.tag().encode();
-        byte[] lengthBytes = DerWriter.encodeLength(hdr.contentLength());
-        byte[] raw = new byte[tagBytes.length + lengthBytes.length + content.length];
-        int pos = 0;
-        System.arraycopy(tagBytes,    0, raw, pos, tagBytes.length);    pos += tagBytes.length;
-        System.arraycopy(lengthBytes, 0, raw, pos, lengthBytes.length); pos += lengthBytes.length;
-        System.arraycopy(content,     0, raw, pos, content.length);
-        return new NestedArrayRaw(raw, componentClassName);
+        return new NestedArrayRaw(readTlvBytes(seq), componentClassName);
     }
 
     /**
@@ -775,17 +813,45 @@ public final class DerFieldStore {
      */
     private static CollectionRaw readCollectionRawTlv(DerReader seq, String wireType)
             throws DerException {
-        DerReader.TlvHeader hdr = seq.readTlvHeader();
-        byte[] content = seq.readRawContent(hdr.contentLength());
+        return new CollectionRaw(readTlvBytes(seq), wireType);
+    }
 
-        byte[] tagBytes    = hdr.tag().encode();
-        byte[] lengthBytes = DerWriter.encodeLength(hdr.contentLength());
-        byte[] raw = new byte[tagBytes.length + lengthBytes.length + content.length];
-        int pos = 0;
-        System.arraycopy(tagBytes,    0, raw, pos, tagBytes.length);    pos += tagBytes.length;
-        System.arraycopy(lengthBytes, 0, raw, pos, lengthBytes.length); pos += lengthBytes.length;
-        System.arraycopy(content,     0, raw, pos, content.length);
-        return new CollectionRaw(raw, wireType);
+    // =========================================================================
+    // Any-resolved field access (STD-006 memo §2.1/§3/§4)
+    // =========================================================================
+
+    /**
+     * Returns {@code true} if the named field holds an {@code Any}-resolved raw record (wireType
+     * {@code "any"}), regardless of whether the value is the DER NULL sentinel or a real value.
+     *
+     * <p>A field that is absent (name not defined in the schema) returns {@code false} here; the
+     * caller checks {@link #defaulted(String)} and returns the default value.
+     *
+     * @param name the field name
+     * @return {@code true} if the stored value is an {@link AnyRaw} wrapper
+     */
+    public boolean isAny(String name) {
+        return fields.get(name) instanceof AnyRaw;
+    }
+
+    /**
+     * Returns the raw TLV bytes for an {@code Any}-resolved field (a complete {@code AnyElement}
+     * CHOICE encoding). The caller (in {@code der.object}) is responsible for decoding them via
+     * the package-private {@code AnyCodec.decode}.
+     *
+     * @param name the field name
+     * @return the stored raw TLV bytes, not a copy: the caller must not modify them
+     * @throws IllegalStateException if the field is not an Any raw field
+     *                               (check {@link #isAny(String)} first)
+     */
+    public byte[] rawAny(String name) {
+        Object v = fields.get(name);
+        if (!(v instanceof AnyRaw ar)) {
+            throw new IllegalStateException(
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not an Any raw field").toString());
+        }
+        return ar.rawBytes();
     }
 
     // =========================================================================
@@ -815,7 +881,7 @@ public final class DerFieldStore {
      * {@code ObjectCodec.decodeCollection}.
      *
      * @param name the field name
-     * @return a defensive copy of the raw TLV bytes
+     * @return the stored raw TLV bytes, not a copy: the caller must not modify them
      * @throws IllegalStateException if the field is not a collection raw field
      *                               (check {@link #isCollection(String)} first)
      */
@@ -823,9 +889,10 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof CollectionRaw cr)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a collection raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a collection raw field").toString());
         }
-        return cr.rawBytes(); // CollectionRaw.rawBytes() already returns a defensive copy
+        return cr.rawBytes();
     }
 
     /**
@@ -841,7 +908,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof CollectionRaw cr)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a collection raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a collection raw field").toString());
         }
         return cr.wireType();
     }
@@ -872,7 +940,7 @@ public final class DerFieldStore {
      * for decoding via {@code ObjectCodec.decodeNestedArray}.
      *
      * @param name the field name
-     * @return a defensive copy of the raw TLV bytes
+     * @return the stored raw TLV bytes, not a copy: the caller must not modify them
      * @throws IllegalStateException if the field is not a nested array raw field
      *                               (check {@link #isNestedArray(String)} first)
      */
@@ -880,9 +948,10 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof NestedArrayRaw nar)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a nested array raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a nested array raw field").toString());
         }
-        return nar.rawBytes(); // NestedArrayRaw.rawBytes() already returns a defensive copy
+        return nar.rawBytes();
     }
 
     /**
@@ -898,7 +967,8 @@ public final class DerFieldStore {
         Object v = fields.get(name);
         if (!(v instanceof NestedArrayRaw nar)) {
             throw new IllegalStateException(
-                    "DerFieldStore: field '" + name + "' is not a nested array raw field");
+                    new StringBuilder("DerFieldStore: field '").append(name)
+                    .append("' is not a nested array raw field").toString());
         }
         return nar.componentClassName();
     }
@@ -909,9 +979,9 @@ public final class DerFieldStore {
 
     @Override
     public String toString() {
-        return "DerFieldStore{className='" + schema.className()
-                + "', presentFields=" + presentFieldNames()
-                + ", trailingDiscarded=" + trailingDiscarded + '}';
+        return new StringBuilder("DerFieldStore{className='").append(schema.className())
+                .append("', presentFields=").append(presentFieldNames())
+                .append(", trailingDiscarded=").append(trailingDiscarded).append('}').toString();
     }
 
     // =========================================================================
@@ -1024,13 +1094,14 @@ public final class DerFieldStore {
     public static Object decodeScalarArrayClassFree(byte[] elementSequence, String wireType,
                                                     int maxElements) throws DerException {
         if (!isScalarArrayWireType(wireType)) {
-            throw new DerException("DerFieldStore: '" + wireType + "' is not a scalar array type");
+            throw new DerException(new StringBuilder("DerFieldStore: '").append(wireType)
+                    .append("' is not a scalar array type").toString());
         }
         DerReader elements = new DerReader(elementSequence).readSequence();
         for (int n = 1; elements.hasMore(); n++) {
             if (n > maxElements) {
-                throw new DerException("DerFieldStore: '" + wireType + "' has more than "
-                        + maxElements + " elements");
+                throw new DerException(new StringBuilder("DerFieldStore: '").append(wireType)
+                        .append("' has more than ").append(maxElements).append(" elements").toString());
             }
             elements.skip(elements.readTlvHeader().contentLength());
         }
