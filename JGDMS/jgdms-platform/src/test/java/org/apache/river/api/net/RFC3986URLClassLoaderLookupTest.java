@@ -18,6 +18,7 @@
 package org.apache.river.api.net;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -31,6 +32,11 @@ import java.net.URL;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -39,6 +45,7 @@ import org.junit.Assume;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -193,6 +200,90 @@ public class RFC3986URLClassLoaderLookupTest {
                 assertTrue(causeOfNotFound(loader, "p.Broken") instanceof IOException);
             }
         }
+    }
+
+    /**
+     * Java reports a file it may not open as {@code FileNotFoundException}, the
+     * exception of an absent jar.  The name holds characters a URL escapes.
+     * Skipped where a file cannot be closed to readers (a privileged user).
+     */
+    @Test
+    public void aJarThatIsThereAndWillNotOpenIsReportedAsTheCause() throws Exception {
+        File held = jar(directory(), "held jar+1.jar", null);
+        URL url = held.toURI().toURL();
+        try (Closeable closed = closedToReaders(held);
+                RFC3986URLClassLoader loader = new RFC3986URLClassLoader(new URL[]{ url }, null)) {
+            Assume.assumeFalse("the jar can still be opened here", opens(held));
+            Throwable cause = causeOfNotFound(loader, PRESENT);
+            assertTrue(String.valueOf(cause), cause instanceof IOException);
+        }
+    }
+
+    /** The same for a class file of a directory of the search path. */
+    @Test
+    public void aClassFileThatIsThereAndWillNotOpenIsReportedAsTheCause() throws Exception {
+        File dir = directory();
+        File file = new File(dir, "Held.class");
+        file.deleteOnExit();
+        Files.write(file.toPath(), presentBytes());
+        try (Closeable closed = closedToReaders(file);
+                RFC3986URLClassLoader loader = new RFC3986URLClassLoader(
+                        new URL[]{ dir.toURI().toURL() }, null)) {
+            Assume.assumeFalse("the file can still be opened here", opens(file));
+            Throwable cause = causeOfNotFound(loader, "Held");
+            assertTrue(String.valueOf(cause), cause instanceof IOException);
+        }
+    }
+
+    /** Which {@code file:} URLs name a file that is there: escapes, host forms and UNC names. */
+    @Test
+    public void aFileUrlIsReadAsTheJarHandlerReadsIt() throws Exception {
+        File there = jar(directory(), "a b+c%41#.jar", null);
+        URL url = there.toURI().toURL();
+        assertTrue(url.toString(), RFC3986URLClassLoader.isFileThatIsThere(url));
+        assertTrue(RFC3986URLClassLoader.isFileThatIsThere(new URL("file", "localhost", url.getFile())));
+        assertFalse(RFC3986URLClassLoader.isFileThatIsThere(new File(there.getParentFile(), "no.jar").toURI().toURL()));
+        assertFalse("a directory is no jar",
+                RFC3986URLClassLoader.isFileThatIsThere(there.getParentFile().toURI().toURL()));
+        assertFalse(RFC3986URLClassLoader.isFileThatIsThere(new URL("http://localhost/x.jar")));
+        assertFalse(RFC3986URLClassLoader.isFileThatIsThere(null));
+    }
+
+    /** A host other than the local name is a UNC name.  Needs the Windows administrative share. */
+    @Test
+    public void aFileUrlWithAHostIsReadAsAUncName() throws Exception {
+        File there = jar(directory(), "shared.jar", null);
+        String path = there.getAbsolutePath();
+        Assume.assumeTrue(path.length() > 2 && path.charAt(1) == ':');
+        String share = new StringBuilder("/").append(path.charAt(0)).append('$')
+                .append(path.substring(2).replace('\\', '/')).toString();
+        Assume.assumeTrue(new File(new StringBuilder("//127.0.0.1").append(share).toString()).isFile());
+        assertTrue(RFC3986URLClassLoader.isFileThatIsThere(new URL("file", "127.0.0.1", share)));
+    }
+
+    private static boolean opens(File file) {
+        try (InputStream in = new FileInputStream(file)) {
+            return true;
+        } catch (IOException refused) {
+            return false;
+        }
+    }
+
+    /** Keeps {@code file} from being opened until the result is closed. */
+    private static Closeable closedToReaders(final File file) throws Exception {
+        if (File.separatorChar == '\\') {
+            OpenOption noShare = (OpenOption) Class.forName("com.sun.nio.file.ExtendedOpenOption")
+                    .getField("NOSHARE_READ").get(null);
+            return Files.newByteChannel(file.toPath(), StandardOpenOption.READ, noShare);
+        }
+        final Set<PosixFilePermission> before = Files.getPosixFilePermissions(file.toPath());
+        Files.setPosixFilePermissions(file.toPath(), EnumSet.noneOf(PosixFilePermission.class));
+        return new Closeable() {
+            @Override
+            public void close() throws IOException {
+                Files.setPosixFilePermissions(file.toPath(), before);
+            }
+        };
     }
 
     @Test

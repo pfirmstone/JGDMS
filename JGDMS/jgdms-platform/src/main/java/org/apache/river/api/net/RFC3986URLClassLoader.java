@@ -705,15 +705,16 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
                 sepIdx += 2;
                 prfixName = file.substring(sepIdx);
             }
+            URL jarURL = null;
             try {
-                URL jarURL = ((JarURLConnection) url
+                jarURL = ((JarURLConnection) url
                         .openConnection()).getJarFileURL();
                 JarFile jfile = loader.openJarFile(jarURL);
                 URLJarHandler jarH = new URLJarHandler(url, jarURL, jfile, prfixName, loader);
                 // TODO : to think what we should do with indexes & manifest.class file here
                 return jarH;
             } catch (IOException e) {
-                loader.couldNotOpen(url, e);
+                loader.couldNotOpen(url, jarURL, e);
             }
             return null;
         }
@@ -1523,8 +1524,9 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             sepIdx += 2;
             prefixName = file.substring(sepIdx);
         }
+        URL jarURL = null;
         try {
-            URL jarURL = ((JarURLConnection) url
+            jarURL = ((JarURLConnection) url
                     .openConnection()).getJarFileURL();
             JarFile jf = openJarFile(jarURL);
             URLJarHandler jarH = new URLJarHandler(url, jarURL, jf, prefixName, this);
@@ -1544,14 +1546,18 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
             }
             return jarH;
         } catch (IOException e) {
-            couldNotOpen(url, e);
+            couldNotOpen(url, jarURL, e);
         }
         return null;
     }
 
     /** Remembers why a jar of the search path could not be opened, unless it is simply not there. */
-    private void couldNotOpen(URL url, IOException e) {
-        if (!meansNotThere(e)) {
+    private void couldNotOpen(URL url, URL jarURL, IOException e) {
+        // Java throws FileNotFoundException for a file that is there and will
+        // not open (held by another process, no permission), so for a jar in
+        // the file system the file itself is asked (Opus review 2026-12-23;
+        // measured on Windows, RFC3986URLClassLoaderLookupTest).
+        if (!meansNotThere(e) || isFileThatIsThere(jarURL)) {
             logger.log(Level.WARNING, "A jar of the search path cannot be opened and is not searched again: {0}: {1}",
                     new Object[]{url, e});
             unopenedElement = e;
@@ -1564,6 +1570,33 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
      */
     private static boolean meansNotThere(IOException e) {
         return e instanceof FileNotFoundException || e instanceof java.nio.file.NoSuchFileException;
+    }
+
+    /**
+     * Whether {@code jarURL} is a {@code file:} URL of a file that exists.  The
+     * name is read as the JDK's {@code jar:} handler reads it: {@code %XX}
+     * escapes are decoded and a {@code +} stays a {@code +}; a host other than
+     * the local one makes it a UNC name.
+     *
+     * @param jarURL the URL of a jar, or {@code null}
+     */
+    static boolean isFileThatIsThere(URL jarURL) {
+        if (jarURL == null || !"file".equalsIgnoreCase(jarURL.getProtocol())) { //$NON-NLS-1$
+            return false;
+        }
+        String path = jarURL.getFile();
+        try {
+            path = URIEncoderDecoder.decode(path);
+        } catch (UnsupportedEncodingException e) {
+            // UTF-8 is always supported
+        } catch (IllegalArgumentException notAnEscape) {
+            // a '%' that starts no escape: the name as it is written
+        }
+        String host = jarURL.getHost();
+        if (host != null && !host.isEmpty() && !"localhost".equalsIgnoreCase(host) && !"~".equals(host)) { //$NON-NLS-1$ //$NON-NLS-2$
+            path = new StringBuilder("//").append(host).append(path).toString(); //$NON-NLS-1$
+        }
+        return new File(path).isFile();
     }
 
     /**
