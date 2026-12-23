@@ -17,9 +17,11 @@
 
 package au.net.zeus.jgdms.der.object;
 
+import au.net.zeus.jgdms.der.DerException;
 import au.net.zeus.jgdms.der.DerReader;
 import au.net.zeus.jgdms.der.DerWriter;
 import au.net.zeus.jgdms.der.Tag;
+import au.net.zeus.jgdms.der.inspect.EndpointLocator;
 import au.net.zeus.jgdms.der.object.fixtures.AnyFieldRecord;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
@@ -97,6 +99,21 @@ class AnyNullHasOneEncodingTest {
         return HexFormat.ofDelimiter(" ").parseHex(octets);
     }
 
+    /** Walks, with the class-free locator, a nested record whose one field is sent as {@code wireType}. */
+    private static void locate(String wireType, String fieldOctets) throws IOException {
+        AtomicSerialSchemaRecord schema = new AtomicSerialSchemaRecord(AnyFieldRecord.class.getName(),
+                (byte[]) null, List.of(new AtomicSerialFieldDef("value", wireType)));
+        byte[] payload = DerWriter.writeSequence(List.of(DerWriter.writeSequence(List.of(hex(fieldOctets)))));
+        byte[] record = DerWriter.writeSequence(List.of(
+                DerWriter.writeOctetString(schema.encode()), DerWriter.writeOctetString(payload)));
+        new EndpointLocator().locateNestedField(record, 0, record.length, "$");
+    }
+
+    private static void assertLocatorRefuses(String because, String wireType, String fieldOctets) {
+        DerException e = assertThrows(DerException.class, () -> locate(wireType, fieldOctets));
+        assertTrue(e.getMessage().contains(because), e::getMessage);
+    }
+
     /** Decodes an {@code AnyFieldRecord} whose one field is sent as {@code wireType}. */
     private static Object decode(String wireType, String fieldOctets) throws Exception {
         AtomicSerialSchemaRecord schema = new AtomicSerialSchemaRecord(AnyFieldRecord.class.getName(),
@@ -164,5 +181,35 @@ class AnyNullHasOneEncodingTest {
         assertEquals(1, ((Map<?, ?>) decode("map:{any}{any}", "31 07 30 05 05 00 83 01 01")).size());
         // SET OF { SEQUENCE { NULL, [3] 1 }, SEQUENCE { [20] { NULL }, [3] 2 } }: keys ascending
         assertRefused("map:{any}{any}", "31 10 30 05 05 00 83 01 01 30 07 B4 02 05 00 83 01 02");
+    }
+
+    /** {@code EndpointLocator} is the third reader of {@code any}: it refuses the same form. */
+    @Test
+    void theLocatorRefusesAWrappedNull() throws Exception {
+        locate("any", "05 00");
+        locate("set:any", "31 05 05 00 83 01 01");
+        String wrapped = "must not wrap NULL";
+        assertLocatorRefuses(wrapped, "any", "B4 02 05 00");
+        assertLocatorRefuses(wrapped, "set:any", "31 06 05 00 B4 02 05 00");
+        assertLocatorRefuses(wrapped, "map:{any}{any}", "31 10 30 05 05 00 83 01 01 30 07 B4 02 05 00 83 01 02");
+        // its other checks are as before: null twice in the one form, and a non-minimal INTEGER
+        assertLocatorRefuses("octet order", "set:any", "31 04 05 00 05 00");
+        assertLocatorRefuses("Non-canonical INTEGER", "any", "83 02 00 01");
+    }
+
+    /**
+     * {@code [30]} and {@code [31]} never hold NULL either. In a field typed as a collection NULL is a null collection, so
+     * reading the wrapped value as that would give null a second form again.
+     */
+    @Test
+    void aCollectionWrapperNeverHoldsNull() {
+        for (String wrapped : new String[] { "BE 02 05 00", "BF 1F 02 05 00" }) {
+            IOException e = assertThrows(IOException.class, () -> decode("any", wrapped), wrapped);
+            assertTrue(e.getMessage().contains("inner tag must be"), e::toString);
+            assertLocatorRefuses("Any collection", "any", wrapped);
+        }
+        // as set elements, after the bare NULL
+        assertThrows(IOException.class, () -> decode("set:any", "31 06 05 00 BE 02 05 00"));
+        assertThrows(IOException.class, () -> decode("set:any", "31 07 05 00 BF 1F 02 05 00"));
     }
 }

@@ -432,7 +432,7 @@ final class AnyCodec {
             // null twice and a map:{any}{any} two null keys, each pair passing the strictly ascending
             // check because the two encodings differ (measured 2026-12-23 at 0a752ddfd: the set
             // 31 06 05 00 B4 02 05 00 decoded to [null, null]).
-            if (innerTlv[0] == TAG_NULL) {
+            if (ObjectCodec.isAnyObjectArmNull(innerTlv[0])) {
                 throw new DerException(new StringBuilder("AnyCodec.decode: atomicSerialObject Any tag [20] must not ")
                         .append("wrap NULL: a null Any value is the bare DER NULL (fail-secure, one encoding per value)")
                         .toString());

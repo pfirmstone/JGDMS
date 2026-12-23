@@ -52,7 +52,7 @@ import java.util.Objects;
  * <p>The locator is read-only. It walks the bytes against the schema chains they carry, using
  * the codec's own class-free checks ({@link SchemaChain#decodeChain},
  * {@link DerFieldStore#classFree}, {@link DerFieldStore#validateValueClassFree},
- * {@link ObjectCodec#validateAnyScalarArm}) and its ceilings ({@link ObjectCodec#MAX_NESTING},
+ * {@link ObjectCodec#validateAnyScalarArm}, {@link ObjectCodec#isAnyObjectArmNull}) and its ceilings ({@link ObjectCodec#MAX_NESTING},
  * {@link ObjectCodec#MAX_COLLECTION}, {@link ProxyWireSupport#MAX_PROXY_INTERFACES},
  * {@link DerInputLimits#maxMarshalledInstanceNesting()}). It descends into nested records,
  * {@code [8]} proxies (interface names and handler), {@code @AtomicSerial} arrays, collections
@@ -768,6 +768,10 @@ public final class EndpointLocator {
             Ctx ic = c.push(frame(Kind.ANY, c, t)).depth(next);
             if (n == 20) {
                 walkSlot(inner.start, inner.end, ic, false);
+                // after the walk, which refuses a malformed NULL and reads a well-formed one as null: right for a typed slot only
+                if (ObjectCodec.isAnyObjectArmNull(buf[inner.start])) {
+                    throw fail(c, "atomicSerialObject Any tag [20] must not wrap NULL");
+                }
                 return;
             }
             boolean canonical = n == 30;

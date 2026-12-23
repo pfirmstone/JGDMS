@@ -1621,6 +1621,19 @@ public final class ObjectCodec {
         AnyCodec.decodeScalar(contextTag, content);
     }
 
+    /**
+     * Whether the TLV inside an {@code atomicSerialObject [20]} wrapper is a NULL, which STD-006 sec.3.12 forbids: a null
+     * {@code Any} value is the bare DER NULL, so it has one encoding. The three readers of {@code any} ({@code AnyCodec}, the
+     * stream admission walk and {@code EndpointLocator}) each ask here and refuse in their own words. Judged on the
+     * identifier octet alone, so a malformed NULL counts; a reader that words a malformed NULL differently tests for that first.
+     *
+     * @param identifierOctet the first octet of the wrapped TLV
+     * @return {@code true} if the wrapped TLV is a NULL
+     */
+    public static boolean isAnyObjectArmNull(byte identifierOctet) {
+        return identifierOctet == 0x05;
+    }
+
     private static void requireWithinMaxCollection(int count, String fieldName) throws DerException {
         if (count > MAX_COLLECTION) {
             throw new DerException(

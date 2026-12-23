@@ -134,16 +134,21 @@ class AnyWrappedNullRegionAdmissionTest {
     }
 
     private static byte[] withMarkerReplaced(byte[] stream) {
+        return withReplaced(stream, SHORT_MARKER, WRAPPED_NULL);
+    }
+
+    private static byte[] withReplaced(byte[] stream, byte[] marker, byte[] replacement) {
+        assertEquals(marker.length, replacement.length, "the enclosing lengths stay true");
         int at = -1;
-        for (int i = 0; i + SHORT_MARKER.length <= stream.length; i++) {
-            if (Arrays.equals(stream, i, i + SHORT_MARKER.length, SHORT_MARKER, 0, SHORT_MARKER.length)) {
+        for (int i = 0; i + marker.length <= stream.length; i++) {
+            if (Arrays.equals(stream, i, i + marker.length, marker, 0, marker.length)) {
                 assertEquals(-1, at, "the marker occurs once");
                 at = i;
             }
         }
         assertTrue(at >= 0, "the marker is in the stream");
         byte[] bad = stream.clone();
-        System.arraycopy(WRAPPED_NULL, 0, bad, at, WRAPPED_NULL.length);
+        System.arraycopy(replacement, 0, bad, at, replacement.length);
         return bad;
     }
 
@@ -223,6 +228,27 @@ class AnyWrappedNullRegionAdmissionTest {
     @Test
     void inTheHandlerOfAProxyHeldInARecord() throws Exception {
         assertRefusedByTheWalk(0xA1, new Idle(1, proxyOver(N)));
+    }
+
+    /** {@code [30]} and {@code [31]} never hold NULL: admission refuses both in a field nothing reads. */
+    @Test
+    void aNullInsideACollectionWrapperInAnUnreadField() throws Exception {
+        // the Integer each NULL replaces is as long as its wrapper
+        assertCollectionWrapperRefused(N, SHORT_MARKER, new byte[] { (byte) 0xBE, 0x02, 0x05, 0x00 });
+        assertCollectionWrapperRefused(0x5A5A5A, new byte[] { (byte) 0x83, 0x03, 0x5A, 0x5A, 0x5A },
+                new byte[] { (byte) 0xBF, 0x1F, 0x02, 0x05, 0x00 });
+    }
+
+    private static void assertCollectionWrapperRefused(Integer value, byte[] marker, byte[] wrapper) throws Exception {
+        byte[] good = streamOf(new Idle(1, value));
+        open(good).close();
+        byte[] bad = withReplaced(good, marker, wrapper);
+        AnyFieldStreamAdmissionTest.BUILT.set(0);
+        IOException refused = assertThrows(IOException.class, () -> open(bad));
+        assertTrue(DerStreamAdmissionCharacterisationTest.chain(refused)
+                .contains("StreamSchemaDedup: Any collection inner tag must be SEQUENCE or SET"),
+                () -> DerStreamAdmissionCharacterisationTest.chain(refused));
+        assertEquals(0, AnyFieldStreamAdmissionTest.BUILT.get(), "admission builds nothing");
     }
 
     /** {@code [9]}: a top-level array of records has an entry point of its own into the walk. */

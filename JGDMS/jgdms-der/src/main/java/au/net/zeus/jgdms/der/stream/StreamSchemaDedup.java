@@ -1803,8 +1803,11 @@ final class StreamSchemaDedup {
             Range inner = readExplicitInner(in, r);
             // STD-006 sec.3.12: a null Any value is the bare NULL, never wrapped. AnyCodec refuses the wrapped form in a field
             // that is read; admission is the only check of one that is not.
-            if (verify && isNullTlv(in, inner.start, inner.end)) {
-                throw new DerException("StreamSchemaDedup: atomicSerialObject Any tag [20] must not wrap NULL");
+            if (verify) {
+                isNullTlv(in, inner.start, inner.end);   // first, so a malformed NULL is refused in this walk's usual words
+                if (ObjectCodec.isAnyObjectArmNull(in[inner.start])) {
+                    throw new DerException("StreamSchemaDedup: atomicSerialObject Any tag [20] must not wrap NULL");
+                }
             }
             out.begin(t);
             transformNestedSite(in, inner.start, inner.end, depth, out);
