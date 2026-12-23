@@ -27,7 +27,9 @@ import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
 import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 import org.apache.river.api.io.AtomicSerial;
+import org.apache.river.api.io.Replace;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -92,6 +94,41 @@ class AnyNullHasOneEncodingTest {
 
         public Typed(AtomicSerial.GetArg arg) throws IOException, ClassNotFoundException {
             value = arg.get("value", null, Stateless.class);
+        }
+    }
+
+    /** Not {@code @AtomicSerial}, and its replacement is null. */
+    static final class Vanishing implements Runnable, Replace {
+        @Override
+        public Object writeReplace() {
+            return null;
+        }
+
+        @Override
+        public void run() {
+        }
+    }
+
+    /** Holds a {@link Vanishing} in a field typed as an interface, which travels as a nested record. */
+    @AtomicSerial
+    public static final class Slot {
+        public static AtomicSerial.SerialForm[] serialForm() {
+            return new AtomicSerial.SerialForm[] { new AtomicSerial.SerialForm("value", Runnable.class) };
+        }
+
+        public static void serialize(AtomicSerial.PutArg arg, Slot s) throws IOException {
+            arg.put("value", s.value);
+            arg.writeArgs();
+        }
+
+        private final Runnable value;
+
+        Slot(Runnable value) {
+            this.value = value;
+        }
+
+        public Slot(AtomicSerial.GetArg arg) throws IOException, ClassNotFoundException {
+            value = arg.get("value", null, Runnable.class);
         }
     }
 
@@ -211,5 +248,21 @@ class AnyNullHasOneEncodingTest {
         // as set elements, after the bare NULL
         assertThrows(IOException.class, () -> decode("set:any", "31 06 05 00 BE 02 05 00"));
         assertThrows(IOException.class, () -> decode("set:any", "31 07 05 00 BF 1F 02 05 00"));
+    }
+
+    /** Written as NULL it would be {@code [20] { NULL }} at an {@code any} position, and a silent null in a typed field. */
+    @Test
+    void aWriteReplaceThatGivesNullIsRefusedOnEncode() throws Exception {
+        AtomicSerialSchemaRecord anySchema = SchemaGenerator.generate(AnyFieldRecord.class);
+        assertRefusedOnEncode(() ->
+                ObjectCodec.encode(new AnyFieldRecord(new Vanishing()), AnyFieldRecord.class, anySchema));
+        AtomicSerialSchemaRecord typedSchema = SchemaGenerator.generate(Slot.class);
+        assertRefusedOnEncode(() -> ObjectCodec.encode(new Slot(new Vanishing()), Slot.class, typedSchema));
+    }
+
+    private static void assertRefusedOnEncode(Executable encode) {
+        DerException e = assertThrows(DerException.class, encode);
+        assertTrue(e.getMessage().contains(Vanishing.class.getName()) && e.getMessage().contains("gave null"),
+                e::getMessage);
     }
 }

@@ -1943,11 +1943,19 @@ public final class ObjectCodec {
         // DER replacement: a registered non-@AtomicSerial value (e.g. an
         // AccessControlContext) is substituted with its @AtomicSerial serializer
         // before encoding; unregistered/already-@AtomicSerial values pass through.
+        Class<?> replaced = value.getClass();
         try {
             value = au.net.zeus.jgdms.der.serial.DerReplacer.replace(value);
         } catch (java.io.IOException e) {
             throw new DerException(new StringBuilder("DER replacement failed for nested field '")
                     .append(fieldName).append("': ").append(e.getMessage()).toString(), e);
+        }
+        // Refused, not written as NULL: in an any position this call is inside the [20] wrapper, where NULL is never written
+        // (STD-006 sec.3.12), and in a typed field it would turn a value the sender holds into null without a word.
+        if (value == null) {
+            throw new DerException(new StringBuilder("ObjectCodec: writeReplace() of ").append(replaced.getName())
+                    .append(" gave null for nested field '").append(fieldName)
+                    .append("': a null is encoded only from a null value").toString());
         }
 
         // Depth check BEFORE recursing (depth + 1 will be the child's depth)
