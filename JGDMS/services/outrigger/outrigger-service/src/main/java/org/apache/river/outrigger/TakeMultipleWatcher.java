@@ -312,12 +312,11 @@ class TakeMultipleWatcher extends QueryWatcher implements Transactable {
 	    notifyAll();
 
 	    /* If we have a partial result we could try to return it,
-	     * but if we are a persistent space the attempt to log
-	     * the take will fail with a CannotJoinException, so it
-	     * seems cleaner to just fail here (same thing might happen
-	     * if we are resolved, but once we think we are resolved
-	     * and may have returned from waitOnResolution seem
-	     * cleaner to not try and set toThrow). 
+	     * but it seems cleaner to just fail here. A take captured
+	     * before the transaction completed is logged and returned all
+	     * the same, see OutriggerServerImpl.logTakeUnderTxn, once we
+	     * think we are resolved and may have returned from
+	     * waitOnResolution, so toThrow is not set then.
 	     */
 	}
 

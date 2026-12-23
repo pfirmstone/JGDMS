@@ -75,6 +75,7 @@
     <module>jgdms-rmi-tls</module>
     <module>jgdms-lib</module>
     <module>jgdms-lib-dl</module>
+    <module>jgdms-client</module>
     <module>jgdms-ui-factory</module>
     <module>jini-2.1-compat</module>
     <module>services/outrigger</module>
@@ -253,6 +254,20 @@
               </manifest>
             </archive>
           </configuration>
+          <executions>
+            <!-- The module jar takes its manifest, with bnd's OSGi headers, from
+                 target/jar-manifest (see maven-resources-plugin below).  Set on
+                 default-jar only, so that a test-jar or other classified jar does
+                 not claim the module's Bundle-SymbolicName. -->
+            <execution>
+              <id>default-jar</id>
+              <configuration>
+                <archive>
+                  <manifestFile>${project.build.directory}/jar-manifest/MANIFEST.MF</manifestFile>
+                </archive>
+              </configuration>
+            </execution>
+          </executions>
         </plugin>
         <plugin>
             <groupId>biz.aQute.bnd</groupId>
@@ -471,6 +486,52 @@
                   <includes>
                     <include>LICENSE</include>
                     <include>NOTICE</include>
+                  </includes>
+                  <filtering>false</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+          <!-- The jar's manifest.  maven-jar-plugin 3.x ignores the manifest that
+               bnd writes to target/classes unless it is named as manifestFile, and
+               fails if the named file is missing, which it would be in a module
+               that does not run bnd.  So copy an empty manifest first, then bnd's
+               over it where there is one.  Both executions are in prepare-package
+               and run in this order. -->
+          <execution>
+            <id>jar-manifest-empty</id>
+            <phase>prepare-package</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/jar-manifest</outputDirectory>
+              <overwrite>true</overwrite>
+              <resources>
+                <resource>
+                  <directory>${maven.multiModuleProjectDirectory}/jar-manifest</directory>
+                  <includes>
+                    <include>MANIFEST.MF</include>
+                  </includes>
+                  <filtering>false</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+          <execution>
+            <id>jar-manifest-bnd</id>
+            <phase>prepare-package</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/jar-manifest</outputDirectory>
+              <overwrite>true</overwrite>
+              <resources>
+                <resource>
+                  <directory>${project.build.outputDirectory}/META-INF</directory>
+                  <includes>
+                    <include>MANIFEST.MF</include>
                   </includes>
                   <filtering>false</filtering>
                 </resource>

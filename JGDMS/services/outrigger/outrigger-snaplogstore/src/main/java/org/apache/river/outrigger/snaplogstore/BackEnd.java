@@ -289,9 +289,11 @@ class BackEnd implements Observer {
 		return;
 	    } 
 
-	    final ObjectInputStream in =
-		new ObjectInputStream(new BufferedInputStream(
-		    new FileInputStream(snapshot[0])));
+	    // Closed on every path: an open snapshot cannot be deleted on
+	    // Windows.
+	    try (FileInputStream fis = new FileInputStream(snapshot[0]);
+		ObjectInputStream in =
+		new ObjectInputStream(new BufferedInputStream(fis))) {
 
 	    final int version = in.readInt();
 	    if (version == SNAPSHOT_VERSION) {
@@ -326,7 +328,7 @@ class BackEnd implements Observer {
 	    pendingTxns.putAll((Map)in.readObject());
 	    topUuid	= (byte[])in.readObject();
 	    lastLog	= (LastLog)in.readObject();
-	    in.close();
+	    }
 	} catch (RuntimeException t) {
 	    throw t;
 	} catch (Throwable t) {
@@ -363,18 +365,21 @@ class BackEnd implements Observer {
 		    // setup returns.
 		    //
                     synchronized(this) {
-                        wait();
+                        // update may have been called while the last
+                        // pass was running, when nothing was waiting:
+                        // that must not be lost, as a pass can stop
+                        // early and wait for the next completed log.
+                        while (!pending) {
+                            wait();
+                        }
+                        pending = false;
                     }
 
-                    // There is a small window between the wait and
-                    // the consumeLogs where update can be called,
-                    // setting more to true and yet consumeLogs
-                    // actually consumes the log file that caused the
-                    // update. This unlikely situation is ok since
-                    // consumeLogs does the right thing if there are
-                    // no logs to process We could sync around
-                    // consumeLogs but we don't want LogOutputFile to
-                    // wait.
+                    // update can be called between here and the end of
+                    // the pass, and then a pass finds no log to
+                    // process; that is ok, consumeLogs does the right
+                    // thing.  We could sync around consumeLogs but we
+                    // don't want LogOutputFile to wait.
                     //
                     consumeLogs(false);
 		}
@@ -386,9 +391,12 @@ class BackEnd implements Observer {
 	// Cause the thread to consume a log file.
 	//
 	synchronized private void update() {
-            // For the case it is processing log files
+	    pending = true;	// For the case it is processing log files
 	    notify();		// For the case is it waiting
 	}
+
+	/** A log was completed since the consumer last started a pass. */
+	private boolean pending;
 
 	// Set a local flag just in case someone clears the thread's own
 	// interrupted status.
@@ -449,6 +457,14 @@ class BackEnd implements Observer {
 	    consumer.join();
 	} catch (InterruptedException e) {
 	    Thread.currentThread().interrupt();
+	}
+	// The last chance to remove what a pass left, before a restart
+	// finds it.  Not while the consumer may still be running (the join
+	// was interrupted).
+	final LogInputFile left = unfinished;
+	if (snapshotFile != null && !consumer.isAlive() && snapshotFile.removeStale()
+		&& left != null && left.finished()) {
+	    unfinished = null;
 	}
 	if (snapshotFile != null) {
 	    try {
@@ -661,6 +677,23 @@ class BackEnd implements Observer {
      * produced by the front end.
      */
     private void consumeLogs(boolean all) {
+	if (!snapshotFile.removeStale()) {
+	    // Applying more logs needs a new snapshot, which would make a
+	    // third; the logs wait on disk until the older ones can go.
+	    logger.log(Level.WARNING,
+		"An older snapshot cannot be removed: log files are not " +
+		"consumed until it is");
+	    return;
+	}
+	// A log applied to the latest snapshot that could not be removed:
+	// retry that before applying more, which would only rewrite a
+	// snapshot to find it still held.
+	final LogInputFile held = unfinished;
+	if (held != null) {
+	    if (!held.finished())
+		return;
+	    unfinished = null;
+	}
 	Iterator it;
 	try {
 	    it = LogInputFile.logs(logFileBase, all);
@@ -678,9 +711,10 @@ class BackEnd implements Observer {
 
 	    if (log == null)		// file already consumed
 		continue;
-	
+
+	    final String logFile = log.toString();
+	    boolean snapshotClean;
 	    try {
-		String logFile = log.toString();
 		if (lastLog == null || !lastLog.sameAs(logFile))
 		    log.consume(this);
 		lastLog = new LastLog(logFile);
@@ -700,7 +734,7 @@ class BackEnd implements Observer {
 		out.writeObject(new HashMap(pendingTxns));
 		out.writeObject(topUuid);
 		out.writeObject(lastLog);
-		snapshotFile.commit();
+		snapshotClean = snapshotFile.commit();
 	    } catch (IOException e) {
 		final String msg = "error writing snapshot";
 		final InternalSpaceException ise = 
@@ -708,9 +742,65 @@ class BackEnd implements Observer {
 			logger.log(Level.SEVERE, msg , ise);
 		throw ise;
 	    }
-	    log.finished();
+	    // Logs are deleted strictly oldest first, and only once the
+	    // snapshot a restart will choose holds them.  While an older
+	    // snapshot remains, a restart recovers that one and not the one
+	    // just written, so this log is still needed: keep it.  If the
+	    // delete fails the log is kept too.  Either way stop here: any
+	    // later log applied and deleted would leave this one to be
+	    // replayed alone.  Everything after it stays on disk, in order,
+	    // and a restart replays it over the older snapshot; this log is
+	    // the one lastLog names, so it is skipped, and not applied twice.
+	    if (!snapshotClean || !log.finished()) {
+		unfinished = log;
+		if (!it.hasNext())
+		    return;
+		if (!all)
+		    return;
+		// Recovery cannot go on without the logs that follow: give
+		// whatever holds the file open some seconds to let go.
+		if (!awaitRelease(log)) {
+		    final String msg = "Cannot remove " + logFile + " or the " +
+			"older snapshot, and later log files remain to be " +
+			"applied; remove what holds them open and restart. " +
+			"Do not delete log files: they are still needed";
+		    final InternalSpaceException ise =
+			new InternalSpaceException(msg);
+		    logger.log(Level.SEVERE, msg, ise);
+		    throw ise;
+		}
+	    }
+	    unfinished = null;
 	}
     }
+
+    /**
+     * Retry removing the older snapshot and <code>log</code> for a few
+     * seconds.  Only for the pass in <code>setupStore</code>, which nothing
+     * else waits on.
+     *
+     * @return <code>true</code> if both are gone
+     */
+    private boolean awaitRelease(LogInputFile log) {
+	for (int attempt = 0; attempt < 10; attempt++) {
+	    if (snapshotFile.removeStale() && log.finished())
+		return true;
+	    try {
+		Thread.sleep(500);
+	    } catch (InterruptedException e) {
+		Thread.currentThread().interrupt();
+		return false;
+	    }
+	}
+	return false;
+    }
+
+    /**
+     * The log applied to the latest snapshot that could not be removed, or
+     * <code>null</code>; the last one applied, so {@link LastLog} names
+     * it.  Retried by the next pass and by {@link #close}.
+     */
+    private volatile LogInputFile unfinished;
 
     /**
      * This class remembers which log file was the last to be

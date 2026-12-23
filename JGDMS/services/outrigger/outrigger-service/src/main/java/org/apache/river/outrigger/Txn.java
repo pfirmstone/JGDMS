@@ -226,18 +226,74 @@ class Txn implements TransactableMgr, TransactionConstants, StorableObject<Txn>,
 	     * allowStateChange paired with it would release the outer hold.
 	     */
 	    if (held != null || (state == ACTIVE && !stateChangeWaiting)) {
-		assert stateReaders >= 0;
-		holders.put(me,
-		    Integer.valueOf(held == null ? 1 : held.intValue() + 1));
-		stateReaders++;
+		acquire(me);
 		return;
 	    }
 	}
+	throw refusal();
+    }
+
+    /**
+     * Count another hold by <code>me</code>; guarded by
+     * <code>holders</code>.
+     */
+    private void acquire(Thread me) {
+	assert stateReaders >= 0;
+	final Integer held = holders.get(me);
+	holders.put(me,
+	    Integer.valueOf(held == null ? 1 : held.intValue() + 1));
+	stateReaders++;
+    }
+
+    private CannotJoinException refusal() {
 	final String msg = "transaction mgr:" + tr + ", id:" + trId +
 	    " not active, in state " + TxnConstants.getName(state);
 	final CannotJoinException e = new CannotJoinException(msg);
 	logger.log(Levels.FAILED, msg, e);
-	throw e; 
+	return e;
+    }
+
+    /**
+     * Hold this transaction where it is, to log a take that was captured
+     * under it. A capture changes memory under a hold that ends with the
+     * capture, and the take is logged later, so the transaction may have
+     * been completed in between. The capture is when the take happened: a
+     * transaction that voted <code>PREPARED</code> after it voted for it,
+     * and one that committed has removed the entry. Refusing the take then
+     * would leave memory and the log in disagreement, so the take is logged
+     * and given to the client, and the transaction is held until it is
+     * logged (<code>commit</code> and <code>abort</code> wait for holds in
+     * <code>makeInactive</code>), so that the record comes before the
+     * transaction's commit or abort record. A transaction that was aborted
+     * gave the entry back, and then the take is refused.
+     * <p>
+     * Takes this object's monitor, unlike <code>ensureActive</code>: it is
+     * for a thread that holds no watcher's monitor, whose monitor is taken
+     * after this one.
+     *
+     * @return <code>ACTIVE</code> or <code>PREPARED</code> if the
+     *         transaction is held, and the take is to be logged under it,
+     *         to be followed by <code>allowStateChange</code>; or
+     *         <code>COMMITTED</code> if it is not held, and the take is to
+     *         be logged under no transaction, since the commit record is
+     *         already written.
+     * @throws CannotJoinException if the transaction was aborted
+     */
+    synchronized int holdCapturedTake() throws CannotJoinException {
+	synchronized (holders) {
+	    switch (state) {
+	      case ACTIVE:
+	      case PREPARED:
+		acquire(Thread.currentThread());
+		return state;
+
+	      case COMMITTED:
+		return COMMITTED;
+
+	      default:
+	    }
+	}
+	throw refusal();
     }
 
     /**

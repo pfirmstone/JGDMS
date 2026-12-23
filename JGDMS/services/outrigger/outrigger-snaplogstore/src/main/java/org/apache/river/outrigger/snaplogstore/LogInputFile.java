@@ -117,7 +117,7 @@ class LogInputFile extends LogFile {
 	    try {
 		return new LogInputFile(baseLogFile, file);
 	    } catch (IOException e) {
-		file.delete();	// file is malformed -- remove it
+		deleteLogged(file);	// file is malformed -- remove it
 		return null;	// can't throw any reasonable exception,
 				// so signal the problem with a null
 	    }
@@ -153,10 +153,11 @@ class LogInputFile extends LogFile {
      * the given object.
      */
     synchronized void consume(BackEnd opOn) {
-	try {
-	    DataInputStream din = 
+	// The stream is closed on every path: while it is open Windows
+	// refuses to delete the file, so finished() could not remove it.
+	try (DataInputStream din =
 		new DataInputStream(new BufferedInputStream(
-					new FileInputStream(file)));
+					new FileInputStream(file)))) {
 	    ObjectInputStream in = new ObjectInputStream(din);
 
 	    long length = file.length();
@@ -327,9 +328,13 @@ class LogInputFile extends LogFile {
     /**
      * This log has been successfully drained, and committed -- it can be
      * removed.
+     *
+     * @return <code>true</code> if the file is gone, <code>false</code> if
+     *         it could not be removed.  The caller must then not apply the
+     *         file again: its contents are already in the snapshot.
      */
-    void finished() {
-	file.delete();
+    boolean finished() {
+	return deleteLogged(file);
     }
 
     public String toString() {

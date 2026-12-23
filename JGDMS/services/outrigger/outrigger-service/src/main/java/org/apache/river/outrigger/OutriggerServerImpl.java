@@ -2868,7 +2868,52 @@ public class OutriggerServerImpl
 	return queryCookie;
     }
 
-    private EntryRep[] completeTake(EntryHandle[] handles, int found, Txn txn) 
+    /**
+     * Log a take of entries that were captured under <code>txn</code>:
+     * <code>uuids</code>, or else <code>uuid</code>.
+     * <p>
+     * The capture changed memory, and the transaction may have been
+     * completed since: a prepare that came after it voted for the take. The
+     * take is then logged all the same and given to the client, never
+     * refused, or memory and the log would disagree about the entry, once
+     * the transaction commits. The record must come before the
+     * transaction's commit record, which a restart would otherwise apply
+     * without it, so the transaction is held until the record is written
+     * (see <code>Txn.holdCapturedTake</code>). It may come after the
+     * prepare record, which the store takes. Nothing waits for the log
+     * under the transaction's monitor.
+     *
+     * @throws CannotJoinException if the transaction was aborted, which gave
+     *         the entries back
+     */
+    private void logTakeUnderTxn(Uuid[] uuids, Uuid uuid, Txn txn)
+	throws CannotJoinException
+    {
+	final int state = txn.holdCapturedTake();
+	final boolean held = state != COMMITTED;
+	try {
+	    // A committed transaction's commit record is already written.
+	    final Long txnId = held ? txn.getId() : null;
+	    if (uuids != null) {
+		log.takeOp(uuids, txnId);
+	    } else {
+		log.takeOp(uuid, txnId);
+	    }
+	    /* The store forces to disk a take of a transaction that has not
+	     * prepared when the prepare record is written, not when the take
+	     * is. This take follows that record, and without a later forced
+	     * record it stays unwritten, even through a clean shutdown, so
+	     * the prepare is logged again, which is idempotent.
+	     */
+	    if (state == PREPARED)
+		log.prepareOp(txn.getId(), txn);
+	} finally {
+	    if (held)
+		txn.allowStateChange();
+	}
+    }
+
+    private EntryRep[] completeTake(EntryHandle[] handles, int found, Txn txn)
         throws TransactionException
     {
 	final EntryRep[] reps = new EntryRep[found];
@@ -2888,16 +2933,7 @@ public class OutriggerServerImpl
 	    if (txn == null) {
 		log.takeOp(uuids, null);
 	    } else {
-		/* Make sure the txn is still active, we don't want
-		 * to write a transactional take recored after 
-		 * writing out the prepare record.
-		 */
-		try {
-		    txn.ensureActive();
-		    log.takeOp(uuids, txn.getId());
-		} finally {
-		    txn.allowStateChange();
-		}
+		logTakeUnderTxn(uuids, null, txn);
 	    }
 	}
 
@@ -2922,16 +2958,7 @@ public class OutriggerServerImpl
 	    if (txn == null) {
 		log.takeOp(rep.id(), null);
 	    } else {
-		/* Make sure the txn is still active, we don't want
-		 * to write a transactional take recored after 
-		 * writing out the prepare record.
-		 */
-		try {
-		    txn.ensureActive();
-		    log.takeOp(rep.id(), txn.getId());
-		} finally {
-		    txn.allowStateChange();
-		}
+		logTakeUnderTxn(null, rep.id(), txn);
 	    }
 	}
 
@@ -4829,12 +4856,13 @@ public class OutriggerServerImpl
 	    requirePreparedToCommit(txn, mgr, id);
 
 	    /* Make all state changes (in memory and on disk) atomic wrt.
-	     * to operations trying to use the txn. This does not wait here:
-	     * a transaction that is not ACTIVE holds no operations and can
-	     * take none (Txn.ensureActive), so the monitor is held from the
-	     * check above to the remove below.
+	     * to operations trying to use the txn. This waits, and releases
+	     * the monitor while it does, for a take that was captured before
+	     * the prepare to be logged (Txn.holdCapturedTake), and an abort
+	     * may come in meanwhile, so the state is checked again after it.
 	     */
 	    txn.makeInactive();
+	    requirePreparedToCommit(txn, mgr, id);
 	    try {
 
 		if (log != null)
