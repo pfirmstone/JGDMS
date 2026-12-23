@@ -63,6 +63,10 @@
 -- value strings change and no type or constraint does. The rename was made before the
 -- 1.0 freeze and has no alias (spec section 7.4).
 --
+-- NULL AT AN ANY POSITION (2026-12-23; spec section 3.12): one type added,
+-- AnyValue ::= CHOICE { nullValue NULL, element AnyElement }. AnyElement is
+-- unchanged and no encoded octet changes. Counts: validation.md section 7.6.
+--
 -- VALIDATION FINDING (type-model-pinning pass, 2026-07-05): the section 3.12
 -- AnyElement CHOICE's collection arms (canonicalCollection/orderedCollection)
 -- wrap CanonicalCollection/OrderedCollection, which are themselves CHOICEs over
@@ -517,9 +521,19 @@ OrderedCollection ::= CHOICE {
 -- section 3.12/4.3; in the CHOICE form this is automatic, since an unlisted
 -- alternative is itself a CHOICE decode error).
 --
--- A null Any value is not an alternative of this CHOICE: it is the bare DER
--- NULL (05 00) in place of the whole AnyElement, and no arm ever wraps NULL
--- (section 3.12).
+-- Every position whose wire type is any (a field, a collection element, a map
+-- key or a map value, including those of a collection held under [30] or [31])
+-- holds an AnyValue. A null value is its nullValue alternative, the bare DER
+-- NULL (05 00), and no alternative of AnyElement ever wraps NULL (section
+-- 3.12). The outer type is legal and adds no octets: it is an untagged CHOICE
+-- with the untagged CHOICE AnyElement as one alternative, and the universal
+-- NULL tag is distinct from every context tag of AnyElement (X.680
+-- distinct-tag rule for CHOICE).
+AnyValue ::= CHOICE {
+    nullValue  NULL,
+    element    AnyElement
+}
+
 AnyElement ::= CHOICE {
     scalarBoolean        [0]  IMPLICIT BOOLEAN,
     scalarByte           [1]  IMPLICIT INTEGER,

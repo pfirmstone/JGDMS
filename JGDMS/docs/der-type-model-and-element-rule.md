@@ -325,6 +325,12 @@ context tag **is** the category discriminator, carried in-place on the element's
 -- OF outer tag (0x31 / 0x30, the Option-A discipline discriminator, STD-006 §3.8). You cannot
 -- IMPLICIT-tag an alternative whose own outer tag carries meaning (X.680 §31.2.7).
 
+-- What stands at every position whose wire type is any.
+AnyValue ::= CHOICE {
+    nullValue  NULL,
+    element    AnyElement
+}
+
 AnyElement ::= CHOICE {
     scalarBoolean        [0]  IMPLICIT BOOLEAN,
     scalarByte           [1]  IMPLICIT INTEGER,
@@ -363,9 +369,12 @@ AnyElement ::= CHOICE {
   instead, so the inner record's tag survives underneath it. `Any` therefore keeps *most* of the
   schema-digest machinery: an `@AtomicSerial`-valued `Any` element is fully digest-covered inside its
   record. (Reconstruction of that record is gated identically to a typed element — fence (b), §4.3.)
-- **Null (corrected 2026-12-23).** A null `Any` value is the bare DER `NULL` (`05 00`) in place of
-  the whole `AnyElement`, not an alternative of the CHOICE, at every `any` position (field, element,
-  map key, map value). `NULL` is never written inside `[20]`, `[30]` or `[31]`. A decoder MUST reject
+- **Null (corrected 2026-12-23).** Every `any` position (field, element, map key, map value) holds
+  an `AnyValue`, and a null `Any` value is its `nullValue` alternative, the bare DER `NULL`
+  (`05 00`), not an alternative of `AnyElement`. The outer type is legal and changes no octets: an
+  untagged CHOICE with the untagged CHOICE `AnyElement` as one alternative, whose tags are all
+  distinct (X.680, the distinct-tag rule for CHOICE) because `NULL`'s universal tag differs from
+  every context tag of `AnyElement`. `NULL` is never written inside `[20]`, `[30]` or `[31]`. A decoder MUST reject
   those forms wherever it decodes the value, and whole-stream admission MUST reject them in every
   field, read or not: the duplicate rule compares encodings, so a second form of null would let a set
   hold null twice and a map two null keys. The rule is about the value on the wire; what a record
