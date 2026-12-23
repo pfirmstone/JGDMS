@@ -938,6 +938,105 @@ public class ClinitBlockingVisitorTest {
                 new MethodKey("java/security", "AccessController/checkPermission", descriptor)));
     }
 
+    /**
+     * A method name made of the pairs {@code Aa} and {@code BB}, which have one
+     * hash code: keys of one class and descriptor with such names, all of the
+     * same length, all have the same hash code.
+     */
+    private static String collidingName(int index, int pairs) {
+        StringBuilder name = new StringBuilder(pairs * 2);
+        for (int bit = 0; bit < pairs; bit++) {
+            name.append((index >> bit & 1) == 0 ? "Aa" : "BB");
+        }
+        return name.toString();
+    }
+
+    /** Runtime tier: fast. */
+    @Test
+    public void testMethodKey_hashesAsItsJoinedString() {
+        MethodKey key = new MethodKey("a/B", "c", "()V");
+        assertEquals("a/B/c/()V", key.toString());
+        assertEquals(key.toString().hashCode(), key.hashCode());
+    }
+
+    /**
+     * The order agrees with {@code equals}: a slash inside a part can make two
+     * keys join alike, and they are still two keys.  Runtime tier: fast.
+     */
+    @Test
+    public void testMethodKey_twoKeysThatJoinAlikeAreNotOrderedAsOne() {
+        MethodKey slashInOwner = new MethodKey("a/b", "c", "()V");
+        MethodKey slashInName = new MethodKey("a", "b/c", "()V");
+        MethodKey slashInDescriptor = new MethodKey("a", "b", "c/()V");
+        assertEquals("control: one joined form", slashInOwner.toString(), slashInName.toString());
+        assertEquals("control: one joined form", slashInOwner.toString(), slashInDescriptor.toString());
+        MethodKey[] keys = { slashInOwner, slashInName, slashInDescriptor };
+        for (MethodKey first : keys) {
+            for (MethodKey second : keys) {
+                assertEquals(first == second, first.compareTo(second) == 0);
+                assertEquals(Integer.signum(first.compareTo(second)), -Integer.signum(second.compareTo(first)));
+            }
+        }
+        assertEquals(0, slashInOwner.compareTo(new MethodKey("a/b", "c", "()V")));
+        assertEquals(3, new java.util.TreeSet<MethodKey>(java.util.Arrays.asList(keys)).size());
+    }
+
+    /**
+     * The call graph is walked to find call paths and cycles, so the order of
+     * the walk shows in a report.  With colliding hash codes it must still be
+     * the order of the joined strings.  Runtime tier: fast.
+     */
+    @Test
+    public void testMethodKey_setOfCollidingKeysIsWalkedAsTheJoinedStringsAre() {
+        java.util.Set<String> strings = new java.util.HashSet<String>();
+        java.util.Set<MethodKey> keys = new java.util.HashSet<MethodKey>();
+        java.util.Set<Integer> hashes = new java.util.HashSet<Integer>();
+        for (int i = 0; i < 256; i++) {
+            MethodKey key = new MethodKey("c/A", collidingName(i, 8), "()V");
+            keys.add(key);
+            strings.add(key.toString());
+            hashes.add(Integer.valueOf(key.hashCode()));
+        }
+        assertEquals("control: one hash code", 1, hashes.size());
+        java.util.List<String> walked = new java.util.ArrayList<String>();
+        for (MethodKey key : keys) {
+            walked.add(key.toString());
+        }
+        assertEquals(new java.util.ArrayList<String>(strings), walked);
+    }
+
+    /**
+     * A class file chooses its method names, so it can give many keys one hash
+     * code.  Adding and finding them must not take time that grows with the
+     * square of their number.  The bound of 5 s is loose on purpose: on the
+     * machine this was written on the test takes under 1 s with the order and
+     * over 2 minutes without it.  It stops at the bound, so a failure does not
+     * run long.  Runtime tier: fast.
+     */
+    @Test
+    public void testMethodKey_manyKeysOfOneHashCodeAreFoundQuickly() {
+        int pairs = 15;
+        int count = 1 << pairs;
+        long bound = System.nanoTime() + 5000000000L;
+        java.util.Set<MethodKey> keys = new java.util.HashSet<MethodKey>();
+        for (int i = 0; i < count; i++) {
+            keys.add(new MethodKey("c/A", collidingName(i, pairs), "()V"));
+            checkTime(bound, i);
+        }
+        assertEquals(count, keys.size());
+        for (int i = 0; i < count; i++) {
+            assertTrue(keys.contains(new MethodKey("c/A", collidingName(i, pairs), "()V")));
+            checkTime(bound, i);
+        }
+    }
+
+    private static void checkTime(long bound, int done) {
+        if (System.nanoTime() - bound > 0) {
+            org.junit.Assert.fail(new StringBuilder("keys of one hash code are searched one by one: stopped after ")
+                    .append(done).toString());
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

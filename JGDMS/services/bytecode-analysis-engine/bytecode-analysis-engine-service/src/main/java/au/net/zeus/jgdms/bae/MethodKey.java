@@ -31,9 +31,14 @@ package au.net.zeus.jgdms.bae;
  *
  * <p>{@link #toString()} gives the joined form, {@code owner/name/descriptor},
  * which reports and {@link BlockingSinkRegistry} use.  Its hash is this key's
- * hash, so a graph of keys is walked in the order the joined strings were.
+ * hash, and keys are ordered as the joined strings are.  So a hash map or set
+ * of keys is walked as one of the joined strings would be, and where many keys
+ * share a hash code it finds one by that order, not by trying each in turn
+ * (without the order, lookups of such keys slowed down badly and the walk
+ * order changed from run to run: review of 2026-12-23).  Two keys that join
+ * alike are not equal and are ordered by owner and then name.
  */
-final class MethodKey {
+final class MethodKey implements Comparable<MethodKey> {
 
     final String owner;
     final String name;
@@ -73,6 +78,18 @@ final class MethodKey {
     @Override
     public int hashCode() {
         return joined.hashCode();
+    }
+
+    @Override
+    public int compareTo(MethodKey other) {
+        int order = joined.compareTo(other.joined);
+        if (order != 0) {
+            return order;
+        }
+        // A part holding a slash can make two keys join alike.  With the same
+        // joined form, owner and name, the descriptors are the same too.
+        order = owner.compareTo(other.owner);
+        return order != 0 ? order : name.compareTo(other.name);
     }
 
     @Override
