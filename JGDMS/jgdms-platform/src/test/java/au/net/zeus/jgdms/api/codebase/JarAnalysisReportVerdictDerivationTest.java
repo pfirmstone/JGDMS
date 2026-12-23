@@ -314,6 +314,15 @@ public class JarAnalysisReportVerdictDerivationTest {
                 declares("permission java.net.SocketPermission \"*\";", "java.net.SocketPermission"));
     }
 
+    @Test
+    public void aLineThatCannotBeReadTakesNothingFromTheLinesBeforeIt() {
+        String connect = "java.net.SocketPermission";
+        String readable = "(java.net.SocketPermission \"*\" \"connect\")";
+        String unreadable = "(java.net.SocketPermission";
+        assertFalse("control: the unreadable line declares nothing", declares(unreadable, connect));
+        assertTrue(JarAnalysisReport.declaresPermission(new String[]{ readable, unreadable }, connect));
+    }
+
     private static int contentStart(byte[] tlv) {
         int lenOctet = tlv[1] & 0xFF;
         return lenOctet < 0x80 ? 2 : 2 + (lenOctet & 0x7F);

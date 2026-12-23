@@ -546,8 +546,16 @@ public class CodebaseVerificationResolveTest {
                 "second", text(loader.getResourceAsStream("d/r 2.txt")));
         assertEquals("verified", text(resource.openStream()));
 
+        URL whole = new URL(resource, "/");
         ((PreferredClassLoader) loader).close();
         assertNotOpened(resource);
+        // a URL naming the whole jar has no entry to look up, and must still ask for the jar
+        URLConnection ofTheJar = whole.openConnection();
+        try {
+            ofTheJar.connect();
+            fail("connected to the jar of a closed loader");
+        } catch (IOException expected) {
+        }
     }
 
     /**
