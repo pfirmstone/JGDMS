@@ -121,6 +121,9 @@ final class BlockingSinkRegistry {
      */
     static final Map<String, Set<String>> SINK_TO_PERMISSION_CLASS;
 
+    /** The length of the longest entry of {@link #BLOCKING_SINKS}, {@link #SAFE_NATIVES} and {@link #PERMISSION_GUARD_SINKS}. */
+    private static final int LONGEST_ENTRY;
+
     static {
         Set<String> blocking = new HashSet<String>(Arrays.asList(
             // ---- Thread ----
@@ -535,6 +538,29 @@ final class BlockingSinkRegistry {
                 "jdk/internal/misc/ThreadBuilders$VirtualThreadBuilder/factory/()Ljava/util/concurrent/ThreadFactory;",
                 singleton("java.lang.RuntimePermission#createVirtualThread"));
         SINK_TO_PERMISSION_CLASS = Collections.unmodifiableMap(sinkPerms);
+
+        LONGEST_ENTRY = Math.max(longest(BLOCKING_SINKS),
+                Math.max(longest(SAFE_NATIVES), longest(PERMISSION_GUARD_SINKS)));
+    }
+
+    private static int longest(Set<String> entries) {
+        int longest = 0;
+        for (String entry : entries) {
+            longest = Math.max(longest, entry.length());
+        }
+        return longest;
+    }
+
+    /**
+     * Whether {@code entries} holds the joined form of this method.  A method
+     * whose joined form is longer than every entry is in no set, and its
+     * joined form is not made to find that out: a search asks about every
+     * method it reaches, and the class file chooses the length of their names
+     * (review of 2026-12-23; NameLengthCostTest).
+     */
+    private static boolean holds(Set<String> entries, String owner, String name, String descriptor) {
+        MethodKey key = new MethodKey(owner, name, descriptor);
+        return key.length() <= LONGEST_ENTRY && entries.contains(key.toString());
     }
 
     /**
@@ -549,7 +575,7 @@ final class BlockingSinkRegistry {
      * @return {@code true} if the call site is a known blocker
      */
     static boolean isBlocking(String owner, String name, String descriptor) {
-        return BLOCKING_SINKS.contains(new MethodKey(owner, name, descriptor).toString());
+        return holds(BLOCKING_SINKS, owner, name, descriptor);
     }
 
     /**
@@ -561,7 +587,7 @@ final class BlockingSinkRegistry {
      * @return {@code true} if the native is known to be non-blocking
      */
     static boolean isSafeNative(String owner, String name, String descriptor) {
-        return SAFE_NATIVES.contains(new MethodKey(owner, name, descriptor).toString());
+        return holds(SAFE_NATIVES, owner, name, descriptor);
     }
 
     /** Builds an immutable singleton permission-guard set. */
@@ -609,8 +635,7 @@ final class BlockingSinkRegistry {
         // Explicit AccessController.checkPermission
         // A method name holds no '/' in a class a JVM loads; one that does must
         // not spell a guard of another class out of the joined form.
-        return name.indexOf('/') < 0
-                && PERMISSION_GUARD_SINKS.contains(new MethodKey(owner, name, descriptor).toString());
+        return holds(PERMISSION_GUARD_SINKS, owner, name, descriptor) && name.indexOf('/') < 0;
     }
 
     /**

@@ -37,20 +37,46 @@ package au.net.zeus.jgdms.bae;
  * (without the order, lookups of such keys slowed down badly and the walk
  * order changed from run to run: review of 2026-12-23).  Two keys that join
  * alike are not equal and are ordered by owner and then name.
+ *
+ * <p>A key holds no copy of its joined form: {@link #toString()} makes one
+ * each time.  A key that kept its own joined copy took the length of its
+ * names again for every method and every call of a class file, however often
+ * the class file used the same names (review of 2026-12-23; measured through
+ * {@code JarAnalyzer.analyze}, DirtyChai JDK 27, NameLengthCostTest).  The
+ * three parts are the strings ASM hands out, one for each constant of the
+ * class file, so a key costs the same whatever their length.
  */
 final class MethodKey implements Comparable<MethodKey> {
 
     final String owner;
     final String name;
     final String descriptor;
-    private final String joined;
+    /** The hash code of the joined form. */
+    private final int hash;
 
     MethodKey(String owner, String name, String descriptor) {
         this.owner = owner;
         this.name = name;
         this.descriptor = descriptor;
-        this.joined = new StringBuilder(owner.length() + name.length() + descriptor.length() + 2)
-                .append(owner).append('/').append(name).append('/').append(descriptor).toString();
+        // String.hashCode of a + b is hash(a) * 31^length(b) + hash(b), and a
+        // String keeps its own hash code, so this reads no character twice.
+        int h = owner.hashCode() * 31 + '/';
+        h = h * powerOf31(name.length()) + name.hashCode();
+        h = h * 31 + '/';
+        this.hash = h * powerOf31(descriptor.length()) + descriptor.hashCode();
+    }
+
+    /** 31 to the power {@code exponent}, as {@code int} arithmetic gives it. */
+    private static int powerOf31(int exponent) {
+        int result = 1;
+        int square = 31;
+        for (int e = exponent; e > 0; e >>>= 1) {
+            if ((e & 1) != 0) {
+                result *= square;
+            }
+            square *= square;
+        }
+        return result;
     }
 
     /** The static initialiser of the class {@code owner}. */
@@ -63,6 +89,11 @@ final class MethodKey implements Comparable<MethodKey> {
         return "<clinit>".equals(name) && "()V".equals(descriptor);
     }
 
+    /** The length of the joined form. */
+    int length() {
+        return owner.length() + name.length() + descriptor.length() + 2;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -72,17 +103,30 @@ final class MethodKey implements Comparable<MethodKey> {
             return false;
         }
         MethodKey other = (MethodKey) o;
-        return name.equals(other.name) && owner.equals(other.owner) && descriptor.equals(other.descriptor);
+        return hash == other.hash
+                && name.equals(other.name) && owner.equals(other.owner) && descriptor.equals(other.descriptor);
     }
 
     @Override
     public int hashCode() {
-        return joined.hashCode();
+        return hash;
     }
 
     @Override
     public int compareTo(MethodKey other) {
-        int order = joined.compareTo(other.joined);
+        // Where the parts line up, the joined forms first differ where the
+        // parts do, and no joined form is needed.
+        if (owner.equals(other.owner)) {
+            if (name.equals(other.name)) {
+                return descriptor.compareTo(other.descriptor);
+            }
+            if (name.length() == other.name.length()) {
+                return name.compareTo(other.name);
+            }
+        } else if (owner.length() == other.owner.length()) {
+            return owner.compareTo(other.owner);
+        }
+        int order = toString().compareTo(other.toString());
         if (order != 0) {
             return order;
         }
@@ -92,8 +136,10 @@ final class MethodKey implements Comparable<MethodKey> {
         return order != 0 ? order : name.compareTo(other.name);
     }
 
+    /** The joined form, {@code owner/name/descriptor}; made anew at each call. */
     @Override
     public String toString() {
-        return joined;
+        return new StringBuilder(length())
+                .append(owner).append('/').append(name).append('/').append(descriptor).toString();
     }
 }
