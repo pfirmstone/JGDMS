@@ -1643,7 +1643,9 @@ public class RFC3986URLClassLoader extends java.net.URLClassLoader {
      * read.  They are not searched.  The loader used to go on as if the jar
      * named none, so a class one of them holds read as a class that does not
      * exist (Fable review round 6, 2026-12-23; measured,
-     * RFC3986URLClassLoaderLookupTest).  The jar's own classes are still served.
+     * RFC3986URLClassLoaderLookupTest).  Where it is the index, the jar's own
+     * classes are still served; a manifest that cannot be read fails each of
+     * them too, because it is read to define every class of the jar.
      */
     private void referencesUnread(URL url, IOException e) {
         logger.log(Level.WARNING,
