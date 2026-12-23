@@ -41,6 +41,7 @@ import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.test.decoy.DecoyDelegate;
+import org.apache.river.test.decoy.ReportedConstraints;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -169,6 +170,13 @@ public class ConstrainableProxyDecodeTest {
         return new DecoyDelegate.Case(
                 with(participant(), ParticipantProxy.class, "space", plain(TransactionParticipant.class)))
                 .decoy("space", TransactionParticipant.class, stub(TransactionParticipant.class, null));
+    }
+
+    /** Every mapped method, with a truthful serialized field and with one claiming more. */
+    @Test
+    public void whatAProxyReportsIsWhatItsStubCarries() throws Exception {
+        ReportedConstraints.assertTheStubsAreReported(space(), "space", "methodConstraints", "methodMapArray");
+        ReportedConstraints.assertTheStubsAreReported(admin(), "admin", "methodConstraints", "methodMapArray");
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----

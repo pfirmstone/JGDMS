@@ -43,6 +43,7 @@ import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.PutArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.test.decoy.DecoyDelegate;
+import org.apache.river.test.decoy.ReportedConstraints;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -196,6 +197,18 @@ public class ConstrainableProxyDecodeTest {
                 ? with(eventLease(), RegistrarLease.class, "server", plain(Registrar.class))
                 : with(registration(), Registration.class, "server", plain(Registrar.class));
         return new DecoyDelegate.Case(proxy).decoy("server", Registrar.class, server());
+    }
+
+    /** Every mapped method, with a truthful serialized field and with one claiming more. */
+    @Test
+    public void whatAProxyReportsIsWhatItsStubCarries() throws Exception {
+        ReportedConstraints.assertTheStubsAreReported(eventLease(), "server", "constraints", "methodMappings");
+        ReportedConstraints.assertTheStubsAreReported(registration(), "server", "constraints", "methodMappings");
+        ReportedConstraints.assertTheStubsAreReported(admin(), "server", "constraints", "methodMappings");
+        ReportedConstraints.assertTheStubsAreReported(registrar(), "server", "constraints", "methodMappings");
+        ReportedConstraints.assertTheStubsAreReported(
+                ServiceLease.getInstance(server(), REGISTRAR, SERVICE, LEASE, Long.MAX_VALUE),
+                "server", "constraints", "methodMappings");
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----

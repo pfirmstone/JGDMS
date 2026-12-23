@@ -51,6 +51,7 @@ import org.apache.river.landlord.ConstrainableLandlordLease;
 import org.apache.river.landlord.Landlord;
 import org.apache.river.landlord.LandlordLease;
 import org.apache.river.test.decoy.DecoyDelegate;
+import org.apache.river.test.decoy.ReportedConstraints;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -297,6 +298,13 @@ public class ConstrainableProxyDecodeTest {
         return new DecoyDelegate.Case(set)
                 .decoy("server", NormServer.class, server())
                 .decoy("ourLease", Lease.class, lease());
+    }
+
+    /** Every mapped method, with a truthful serialized field and with one claiming more. */
+    @Test
+    public void whatAProxyReportsIsWhatItsStubCarries() throws Exception {
+        ReportedConstraints.assertTheStubsAreReported(set(), "server", "methodConstraints", "methodMap1And2");
+        ReportedConstraints.assertTheStubsAreReported(set(), "server2", "methodConstraints", "methodMap2");
     }
 
     // ---- harness: the two real codecs, stand-in server stubs, hostile field values ----
