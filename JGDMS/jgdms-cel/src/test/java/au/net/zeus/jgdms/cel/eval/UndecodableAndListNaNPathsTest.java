@@ -46,6 +46,7 @@ import static au.net.zeus.jgdms.cel.testsupport.Msg.msg;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * The paths D-354 and D-355 (2026-12-23) did not have a test for, written by the blind review of that
@@ -367,29 +368,63 @@ class UndecodableAndListNaNPathsTest {
     }
 
     /**
-     * RECORDED BEHAVIOUR, not an endorsement (second review of D-354, 2026-12-23). The result-boundary scan
-     * is one level deep. A projection that breaks {@code ListV}'s contract by putting a list inside a list
-     * gets the inner list back as its own instance, payload included, from both evaluators, while the outer
-     * list's own double leaves canonical. {@code CelValue.ListV.canonicalizedForResultBoundary} says why the
-     * scan does not recurse. No projection in this code base builds such a list. If nested lists are later
-     * rejected or scanned, this test changes with that decision.
+     * A list cannot be an element of a {@code ListV}: the constructor refuses it, so the one-level
+     * result-boundary scan sees every double a list holds directly (STD-011 owner's decision, Chisel,
+     * 2026-12-24: a list nested in a list is refused at projection). An object element is accepted (§4.7
+     * projects a collection of objects for {@code has()}). Until then this test recorded a nested list
+     * leaving with its inner payload unscanned.
      */
     @Test
-    void listInsideAList_isOutsideTheContract_andItsInnerPayloadIsNotScanned() {
-        long payload = INJECTED_BITS[0];
+    void listInsideAList_isRefusedByTheConstructor_anObjectElementIsNot() {
         CelValue.ListV inner = new CelValue.ListV(CelType.DOUBLE,
-                List.of(new CelValue.DoubleV(Double.longBitsToDouble(payload))));
-        CelValue.ListV outer = new CelValue.ListV(CelType.DOUBLE,
-                List.of(new CelValue.DoubleV(Double.longBitsToDouble(payload)), inner));
+                List.of(new CelValue.DoubleV(Double.longBitsToDouble(INJECTED_BITS[0]))));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CelValue.ListV(CelType.DOUBLE, List.of(new CelValue.DoubleV(1.0), inner)));
+        CelValue.ObjectV object = new CelValue.ObjectV(FakeCandidateProjection.builder().build());
+        assertSame(object, new CelValue.ListV(CelType.OBJECT, List.of(object)).elements().get(0));
+        // Scalars, including a mismatched scalar the tag does not describe, are still accepted.
+        new CelValue.ListV(CelType.INT, List.of(new CelValue.IntV(1), new CelValue.DoubleV(2.0)));
+    }
+
+    /**
+     * DECIDED BEHAVIOUR (STD-011 owner's decision, Chisel, 2026-12-24, with the operator's support): the
+     * evaluator's check at a nested object is a second line with holes. Its CANDIDATE_UNDECODABLE is absorbed
+     * like any other error, and a refusal one level below the object a reference ends at is not seen. The
+     * projection MUST report the refusal at its root, which has neither hole, because that answer refuses the
+     * whole evaluation. Making the evaluator refuse the whole evaluation instead was rejected: the outcome
+     * would depend on §6.4's optional short-circuit (found by the blind review, 2026-12-24).
+     */
+    @Test
+    void undecodableNestedObject_isRefusedOnlyWhereAReferenceEndsAtIt_andTheErrorIsAbsorbed() {
+        CelValue.ObjectV refused = new CelValue.ObjectV(FakeCandidateProjection.undecodable());
+        CandidateProjection candidate = FakeCandidateProjection.builder()
+                .field("C", "x", new CelValue.IntV(1))
+                .field("C", "o", refused)
+                .field("C", "outer", new CelValue.ObjectV(
+                        FakeCandidateProjection.builder().field("N", "p", refused).build()))
+                .build();
+        ExprNode has = new ExprNode.Has(f("o"));
+        EvalOutcome undecodable = EvalOutcome.error(CelError.CANDIDATE_UNDECODABLE);
+        EvalOutcome isTrue = EvalOutcome.of(new CelValue.BoolV(true));
         for (Map.Entry<String, Way> way : ways().entrySet()) {
             String where = way.getKey();
-            CelValue.ListV result = assertInstanceOf(CelValue.ListV.class, assertInstanceOf(EvalOutcome.Value.class,
-                    way.getValue().evaluate(f("l"), candidateWithLists(outer, outer)), where).value(), where);
-            assertEquals(CelValue.DoubleV.CANONICAL_NAN_BITS,
-                    Double.doubleToRawLongBits(((CelValue.DoubleV) result.elements().get(0)).value()), where);
-            assertSame(inner, result.elements().get(1), where);
-            assertEquals(payload,
-                    Double.doubleToRawLongBits(((CelValue.DoubleV) inner.elements().get(0)).value()), where);
+            Way e = way.getValue();
+            // The check itself, all three ways, a qualified reference and a field-list operand included.
+            assertEquals(undecodable, e.evaluate(has, candidate), where);
+            assertEquals(undecodable, e.evaluate(q("C", "o"), candidate), where);
+            assertEquals(undecodable, e.evaluate(new ExprNode.In(i(1),
+                    new ExprNode.InListOperand.FieldList(f("o"))), candidate), where);
+            // Absorbed: the candidate still matches.
+            assertEquals(isTrue, e.evaluate(new ExprNode.Or(has, b(true)), candidate), where);
+            assertEquals(isTrue, e.evaluate(new ExprNode.Or(new ExprNode.Eq(f("x"), i(1)), has), candidate), where);
+            assertEquals(EvalOutcome.of(new CelValue.IntV(1)),
+                    e.evaluate(new ExprNode.Cond(b(true), i(1), f("o")), candidate), where);
+            assertEquals(isTrue, e.evaluate(new ExprNode.In(i(1),
+                    new ExprNode.InListOperand.LiteralList(list(f("o"), i(1)))), candidate), where);
+            // Not seen: the refusal is one level below the object the reference ends at.
+            assertEquals(isTrue, e.evaluate(new ExprNode.Has(f("outer")), candidate), where);
+            // Not seen: no reference reaches it.
+            assertEquals(isTrue, e.evaluate(new ExprNode.Eq(f("x"), i(1)), candidate), where);
         }
     }
 }

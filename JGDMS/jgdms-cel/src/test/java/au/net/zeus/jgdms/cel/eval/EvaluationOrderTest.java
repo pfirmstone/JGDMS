@@ -346,18 +346,31 @@ class EvaluationOrderTest {
         assertError(CelError.CANDIDATE_UNDECODABLE, provided.evaluate(f("x"), FakeCandidateProjection.undecodable()));
     }
 
+    /**
+     * RL-JGDMS-0388: a codec refusal anywhere in a candidate makes it undecodable, so a nested object whose
+     * own projection is undecodable is CANDIDATE_UNDECODABLE when a reference or {@code has} ends at it, not
+     * a value and not "present". Until 2026-12-24 this test pinned the opposite (the object came back as a
+     * value and {@code has(o)} was true).
+     */
     @Test
-    void undecodableNestedObject_isReturnedAsAValueButNotEnteredByAStep() {
+    void undecodableNestedObject_isUndecodableWhereverAReferenceReachesIt() {
         CandidateProjection nested = FakeCandidateProjection.undecodable();
         CelValue.ObjectV object = new CelValue.ObjectV(nested);
         CandidateProjection candidate = FakeCandidateProjection.builder().field("C", "o", object).build();
         ExprNode.FieldRef through = new ExprNode.FieldRef(List.of(
                 new ExprNode.SelectorStep.Unqual("o"), new ExprNode.SelectorStep.Unqual("x")));
 
-        EvalOutcome.Value atRoot = assertInstanceOf(EvalOutcome.Value.class, provided.evaluate(f("o"), candidate));
-        assertSame(object, atRoot.value(), "the final step's object is returned unchecked, as the same instance");
+        assertError(CelError.CANDIDATE_UNDECODABLE, provided.evaluate(f("o"), candidate));
+        assertError(CelError.CANDIDATE_UNDECODABLE, provided.evaluate(new ExprNode.Has(f("o")), candidate));
+        assertError(CelError.CANDIDATE_UNDECODABLE,
+                provided.evaluate(new ExprNode.Ne(f("o"), new ExprNode.LitNull()), candidate));
         assertError(CelError.CANDIDATE_UNDECODABLE, provided.evaluate(through, candidate));
         assertError(CelError.CANDIDATE_UNDECODABLE, provided.evaluate(new ExprNode.Has(through), candidate));
+        // A decodable nested object is still a value, returned as the projection's own instance.
+        CelValue.ObjectV fine = new CelValue.ObjectV(FakeCandidateProjection.builder().build());
+        CandidateProjection good = FakeCandidateProjection.builder().field("C", "o", fine).build();
+        assertSame(fine, assertInstanceOf(EvalOutcome.Value.class, provided.evaluate(f("o"), good)).value());
+        assertBool(true, provided.evaluate(new ExprNode.Has(f("o")), good));
     }
 
     @Test

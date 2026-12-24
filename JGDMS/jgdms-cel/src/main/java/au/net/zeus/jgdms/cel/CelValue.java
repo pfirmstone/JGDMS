@@ -117,13 +117,37 @@ public sealed interface CelValue {
      * A homogeneous finite sequence of scalar values (§4.7). {@code
      * elementType} is one of {@code BOOL/INT/DOUBLE/STRING/BYTES} -- never
      * {@code NULL_T}, {@code LIST}, or {@code OBJECT} (§5.3.2's element-type
-     * restriction, enforced by whoever constructs a {@code ListV}).
+     * restriction). The constructor enforces it for a list element only;
+     * the tag, a null element and an object element are the constructing
+     * code's to get right.
+     * <p>
+     * The constructor refuses a list as an element. STD-011 owner's decision
+     * (Chisel, 2026-12-24, with the operator's support; rev4 §4.7): a list
+     * nested in a list is refused at projection until a producer needs one;
+     * it would carry doubles past the one-level NaN canonicalisation at the
+     * result boundary, and recursing has no depth bound. An object element
+     * is NOT refused: §4.7 lets a collection of objects be projected for
+     * {@code has()}, and an undecodable object anywhere in a candidate is the
+     * projection's to report at the root (§8.1 item 2, rev4), so it cannot
+     * hide inside a list. A projection that builds a nested list therefore
+     * fails, and should fail closed. A projection that
+     * builds its values up front has to turn this exception into an
+     * undecodable root itself. Thrown from inside {@code fieldValue}, it
+     * leaves {@code evaluate} as an exception and not as one of the closed
+     * errors (measured 2026-12-24, both evaluators), so the host has to
+     * treat an exception from an evaluation as no-match.
      */
     record ListV(CelType elementType, List<CelValue> elements) implements CelValue {
         public ListV {
             if (elementType == null) throw new NullPointerException("elementType");
             if (elements == null) throw new NullPointerException("elements");
             elements = List.copyOf(elements);
+            for (CelValue element : elements) {
+                if (element instanceof ListV) {
+                    throw new IllegalArgumentException(new StringBuilder("ListV: a ")
+                            .append(element.type()).append(" element is not allowed (§4.7)").toString());
+                }
+            }
         }
         @Override public CelType type() { return CelType.LIST; }
 
@@ -147,15 +171,12 @@ public sealed interface CelValue {
          * tagged with another type (review of D-354, 2026-12-23). The cost is
          * one pass over a list result per evaluation.
          * <p>
-         * The scan is one level deep, on purpose. This record's contract
-         * makes every element a scalar (§4.7), and the constructor does not
-         * check it. A projection that put a list inside a list would break
-         * that contract, and the inner list's doubles would leave unscanned.
-         * Recursing was rejected (second review of D-354, 2026-12-23): the
-         * depth would be whatever the projection built, with no ceiling in
-         * this module. If nested lists are ever projected (§4.7 allows a
-         * projection to carry them for {@code has()}), reject them in the
-         * constructor or bound the descent before relying on this method.
+         * The scan is one level deep, which is enough because the
+         * constructor refuses a list element. An object element is opaque,
+         * like an object result: the §9.5 result encoder canonicalises what
+         * it encodes inside one (STD-011 rev4, owner's decision). Recursing was
+         * rejected (second review of D-354, 2026-12-23): the depth would be
+         * whatever the projection built, with no ceiling in this module.
          */
         public ListV canonicalizedForResultBoundary() {
             List<CelValue> copy = null;

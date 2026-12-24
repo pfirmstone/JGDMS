@@ -58,9 +58,31 @@ public interface CandidateProjection {
      * an evaluation, and when it is {@code true} the whole evaluation is
      * {@code CANDIDATE_UNDECODABLE} whatever the expression, including one
      * that reads no field (STD-011 §8.1 item 2; D-355, 2026-12-23). For a
-     * nested object's projection it is asked only when a selector step
-     * enters that object: {@code has(o)} and a reference that ends at
-     * {@code o} do not ask it.
+     * nested object's projection it is asked when a selector step enters
+     * that object, and when a reference or {@code has(o)} ends at it: an
+     * undecodable nested object is {@code CANDIDATE_UNDECODABLE}, never a
+     * value and never "present" (RL-JGDMS-0388, 2026-12-24).
+     * <p>
+     * RL-JGDMS-0388 makes a codec refusal anywhere in a candidate refuse the
+     * whole candidate. A projection MUST therefore report any refusal
+     * anywhere in the candidate here at the root, before evaluation (STD-011
+     * owner's decision, Chisel, 2026-12-24, with the operator's support;
+     * rev4 §8.1 item 2). It was chosen over having the evaluator remember a
+     * nested refusal, because that outcome would depend on §6.4's optional
+     * short-circuit and on untaken {@code ?:} branches, so two conformant
+     * evaluators could differ (§9.1). Outrigger's EntryProjection decodes
+     * only the referenced fields, so it meets this only for those (an open
+     * design question, 2026-12-24). The evaluator's checks at nested
+     * objects are a second line only. They do not make up for a projection
+     * that leaves the refusal in a nested object (measured 2026-12-24 on
+     * both evaluators; {@code UndecodableAndListNaNPathsTest} records it).
+     * They fire only where a reference or {@code has} reaches the object: a
+     * refusal in an object that no reference reaches, or one level below
+     * the object a reference ends at, is not seen. Where they do fire, the
+     * error is absorbed like any other: {@code has(o) || true} is true, and
+     * so is an untaken {@code ?:} branch or a literal-list {@code in} that
+     * also holds an equal element. Only the root's answer refuses the
+     * candidate for the whole evaluation (STD-011 §8.1 item 2).
      */
     boolean isUndecodable();
 

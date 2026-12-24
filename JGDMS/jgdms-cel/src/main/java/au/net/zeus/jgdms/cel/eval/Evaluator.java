@@ -132,7 +132,7 @@ public final class Evaluator {
         // here at the entry and not in the recursion: the compiled evaluator
         // asks once too, and the differential test requires the two call
         // traces to be identical. resolveFieldValue and evalHas still check
-        // each nested projection they step into.
+        // each nested projection they step into or end at.
         if (candidate.isUndecodable()) return EvalOutcome.error(CelError.CANDIDATE_UNDECODABLE);
         // D-354: a list's NaN elements are canonicalised once, here where the
         // result leaves, not where a field is loaded: no operator reads a NaN's
@@ -251,6 +251,7 @@ public final class Evaluator {
             CelValue value = current.fieldValue(rf.className(), rf.fieldName());
             boolean lastStep = (i == steps.size() - 1);
             if (lastStep) {
+                if (isUndecodableObject(value)) return EvalOutcome.error(CelError.CANDIDATE_UNDECODABLE);
                 return EvalOutcome.of(value);
             }
             if (value instanceof CelValue.NullV) {
@@ -262,6 +263,19 @@ public final class Evaluator {
             current = ov.projection();
         }
         throw new IllegalStateException("unreachable: FieldRef.steps is non-empty");
+    }
+
+    /**
+     * Whether a field's final value is an object whose own projection is undecodable. RL-JGDMS-0388: a
+     * codec refusal anywhere in a candidate makes the whole candidate undecodable, so such an object is
+     * CANDIDATE_UNDECODABLE when it is read or tested with {@code has}, not a value and not "present".
+     * A projection should already report the refusal at its root (the CandidateProjection contract).
+     * For one that does not, this check covers only the object a reference or {@code has} ends at, and
+     * its error can still be absorbed: {@link CandidateProjection#isUndecodable} says what is missed.
+     * The compiled evaluator asks the same question at the same point, so the call traces stay identical.
+     */
+    static boolean isUndecodableObject(CelValue value) {
+        return value instanceof CelValue.ObjectV ov && ov.projection().isUndecodable();
     }
 
     /** {@code has(d)} per §6.8's full table. */
@@ -277,6 +291,7 @@ public final class Evaluator {
             CelValue value = current.fieldValue(rf.className(), rf.fieldName());
             boolean lastStep = (i == steps.size() - 1);
             if (lastStep) {
+                if (isUndecodableObject(value)) return EvalOutcome.error(CelError.CANDIDATE_UNDECODABLE);
                 return EvalOutcome.of(new CelValue.BoolV(!(value instanceof CelValue.NullV)));
             }
             if (value instanceof CelValue.NullV) {
