@@ -21,13 +21,12 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.rmi.RemoteException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import net.jini.core.constraint.InvocationConstraints;
-import net.jini.core.constraint.MarshallingFormat;
 import net.jini.core.discovery.LookupLocator;
 import net.jini.core.entry.Entry;
 import net.jini.core.lookup.ServiceID;
@@ -44,6 +43,7 @@ import net.jini.security.ProxyPreparer;
 import org.apache.river.config.Config;
 import org.apache.river.logging.Levels;
 import org.apache.river.outrigger.proxy.StorableObject;
+import org.apache.river.system.PersistedAttributes;
 import net.jini.io.MarshalledInstance;
 
 /**
@@ -111,6 +111,12 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
      * no previous state then this is the first time.
      */
     private volatile boolean initial = true;
+
+    /**
+     * The stored forms of the attributes the last restore could not read. They are not
+     * published, and every later store writes them back.
+     */
+    private volatile List<MarshalledInstance> unread = Collections.emptyList();
 
     /** Logger for logging join related information */
     private static final Logger logger = 
@@ -230,6 +236,7 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
 		Config.getNonNullEntry(config, 
                     OutriggerServerImpl.COMPONENT_NAME,
 		    "initialLookupAttributes", Entry[].class, new Entry[0]);
+	    PersistedAttributes.requireConfigured(cAttrs, JoinStateManager.class.getClassLoader());
 
 	    if (cAttrs.length == 0) {
 		attributes = baseAttributes;
@@ -379,6 +386,11 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
      * @throws java.rmi.RuntimeException if the change can not be persisted.
      */
     public void addLookupAttributes(Entry[] attrSets) {
+	// Refused before anything changes: an attribute this service could not store would be
+	// served now and lost at restart.
+	if (log != null) {
+	    PersistedAttributes.requireStorable(attrSets, JoinStateManager.class.getClassLoader());
+	}
 	mgr.addAttributes(attrSets, true);
 	update();
     }
@@ -397,6 +409,10 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
      */
     public void modifyLookupAttributes(Entry[] attrSetTemplates,
 				       Entry[] attrSets) {
+	// Templates are not stored, so only the modification sets have to be readable.
+	if (log != null) {
+	    PersistedAttributes.requireStorable(attrSets, JoinStateManager.class.getClassLoader());
+	}
 	mgr.modifyAttributes(attrSetTemplates, attrSets, true);
 	update();
     }
@@ -556,6 +572,7 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
      */
     // @see JoinAdminActivationState#readAttributes
     static private void writeAttributes(Entry[] attributes,
+                                        List<MarshalledInstance> unread,
                                         ObjectOutputStream out)
         throws IOException
     {
@@ -564,12 +581,13 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
         // and when we unpack to discard attributes who's codebase
         // has been lost without throwing away those we can still deal with.
          
-        out.writeInt(attributes.length);
-        for (int i=0; i<attributes.length; i++) {
-            // DER-only write (MarshallingFormat.ATOMIC_DER, JGDMS 4.0.0).
-            out.writeObject(new MarshalledInstance(attributes[i], Collections.EMPTY_SET,
-                    new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null)));
-	}
+        // DER-only write (MarshallingFormat.ATOMIC_DER, JGDMS 4.0.0). One that cannot be
+        // encoded is logged and left out; the rest, the locators and the groups are still written.
+        final MarshalledInstance[] stored = PersistedAttributes.marshal(attributes, unread, logger);
+        out.writeInt(stored.length);
+        for (MarshalledInstance instance : stored) {
+            out.writeObject(instance);
+        }
     }
  
     /**
@@ -578,26 +596,26 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
      * by a call to <code>writeAttributes()</code>
      * <p>
      *   
-     * Will try and recover as many attributes as possible.
-     * Attributes which can't be recovered won't be returned but they
-     * will remain in the log.
+     * Will try and recover as many attributes as possible. The stored form of an
+     * attribute which can't be recovered is added to <code>unread</code>.
      */
     // @see JoinAdminActivationState#writeAttributes
-    static private Entry[] readAttributes(ObjectInputStream in)
+    static private Entry[] readAttributes(ObjectInputStream in,
+                                          List<MarshalledInstance> unread)
         throws IOException, ClassNotFoundException
     {
-        final List entries = new java.util.LinkedList();
+        final List<Entry> entries = new ArrayList<>();
         final int objectCount = in.readInt();
         for (int i=0; i<objectCount; i++) {
             final Object o;
             try {
                 o = in.readObject();
             } catch (IOException e) {
-		logger.log(Level.INFO, "Encountered IOException recovering " +
+		logger.log(Level.WARNING, "Encountered IOException recovering " +
                     "attribute, dropping attribute", e);
                 continue;
             } catch (ClassNotFoundException e) {
-		logger.log(Level.INFO, "Encountered ClassNotFoundException " +
+		logger.log(Level.WARNING, "Encountered ClassNotFoundException " +
 		    "recovering attribute, dropping attribute", e);
                 continue;
             }
@@ -618,23 +636,11 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
                     + "predates the DER-only regime (JGDMS 4.0.0) and must "
                     + "be converted offline.");
             }
-            try {
-                entries.add(((MarshalledInstance) o).get(false));
-            } catch (IOException e) {
-		logger.log(Level.INFO, "Encountered IOException recovering " +
-                    "attribute, dropping attribute", e);
-            } catch (ClassNotFoundException e) {
-		logger.log(Level.INFO, "Encountered ClassNotFoundException " +
-		    "recovering attribute, dropping attribute", e);
-            } catch (IllegalStateException e) {
-                // MarshalledInstance.get()'s payloadFormat could not be
-                // resolved (e.g. jgdms-der missing from the classpath).
-		logger.log(Level.INFO, "Encountered IllegalStateException recovering " +
-                    "attribute, dropping attribute", e);
-            }
+            PersistedAttributes.read(o, JoinStateManager.class.getClassLoader(), logger,
+                    entries, unread);
         }
 
-        return (Entry[])entries.toArray(new Entry[0]);
+        return entries.toArray(new Entry[0]);
     }
 
     // -----------------------------------
@@ -643,7 +649,7 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
  
     // inherit doc comment
     public void store(ObjectOutputStream out) throws IOException {
-        writeAttributes(mgr.getAttributes(), out);
+        writeAttributes(mgr.getAttributes(), unread, out);
         out.writeObject(((DiscoveryLocatorManagement)dgm).getLocators());
         out.writeObject(dgm.getGroups());
     }
@@ -653,7 +659,10 @@ class JoinStateManager implements StorableObject<JoinStateManager> {
 	throws IOException, ClassNotFoundException 
     {
 	initial = false;
-        attributes = readAttributes(in);
+        // Each stored join state is complete, so what it holds replaces what an earlier one held.
+        final List<MarshalledInstance> unreadNow = new ArrayList<>();
+        attributes = readAttributes(in, unreadNow);
+        unread = unreadNow;
         locators   = (LookupLocator [])in.readObject();
         groups     = (String [])in.readObject();
         return this;

@@ -17,6 +17,12 @@
  */
 package net.jini.lookup.ui.attribute;
 
+import java.io.IOException;
+import org.apache.river.api.io.AtomicSerial;
+import org.apache.river.api.io.AtomicSerial.GetArg;
+import org.apache.river.api.io.AtomicSerial.PutArg;
+import org.apache.river.api.io.AtomicSerial.SerialForm;
+
 /**
  * UI attribute that indicates a generated
  * UI implements the the <CODE>javax.accessibility.Accessible</CODE> interface
@@ -32,6 +38,7 @@ package net.jini.lookup.ui.attribute;
  *
  * @author Bill Venners
  */
+@AtomicSerial
 public class AccessibleUI implements java.io.Serializable {
 
     private static final long serialVersionUID = 4565111059638534377L;
@@ -40,6 +47,32 @@ public class AccessibleUI implements java.io.Serializable {
      * Constructs a new <code>AccessibleUI</code> attribute.
      */
     public AccessibleUI() {
+    }
+
+    /** {@code @AtomicSerial} serial form: there is no state. */
+    public static SerialForm[] serialForm() {
+        return new SerialForm[0];
+    }
+
+    /**
+     * {@code @AtomicSerial} serialization.
+     *
+     * @param arg the destination
+     * @param obj the instance to write
+     * @throws IOException if it cannot be written
+     */
+    public static void serialize(PutArg arg, AccessibleUI obj) throws IOException {
+        arg.writeArgs();
+    }
+
+    /**
+     * {@code @AtomicSerial} deserialization constructor.
+     *
+     * @param arg the source
+     * @throws IOException if the instance cannot be read
+     * @throws ClassNotFoundException if a class cannot be found
+     */
+    public AccessibleUI(GetArg arg) throws IOException, ClassNotFoundException {
     }
 
     /**

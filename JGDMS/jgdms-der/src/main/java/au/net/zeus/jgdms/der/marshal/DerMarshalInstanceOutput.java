@@ -19,13 +19,13 @@ package au.net.zeus.jgdms.der.marshal;
 
 import au.net.zeus.jgdms.der.object.ObjectCodec;
 import au.net.zeus.jgdms.der.object.ProxyWireSupport;
+import au.net.zeus.jgdms.der.schema.EntryClasses;
 import au.net.zeus.jgdms.der.schema.SchemaChain;
 import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 import au.net.zeus.jgdms.der.stream.DerMarshalOutputStream;
 import net.jini.export.DynamicProxyCodebaseAccessor;
 import net.jini.export.ProxyAccessor;
 import net.jini.io.MarshalInstanceOutput;
-import org.apache.river.api.io.AtomicSerial;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -237,10 +237,13 @@ public final class DerMarshalInstanceOutput implements MarshalInstanceOutput {
         return bos.toByteArray();
     }
 
-    /** The nearest class in {@code c}'s hierarchy annotated {@code @AtomicSerial}, or null if none. */
+    /**
+     * The nearest class in {@code c}'s hierarchy that writes a record ({@code @AtomicSerial} or a
+     * {@code @SerialEntry} entry class), or null if none.
+     */
     private static Class<?> nearestAtomicSerial(Class<?> c) {
         for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
-            if (k.isAnnotationPresent(AtomicSerial.class)) return k;
+            if (EntryClasses.contributes(k)) return k;
         }
         return null;
     }

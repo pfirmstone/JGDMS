@@ -36,6 +36,7 @@ import org.apache.river.reliableLog.ReliableLog;
 import org.apache.river.reliableLog.LogException;
 import org.apache.river.reliableLog.LogHandler;
 import org.apache.river.start.lifecycle.LifeCycle;
+import org.apache.river.system.PersistedAttributes;
 import org.apache.river.api.util.Startable;
 import org.apache.river.thread.InterruptedStatusThread;
 import org.apache.river.thread.ReadersWriter;
@@ -370,6 +371,12 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
     private DiscoveryManagement lookupDiscMgr = null;
     
     private Entry[] lookupAttrs = new Entry[] {};
+    /**
+     * The stored forms of the lookup attributes recovery could not read. They
+     * are not published, and every log record and snapshot of the attributes
+     * writes them back. Guarded by <code>concurrentObj</code>.
+     */
+    private List<MarshalledInstance> unreadAttrs = new ArrayList<>();
     /** 
      * The lookup groups we should join. 
      * Default is to join no groups. 
@@ -747,6 +754,7 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
                             MailboxImpl.dumpLocators(lookupLocators, MailboxImpl.INIT_LOGGER, Level.CONFIG);
                         }
                         final Entry[] initialAttrs = (Entry[]) Config.getNonNullEntry(config, MailboxImpl.MERCURY, "initialLookupAttributes", Entry[].class, new Entry[0]);
+                        PersistedAttributes.requireConfigured(initialAttrs, MailboxImpl.class.getClassLoader());
                         if (MailboxImpl.INIT_LOGGER.isLoggable(Level.CONFIG)) {
                             MailboxImpl.INIT_LOGGER.log(Level.CONFIG, "Initial lookup attributes:");
                             MailboxImpl.dumpAttrs(initialAttrs, MailboxImpl.INIT_LOGGER, Level.CONFIG);
@@ -1386,11 +1394,16 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
         readyState.check();
 	concurrentObj.writeLock();
 	try {
+	    // Refused before anything changes: an attribute this service could not store
+	    // would be served now and lost at restart.
+	    if (persistent) {
+		PersistedAttributes.requireStorable(attrSets, MailboxImpl.class.getClassLoader());
+	    }
 	    // delegate functionality to JoinManager
 	    joiner.addAttributes(attrSets, true);
 	    lookupAttrs = joiner.getAttributes();
-	    // Log the modification
-	    addLogRecord(new AttrsAddedLogObj(attrSets));
+	    // Log the resulting set
+	    if (persistent) addLogRecord(new AttrsSetLogObj(lookupAttrs, unreadAttrs));
 	} finally {
 	    concurrentObj.writeUnlock();
 	}
@@ -1412,11 +1425,15 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
         readyState.check();
 	concurrentObj.writeLock();
 	try {
+	    // The templates are not logged, so only the modification sets have to be readable.
+	    if (persistent) {
+		PersistedAttributes.requireStorable(attrSets, MailboxImpl.class.getClassLoader());
+	    }
 	    // delegate functionality to JoinManager
 	    joiner.modifyAttributes(attrSetTemplates, attrSets, true);
 	    lookupAttrs = joiner.getAttributes();
-	    // Log the modification
-	    addLogRecord(new AttrsModifiedLogObj(attrSetTemplates, attrSets));
+	    // Log the resulting set
+	    if (persistent) addLogRecord(new AttrsSetLogObj(lookupAttrs, unreadAttrs));
 	} finally {
 	    concurrentObj.writeUnlock();
 	}
@@ -4017,8 +4034,41 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
     }
 
     /**
-     * LogObj class whose instances are recorded to the log file whenever
-     * the set of lookup attributes is augmented.
+     * LogObj class whose instances are recorded to the log file whenever the
+     * set of lookup attributes changes. It holds the resulting set and not the
+     * change, so that replaying it gives what was live even when a template or
+     * a modification of the change could not be read back.
+     */
+    private static class AttrsSetLogObj implements LogRecord {
+	private static final long serialVersionUID = 1L;
+
+        /**
+         * The stored forms of every lookup attribute after the change, the
+         * unreadable ones included.
+         *
+         * @serial
+         */
+        private final Object[] marshalledAttrs;
+
+        AttrsSetLogObj(Entry[] attrs, List<MarshalledInstance> unread) {
+            this.marshalledAttrs = marshalAttributes(attrs, unread);
+        }
+
+        @Override
+        public void apply(MailboxImpl mb) {
+            List<MarshalledInstance> unread = new ArrayList<>();
+            mb.lookupAttrs = unmarshalAttributes(marshalledAttrs, unread);
+            mb.unreadAttrs = unread;
+	    if (RECOVERY_LOGGER.isLoggable(Level.FINEST)) {
+                RECOVERY_LOGGER.log(Level.FINEST, "The attributes:");
+	        dumpAttrs(mb.lookupAttrs, RECOVERY_LOGGER, Level.FINEST);
+	    }
+        }
+    }
+
+    /**
+     * Written by earlier releases whenever the set of lookup attributes was
+     * augmented; kept to replay their logs.
      */
     private static class AttrsAddedLogObj implements LogRecord {
 	private static final long serialVersionUID = 1L;
@@ -4030,11 +4080,6 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
          * @serial
          */
         private Object[] marshalledAttrs;
-
-        /** Constructs this class and stores the attributes that were added */
-        public AttrsAddedLogObj(Entry[] attrs) {
-            this.marshalledAttrs = marshalAttributes(attrs);
-        }
 
         /** 
          * Modifies this service's state by adding (after unmarshalling) the
@@ -4052,7 +4097,7 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
                 RECOVERY_LOGGER.log(Level.FINEST, 
                     "Applying a {0}", getClass().getName());
 	    }
-            Entry[] attrs = unmarshalAttributes(marshalledAttrs);
+            Entry[] attrs = unmarshalAttributes(marshalledAttrs, mb.unreadAttrs);
             mb.lookupAttrs = LookupAttributes.add(mb.lookupAttrs,attrs);
 	    if (RECOVERY_LOGGER.isLoggable(Level.FINEST)) {
                 RECOVERY_LOGGER.log(Level.FINEST, 
@@ -4067,8 +4112,8 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
     }
 
     /**
-     * LogObj class whose instances are recorded to the log file whenever
-     * the set of lookup attributes is modified.
+     * Written by earlier releases whenever the set of lookup attributes was
+     * modified; kept to replay their logs.
      */
     private static class AttrsModifiedLogObj implements LogRecord {
 	private static final long serialVersionUID = 1L;
@@ -4090,14 +4135,6 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
          */
         private Object[] marshalledModAttrs;
 
-        /** 
-         * Constructs this class and stores the modified attributes 
-         * along with the corresponding set of templates.
-         */
-        public AttrsModifiedLogObj(Entry[] attrTmpls, Entry[] modAttrs) {
-            this.marshalledAttrTmpls = marshalAttributes(attrTmpls);
-            this.marshalledModAttrs = marshalAttributes(modAttrs);
-        }
 
         /** 
          * Modifies this service's state by modifying (after unmarshalling)
@@ -4117,12 +4154,21 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
 	        RECOVERY_LOGGER.log(Level.FINEST, "Attributes (before):");
 	        dumpAttrs(mb.lookupAttrs, RECOVERY_LOGGER, Level.FINEST);
 	    }
-            Entry[] attrTmpls = unmarshalAttributes
-                                            (marshalledAttrTmpls);
-            Entry[] modAttrs  = unmarshalAttributes
-                                            (marshalledModAttrs);
-            mb.lookupAttrs = LookupAttributes.modify(mb.lookupAttrs,
-                                                     attrTmpls, modAttrs);
+            // Templates and modifications pair by position: applying a change with one of
+            // them missing would change the wrong attribute sets, so it is skipped.
+            ClassLoader loader = MailboxImpl.class.getClassLoader();
+            Entry[] attrTmpls = PersistedAttributes.unmarshalAll(
+                    marshalledAttrTmpls, loader, RECOVERY_LOGGER);
+            Entry[] modAttrs = PersistedAttributes.unmarshalAll(
+                    marshalledModAttrs, loader, RECOVERY_LOGGER);
+            if (attrTmpls == null || modAttrs == null) {
+                RECOVERY_LOGGER.log(Level.WARNING,
+                    "A logged change to the lookup attributes cannot be read: it is not applied,"
+                    + " and the next snapshot will not hold it");
+            } else {
+                mb.lookupAttrs = LookupAttributes.modify(mb.lookupAttrs,
+                                                         attrTmpls, modAttrs);
+            }
 	    if (RECOVERY_LOGGER.isLoggable(Level.FINEST)) {
                 RECOVERY_LOGGER.log(Level.FINEST, 
                     "Attributes (after):");
@@ -4314,32 +4360,10 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
      * @return array of <code>MarshalledObject[]</code>, where each element
      *         corresponds to an attribute in marshalled form 
      */
-    private static MarshalledInstance[] marshalAttributes(Entry[] attrs) {
-        if(attrs == null)
-            return new MarshalledInstance[0];
-
-        ArrayList marshalledAttrs = new ArrayList();
-        for(int i=0; i<attrs.length; i++) {
-            /*
-             * Marshalling errors should not prevent the service from
-             * working, so just ignore them.
-             */
-            try {
-                marshalledAttrs.add(
-                    new MarshalledInstance(attrs[i], Collections.EMPTY_SET,
-                        new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null)));
-            } catch(Throwable e) {
-	        if (RECOVERY_LOGGER.isLoggable(Levels.HANDLED)) {
-                    RECOVERY_LOGGER.log(Levels.HANDLED,
-                        "Error while marshalling attribute[{0}]: {1}",
-			new Object[] {Integer.valueOf(i), attrs[i]});
-                    RECOVERY_LOGGER.log(Levels.HANDLED,
-                        "Marshalling exception",e);
-	        }
-            }
-        }
-        return ((MarshalledInstance[])(marshalledAttrs.toArray
-                             (new MarshalledInstance[marshalledAttrs.size()])));
+    private static MarshalledInstance[] marshalAttributes(Entry[] attrs,
+                                                          List<MarshalledInstance> unread) {
+        // A marshalling error must not stop the service: the attribute is logged and left out.
+        return PersistedAttributes.marshal(attrs, unread, RECOVERY_LOGGER);
     }
 
     /**
@@ -4354,35 +4378,11 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
      *         to an attribute that was successfully unmarshalled
      */
     private static Entry[] unmarshalAttributes(
-	Object[] marshalledAttrs)
+	Object[] marshalledAttrs, List<MarshalledInstance> unread)
     {
-        if(marshalledAttrs == null)
-            return new Entry[0];
-
-        ArrayList attrs = new ArrayList();
-        for(int i=0; i<marshalledAttrs.length; i++) {
-            /*
-             * Unmarshalling errors should not prevent the service from
-             * working, so just ignore them.
-             */
-            try {
-                Object el = marshalledAttrs[i];
-                MarshalledInstance mi = (el instanceof MarshalledInstance)
-                    ? (MarshalledInstance) el
-                    : new MarshalledInstance((MarshalledObject) el);
-                attrs.add( (Entry)( mi.get(false) ) );
-            } catch(Throwable e) {
-	        if (RECOVERY_LOGGER.isLoggable(Levels.HANDLED)) {
-                    RECOVERY_LOGGER.log(Levels.HANDLED, 
-                        "Error while unmarshalling attribute[{0}]: {1}",
-			new Object [] {
-			    Integer.valueOf(i), marshalledAttrs[i]});
-                    RECOVERY_LOGGER.log(Levels.HANDLED, 
-		        "Exception was", e);
-	        }
-            }
-        }
-        return ((Entry[])(attrs.toArray(new Entry[attrs.size()])));
+        // An unreadable attribute must not stop the service: it is set aside in unread.
+        return PersistedAttributes.unmarshal(
+                marshalledAttrs, MailboxImpl.class.getClassLoader(), RECOVERY_LOGGER, unread);
     }
 
     /**
@@ -4495,7 +4495,7 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
 	stream.writeObject(serviceID);
 	stream.writeObject(lookupGroups);
 	stream.writeObject(lookupLocators);
-        stream.writeObject(marshalAttributes(lookupAttrs));
+        stream.writeObject(marshalAttributes(lookupAttrs, unreadAttrs));
 	stream.writeObject(regByID);
 	stream.flush();
         if (OPERATIONS_LOGGER.isLoggable(Level.FINER)) {
@@ -4547,7 +4547,9 @@ public class MailboxImpl implements MailboxBackEnd, TimeConstants,
 	lookupLocators = (LookupLocator[])stream.readObject();
         Object[] marshalledAttrs
                                     = (Object[])stream.readObject();
-	lookupAttrs = unmarshalAttributes(marshalledAttrs);
+	List<MarshalledInstance> unread = new ArrayList<>();
+	lookupAttrs = unmarshalAttributes(marshalledAttrs, unread);
+	unreadAttrs = unread;
 	Map<Uuid, ServiceRegistration> regByID = (HashMap<Uuid, ServiceRegistration>)stream.readObject();
         Iterator<ServiceRegistration> it = regByID.values().iterator();
         while(it.hasNext()){

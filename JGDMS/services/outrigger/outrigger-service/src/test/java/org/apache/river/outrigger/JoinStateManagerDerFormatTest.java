@@ -111,20 +111,21 @@ public class JoinStateManagerDerFormatTest {
 
     private static void writeAttributes(Entry[] attrs, ObjectOutputStream out) throws Exception {
         Method m = JoinStateManager.class.getDeclaredMethod(
-                "writeAttributes", Entry[].class, ObjectOutputStream.class);
+                "writeAttributes", Entry[].class, java.util.List.class, ObjectOutputStream.class);
         m.setAccessible(true);
         try {
-            m.invoke(null, (Object) attrs, out);
+            m.invoke(null, attrs, new java.util.ArrayList<>(), out);
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw unwrap(e);
         }
     }
 
     private static Entry[] readAttributes(ObjectInputStream in) throws Exception {
-        Method m = JoinStateManager.class.getDeclaredMethod("readAttributes", ObjectInputStream.class);
+        Method m = JoinStateManager.class.getDeclaredMethod(
+                "readAttributes", ObjectInputStream.class, java.util.List.class);
         m.setAccessible(true);
         try {
-            return (Entry[]) m.invoke(null, in);
+            return (Entry[]) m.invoke(null, in, new java.util.ArrayList<>());
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw unwrap(e);
         }

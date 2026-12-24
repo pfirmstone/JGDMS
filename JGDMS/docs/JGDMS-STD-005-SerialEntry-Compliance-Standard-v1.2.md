@@ -81,7 +81,10 @@ public static EntryWireField[] entryForm() { ... }
 
 Requirements:
 
-- The returned array must not be `null` and must have at least one element.
+- The returned array must not be `null` and must have at least one element. A
+  lookup service refuses a class whose array is empty. The DER record form of
+  JGDMS-STD-006 §3.10 does not check this: it accepts an empty array, so such an
+  entry can be stored and administered but not registered.
 - Each element must be non-`null`.
 - Wire names must be unique within the array.
 - The array must be **stable** across JVM restarts: the hash is computed
@@ -91,6 +94,39 @@ Requirements:
   the Java field names.
 - `entryForm()` declares the fields of **this class only** (not inherited
   fields); the superclass hash is included separately.
+
+An entry carried as a DER object (lookup attributes in join state and in
+`JoinAdmin` calls, JGDMS-STD-006 §3.10) is held to these rules as well. It is
+refused, and never encoded as its superclass, unless:
+
+- the runtime class is annotated `@SerialEntry`;
+- every class of the hierarchy that declares a public instance field is
+  annotated;
+- the hierarchy has no `@AtomicSerial` class below or above its `@SerialEntry`
+  classes, except as described next;
+- no wire name is declared twice in the hierarchy;
+- the runtime class has a public `(GetEntryArg)` constructor, and no wire field
+  is declared as a collection or map type that the decoder cannot supply (it
+  supplies an implementation of an interface such as `Set`, `List` or `Map`,
+  never a `HashSet` or an `ArrayList`).
+
+The nearest annotated class decides which rules apply. A class that is
+`@AtomicSerial` (with or without `@SerialEntry`) keeps the `@AtomicSerial` form
+of JGDMS-STD-006 §3.10 whatever it extends, and only the `@AtomicSerial` classes
+of its hierarchy are encoded. An unannotated subclass of a class carrying both
+annotations is refused.
+
+The DER wire type of a field follows from its `EntryWireField` type alone; the
+Java field is not consulted. A primitive type is not permitted. A collection or
+map carries self-describing elements (`set:any` and its like), which is what the
+`@AtomicSerial` mapping gives a collection declared without type arguments.
+
+> **Needs board confirmation.** The space-entry format derives a `@SerialEntry`
+> collection's element type from the generic type and "never by the `Class`-only
+> mapping" (JGDMS-STD-006 Appendix EntryRep v2, §A.5, board decision E3). The
+> DER object path does the opposite, because `EntryWireField` gives only a
+> `Class`. Changing it after entries are stored would make every stored record
+> with a collection field unreadable, since a changed wire type is refused.
 
 ---
 
@@ -109,6 +145,9 @@ public Location(GetEntryArg arg) throws IOException {
   method, whose return value is threaded into the bridge constructor.
 - This ensures that invariants are validated **before** any field is
   assigned.
+- On the DER object path the `GetEntryArg` holds the wire fields of the whole
+  hierarchy in one namespace. `defaulted(name)` is true when the record does not
+  carry the field; a field stored as `null` is not defaulted.
 
 ---
 

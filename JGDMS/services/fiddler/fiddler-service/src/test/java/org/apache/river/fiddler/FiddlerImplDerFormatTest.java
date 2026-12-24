@@ -507,14 +507,14 @@ public class FiddlerImplDerFormatTest {
 
     private static Method marshalAttributesMethod() throws Exception {
         Method m = FiddlerImpl.class.getDeclaredMethod(
-                "marshalAttributes", FiddlerImpl.class, Entry[].class);
+                "marshalAttributes", FiddlerImpl.class, Entry[].class, List.class);
         m.setAccessible(true);
         return m;
     }
 
     private static Method unmarshalAttributesMethod() throws Exception {
         Method m = FiddlerImpl.class.getDeclaredMethod(
-                "unmarshalAttributes", FiddlerImpl.class, Object[].class);
+                "unmarshalAttributes", FiddlerImpl.class, Object[].class, List.class);
         m.setAccessible(true);
         return m;
     }
@@ -523,7 +523,8 @@ public class FiddlerImplDerFormatTest {
     public void site4_marshalAttributesProducesDerTaggedDecodableInstances() throws Exception {
         Entry[] attrs = { new TestAttr("a1"), new TestAttr("a2") };
         MarshalledInstance[] marshalled =
-                (MarshalledInstance[]) marshalAttributesMethod().invoke(null, (Object) null, attrs);
+                (MarshalledInstance[]) marshalAttributesMethod().invoke(null, (Object) null, attrs,
+                        new java.util.ArrayList<>());
 
         assertEquals(2, marshalled.length);
         for (int i = 0; i < marshalled.length; i++) {
@@ -532,12 +533,12 @@ public class FiddlerImplDerFormatTest {
         }
 
         Object[] recovered = (Object[]) unmarshalAttributesMethod()
-                .invoke(null, (Object) null, (Object) marshalled);
+                .invoke(null, (Object) null, (Object) marshalled, new java.util.ArrayList<>());
         assertArrayEquals(attrs, recovered);
     }
 
     @Test
-    public void site4_unmarshalAttributesGracefullyDropsOnlyUndecodableEntriesWhenDerProviderMissing()
+    public void site4_unmarshalAttributesHandsEveryStoredFormBackWhenDerProviderMissing()
             throws Exception {
         // 2 DER-tagged attrs (via marshalAttributes, site 4's write path) +
         // 1 plain-JOSS-tagged attr (format bypasses the provider map
@@ -554,20 +555,18 @@ public class FiddlerImplDerFormatTest {
 
         Object[] marshalled = { derA, derB, joss };
         final Object[][] recovered = new Object[1][];
+        final List<MarshalledInstance> unread = new java.util.ArrayList<>();
         List<LogRecord> logged = captureProblemLog(() -> withoutDerProvider(() -> {
-            // Must not throw, and must not let the first (or second)
-            // undecodable DER entry abort the loop before it reaches the
-            // still-decodable JOSS entry -- the per-attribute
-            // fault-isolation contract 221fe251c's commit message describes.
+            // Must not throw at the first undecodable DER entry. The JOSS entry can be
+            // decoded but not stored again without the provider, so publishing it would
+            // lose it at the next snapshot.
             recovered[0] = (Object[]) unmarshalAttributesMethod()
-                    .invoke(null, (Object) null, (Object) marshalled);
+                    .invoke(null, (Object) null, (Object) marshalled, unread);
         }));
 
-        assertEquals("only the JOSS-tagged entry should survive; both "
-                + "DER-tagged entries must be dropped gracefully, not thrown",
-                1, recovered[0].length);
-        assertEquals(new TestAttr("joss-c"), recovered[0][0]);
-        assertEquals("both undecodable DER entries must be individually logged",
-                2, logged.stream().filter(r -> r.getThrown() instanceof IllegalStateException).count());
+        assertEquals(0, recovered[0].length);
+        assertEquals(java.util.Arrays.asList(derA, derB, joss), unread);
+        assertEquals("each entry must be individually logged",
+                3, logged.stream().filter(r -> r.getThrown() != null).count());
     }
 }

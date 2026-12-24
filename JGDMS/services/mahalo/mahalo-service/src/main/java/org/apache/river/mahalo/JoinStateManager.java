@@ -25,7 +25,6 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutput;
 import java.io.ObjectOutputStream;
 import java.io.OutputStream;
-import java.rmi.MarshalledObject;
 import java.rmi.RemoteException;
 import java.util.Arrays;
 import java.util.Collections;
@@ -35,8 +34,6 @@ import java.util.logging.Logger;
 
 import net.jini.config.Configuration;
 import net.jini.config.ConfigurationException;
-import net.jini.core.constraint.InvocationConstraints;
-import net.jini.core.constraint.MarshallingFormat;
 import net.jini.core.discovery.LookupLocator;
 import net.jini.core.entry.Entry;
 import net.jini.core.lookup.ServiceID;
@@ -54,6 +51,7 @@ import org.apache.river.config.Config;
 import org.apache.river.logging.Levels;
 import org.apache.river.reliableLog.LogHandler;
 import org.apache.river.reliableLog.ReliableLog;
+import org.apache.river.system.PersistedAttributes;
 import org.apache.river.mahalo.proxy.*;
 import net.jini.io.MarshalledInstance;
 
@@ -104,6 +102,12 @@ class JoinStateManager extends LogHandler {
     private volatile Entry[]		attributes;
     private volatile LookupLocator[]	locators;
     private volatile String[]		groups;
+
+    /**
+     * The stored forms of the attributes recovery could not read. They are not
+     * published, and every snapshot writes them back.
+     */
+    private volatile List<MarshalledInstance> unread = Collections.emptyList();
 
     /** Service's internal <code>Uuid</code> which needs to be persisted */
     private volatile Uuid		serviceUuid;
@@ -255,6 +259,7 @@ class JoinStateManager extends LogHandler {
 	    final Entry[] cAttrs = (Entry[])
 		Config.getNonNullEntry(config, TxnManager.MAHALO,
 		    "initialLookupAttributes", Entry[].class, new Entry[0]);
+	    PersistedAttributes.requireConfigured(cAttrs, JoinStateManager.class.getClassLoader());
             if(initlogger.isLoggable(Level.CONFIG)) {
 	        initlogger.log(Level.CONFIG, "Obtaining initial attributes: {0}",
 		Arrays.asList(cAttrs));
@@ -448,6 +453,11 @@ class JoinStateManager extends LogHandler {
             operationsLogger.entering(JoinStateManager.class.getName(), 
 	        "addLookupAttributes");
 	}
+	// Refused before anything changes: an attribute this service could not store would be
+	// served now and lost at restart.
+	if (log != null) {
+	    PersistedAttributes.requireStorable(attrSets, JoinStateManager.class.getClassLoader());
+	}
 	mgr.addAttributes(attrSets, true);
 	update();
 	if (operationsLogger.isLoggable(Level.FINER)) {
@@ -473,6 +483,10 @@ class JoinStateManager extends LogHandler {
 	if (operationsLogger.isLoggable(Level.FINER)) {
             operationsLogger.entering(JoinStateManager.class.getName(), 
 	        "modifyLookupAttributes");
+	}
+	// Templates are not stored, so only the modification sets have to be readable.
+	if (log != null) {
+	    PersistedAttributes.requireStorable(attrSets, JoinStateManager.class.getClassLoader());
 	}
 	mgr.modifyAttributes(attrSetTemplates, attrSets, true);
 	update();
@@ -722,6 +736,7 @@ class JoinStateManager extends LogHandler {
      */
     // @see JoinAdminActivationState#readAttributes
     static private void writeAttributes(Entry[] attributes,
+                                        List<MarshalledInstance> unread,
                                         ObjectOutput out)
         throws IOException
     {
@@ -730,16 +745,14 @@ class JoinStateManager extends LogHandler {
         // and when we unpack to discard attributes who's codebase
         // has been lost without throwing away those we can still deal with.
          
-        out.writeInt(attributes.length);
-        for (int i=0; i<attributes.length; i++) {
-            // Dual-read upgrade: write via DER (MarshallingFormat.ATOMIC_DER);
-            // old JOSS-encoded entries still decode via the existing dual-read
-            // instanceof MarshalledInstance check in readAttributes below
-            // (payloadFormat dispatch happens inside MarshalledInstance.get(),
-            // no code change needed there).
-            out.writeObject(new MarshalledInstance(attributes[i], Collections.EMPTY_SET,
-                    new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null)));
-	}
+        // Written in ATOMIC DER; readAttributes also reads the JOSS form of older releases.
+        // One that cannot be encoded is logged and left out.
+        final MarshalledInstance[] stored =
+                PersistedAttributes.marshal(attributes, unread, persistenceLogger);
+        out.writeInt(stored.length);
+        for (MarshalledInstance instance : stored) {
+            out.writeObject(instance);
+        }
     }
  
     /**
@@ -748,47 +761,30 @@ class JoinStateManager extends LogHandler {
      * by a call to <code>writeAttributes()</code>
      * <p>
      *   
-     * Will try and recover as many attributes as possible.
-     * Attributes which can't be recovered won't be returned but they
-     * will remain in the log.
+     * Will try and recover as many attributes as possible. The stored form of an
+     * attribute which can't be recovered is added to <code>unread</code>.
      * 
      */
     // @see JoinAdminActivationState#writeAttributes
-    static private Entry[] readAttributes(ObjectInput in)
+    static private Entry[] readAttributes(ObjectInput in, List<MarshalledInstance> unread)
         throws IOException, ClassNotFoundException
     {
-        final List entries = new java.util.LinkedList();
+        final List<Entry> entries = new java.util.ArrayList<>();
         final int objectCount = in.readInt();
         for (int i=0; i<objectCount; i++) {
+            final Object o;
             try {
-                // Dual-read: accept a legacy java.rmi.MarshalledObject or a new
-                // MarshalledInstance; normalize to the canonical instance.
-                Object o = in.readObject();
-                MarshalledInstance mi = (o instanceof MarshalledInstance)
-                        ? (MarshalledInstance) o
-                        : new MarshalledInstance((MarshalledObject) o);
-                entries.add(mi.get(false));
-            } catch (IOException e) {
-                if(initlogger.isLoggable(Levels.HANDLED)) {
-	            initlogger.log(Levels.HANDLED,
-		    "Exception getting service attribute ... skipping", e);
-		}
-            } catch (ClassNotFoundException e) {
-                if(initlogger.isLoggable(Levels.HANDLED)) {
-	            initlogger.log(Levels.HANDLED,
-		    "Exception getting service attribute ... skipping", e);
-		}
-            } catch (IllegalStateException e) {
-                // MarshalledInstance.get()'s payloadFormat could not be
-                // resolved (e.g. jgdms-der missing from the classpath).
-                if(initlogger.isLoggable(Levels.HANDLED)) {
-	            initlogger.log(Levels.HANDLED,
-		    "Exception getting service attribute ... skipping", e);
-		}
+                o = in.readObject();
+            } catch (IOException | ClassNotFoundException e) {
+                initlogger.log(Level.WARNING,
+                    "Exception getting service attribute ... skipping", e);
+                continue;
             }
+            PersistedAttributes.read(o, JoinStateManager.class.getClassLoader(),
+                    initlogger, entries, unread);
         }
- 
-        return (Entry[])entries.toArray(new Entry[0]);
+
+        return entries.toArray(new Entry[0]);
     }
 
     // -----------------------------------
@@ -799,7 +795,7 @@ class JoinStateManager extends LogHandler {
     public void snapshot(OutputStream out) throws IOException {
 	ObjectOutputStream oostream = new ObjectOutputStream(out);
         oostream.writeObject(serviceUuid);
-        writeAttributes(mgr.getAttributes(), oostream);
+        writeAttributes(mgr.getAttributes(), unread, oostream);
         oostream.writeObject(((DiscoveryLocatorManagement)dm).getLocators());
         oostream.writeObject(((DiscoveryGroupManagement)dm).getGroups());
 	oostream.flush();
@@ -812,7 +808,9 @@ class JoinStateManager extends LogHandler {
 	initial = false;
 	ObjectInputStream oistream = new ObjectInputStream(in);
 	serviceUuid = (Uuid)oistream.readObject();
-        attributes  = readAttributes(oistream);
+        final List<MarshalledInstance> unreadNow = new java.util.ArrayList<>();
+        attributes  = readAttributes(oistream, unreadNow);
+        unread = unreadNow;
         locators    = (LookupLocator [])oistream.readObject();
         groups      = (String [])oistream.readObject();
     }

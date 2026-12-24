@@ -23,10 +23,7 @@ import net.jini.core.entry.PutEntryArg;
 import net.jini.core.entry.SerialEntry;
 import net.jini.entry.AbstractEntry;
 import java.util.Set;
-import java.rmi.MarshalledObject;
 import java.io.IOException;
-import java.security.AccessController;
-import java.security.PrivilegedAction;
 import org.apache.river.lookup.util.ConsistentSet;
 import net.jini.io.MarshalledInstance;
 
@@ -55,7 +52,7 @@ public class UIDescriptor extends AbstractEntry {
             new EntryWireField("role",       String.class),
             new EntryWireField("toolkit",    String.class),
             new EntryWireField("attributes", Set.class),
-            new EntryWireField("factory",    MarshalledObject.class),
+            new EntryWireField("factory",    MarshalledInstance.class),
         };
     }
 
@@ -71,7 +68,7 @@ public class UIDescriptor extends AbstractEntry {
         toolkit = arg.get("toolkit", null, String.class);
         Set attrs = arg.get("attributes", null, Set.class);
         attributes = (attrs != null) ? new ConsistentSet(attrs) : null;
-        factory = arg.get("factory", null, MarshalledObject.class);
+        factory = arg.get("factory", null, MarshalledInstance.class);
     }
 
     /**
@@ -130,13 +127,21 @@ public class UIDescriptor extends AbstractEntry {
     public Set attributes;
 
     /**
-     * The <CODE>get()</CODE> method of this <CODE>MarshalledObject</CODE>
+     * The <CODE>get()</CODE> method of this <CODE>MarshalledInstance</CODE>
      * must return an object that implements one or more UI factory interfaces. The actual
      * UI factory type or types implemented by the returned object
      * must be described by a <CODE>UIFactoryTypes</CODE> attribute placed in
      * the attributes set of this <CODE>UIDescriptor</CODE>.
+     *
+     * <P>
+     * The instance must be made with <CODE>ATOMIC_DER</CODE>, or a service that
+     * speaks DER refuses it:
+     * <PRE>
+     * new MarshalledInstance(uiFactory, Collections.EMPTY_SET,
+     *     new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null));
+     * </PRE>
      */
-    public MarshalledObject factory;
+    public MarshalledInstance factory;
 
     /**
      * Constructs a <CODE>UIDescriptor</CODE> with all fields set to <CODE>null</CODE>.
@@ -157,7 +162,7 @@ public class UIDescriptor extends AbstractEntry {
      * @param factory the factory
      */
     public UIDescriptor(String role, String toolkit, Set attributes,
-        MarshalledObject factory) {
+        MarshalledInstance factory) {
 
         this.role = role;
         this.toolkit = toolkit;
@@ -172,13 +177,12 @@ public class UIDescriptor extends AbstractEntry {
 
     /**
      * A convenience method for unmarshalling the UI factory stored
-     * in the <CODE>MarshalledObject</CODE> referenced from the
-     * <CODE>factory</CODE> field. This method saves a reference
-     * to the current context class loader, sets the context class loader
-     * to the class loader passed as <CODE>parentLoader</CODE>, invokes
-     * <CODE>get()</CODE> on the marshalled object, then resets the
-     * context class loader to the saved reference before returning
-     * the object produced by <CODE>get()</CODE>.
+     * in the <CODE>MarshalledInstance</CODE> referenced from the
+     * <CODE>factory</CODE> field. The factory is unmarshalled with
+     * <CODE>parentLoader</CODE> as its default class loader. This method does not set
+     * the thread's context class loader, but the context class loader is still
+     * consulted: a class that <CODE>parentLoader</CODE> cannot find may be resolved
+     * through it.
      *
      * <P>The class loader
      * passed in <CODE>parentLoader</CODE> should be able to load classes
@@ -208,19 +212,6 @@ public class UIDescriptor extends AbstractEntry {
             throw new NullPointerException();
         }
 
-        Object uiFactory;
-        final Thread currentThread = Thread.currentThread();
-
-        // First, get a reference to the current context class loader,
-        // so it can be restored after the unmarshalling
-        ClassLoader original = currentThread.getContextClassLoader();
-        try {
-            currentThread.setContextClassLoader(parentLoader);
-            uiFactory = new MarshalledInstance(factory).get(false);
-        }
-        finally {
-            currentThread.setContextClassLoader(original);
-        }
-        return uiFactory;
+        return factory.get(parentLoader, false, null, null);
     }
 }

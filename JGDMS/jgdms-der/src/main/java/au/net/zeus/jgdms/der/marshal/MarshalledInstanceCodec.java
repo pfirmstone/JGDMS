@@ -20,6 +20,7 @@ package au.net.zeus.jgdms.der.marshal;
 import au.net.zeus.jgdms.der.DerException;
 import au.net.zeus.jgdms.der.getarg.ResolutionContext;
 import au.net.zeus.jgdms.der.object.ObjectCodec;
+import au.net.zeus.jgdms.der.schema.EntryClasses;
 import au.net.zeus.jgdms.der.schema.SchemaChain;
 import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 
@@ -243,6 +244,13 @@ public final class MarshalledInstanceCodec {
         Objects.requireNonNull(rec,           "rec");
         Objects.requireNonNull(receiverClass, "receiverClass");
 
+        if (verifiedChain == null && EntryClasses.isEntryHierarchy(receiverClass)) {
+            // Parse the sender's chain and go on to the path below, which decodes before it
+            // generates the local chain. Generating it runs entryForm(), and the decode's
+            // DeSerializationPermission check has to come first.
+            verifiedChain = rec.decodeSchemaChainAsResult();
+        }
+
         if (verifiedChain != null) {
             if (!Arrays.equals(verifiedChain.leafDigest(), rec.schemaDigest())) {
                 throw new DerException(
@@ -251,6 +259,8 @@ public final class MarshalledInstanceCodec {
                         + verifiedChain.chain().get(0).className()
                         + "' -- rejected (STD-006 S7.8 schemaDigest verification)");
             }
+            T verifiedObject = ObjectCodec.decodeHierarchy(
+                    receiverClass, verifiedChain, rec.payloadView(), decodeUnit, resolution);
             SchemaCase verifiedCase;
             try {
                 verifiedCase = Arrays.equals(
@@ -259,8 +269,6 @@ public final class MarshalledInstanceCodec {
             } catch (DerException e) {
                 verifiedCase = SchemaCase.B_OR_C_MISMATCH;
             }
-            T verifiedObject = ObjectCodec.decodeHierarchy(
-                    receiverClass, verifiedChain, rec.payloadView(), decodeUnit, resolution);
             return new Result<>(verifiedObject, verifiedCase);
         }
 

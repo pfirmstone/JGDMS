@@ -119,15 +119,17 @@ public class MailboxImplDerFormatTest {
     // ── MailboxImpl.marshalAttributes / unmarshalAttributes ─────────────────
 
     private static MarshalledInstance[] marshalAttributes(Entry[] attrs) throws Exception {
-        Method m = MailboxImpl.class.getDeclaredMethod("marshalAttributes", Entry[].class);
+        Method m = MailboxImpl.class.getDeclaredMethod(
+                "marshalAttributes", Entry[].class, java.util.List.class);
         m.setAccessible(true);
-        return (MarshalledInstance[]) m.invoke(null, (Object) attrs);
+        return (MarshalledInstance[]) m.invoke(null, attrs, new java.util.ArrayList<>());
     }
 
     private static Entry[] unmarshalAttributes(Object[] marshalledAttrs) throws Exception {
-        Method m = MailboxImpl.class.getDeclaredMethod("unmarshalAttributes", Object[].class);
+        Method m = MailboxImpl.class.getDeclaredMethod(
+                "unmarshalAttributes", Object[].class, java.util.List.class);
         m.setAccessible(true);
-        return (Entry[]) m.invoke(null, (Object) marshalledAttrs);
+        return (Entry[]) m.invoke(null, marshalledAttrs, new java.util.ArrayList<>());
     }
 
     @Test

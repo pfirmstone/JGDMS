@@ -189,18 +189,14 @@ public class AtomicMarshalledInstanceDerMigrationTest {
     }
 
     /**
-     * Reproduces the fault-isolation contract the commit's read-side catch
-     * widening protects: when the reader lacks the DER codec, a legacy
-     * JOSS-encoded entry sitting alongside newer DER-encoded entries in the
-     * same log record must still be recovered, and the unrecoverable DER
-     * entries must be silently dropped -- {@code readAttributes()} must not
-     * throw and abort the whole recovery loop (which is exactly what an
-     * unhandled {@link IllegalStateException} from
-     * {@code MarshalledInstance.get()} would otherwise do, per element two
-     * and three sinking element one along with them).
+     * A reader that lacks the DER codec must not throw and abort the recovery loop
+     * (an {@link IllegalStateException} from {@code MarshalledInstance.get()}), and must
+     * not lose anything: the DER entries cannot be read, and the legacy JOSS entry
+     * cannot be stored again, so the next snapshot would leave it out. All three are
+     * handed back to be written as they were.
      */
     @Test
-    public void readAttributesIsolatesDerFailureFromJossSurvivors() throws Exception {
+    public void readAttributesWithoutTheDerCodecHandsEveryStoredFormBack() throws Exception {
         TestAttr legacy = new TestAttr("legacy-joss", 1);
         TestAttr newA = new TestAttr("new-der-a", 2);
         TestAttr newB = new TestAttr("new-der-b", 3);
@@ -221,11 +217,12 @@ public class AtomicMarshalledInstanceDerMigrationTest {
 
         runWithDerProviderMissing(() -> {
             ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(wire));
-            Entry[] recovered = readAttributesViaReflection(ois);
-            assertEquals("only the JOSS-encoded legacy entry can be decoded without the DER "
-                    + "codec; the two DER entries must be dropped, not crash the loop",
-                    1, recovered.length);
-            assertEquals(legacy, recovered[0]);
+            java.util.List<MarshalledInstance> unread = new java.util.ArrayList<>();
+            Entry[] recovered = readAttributesViaReflection(ois, unread);
+            assertEquals(0, recovered.length);
+            assertEquals(3, unread.size());
+            assertEquals("the legacy entry is kept in its own form",
+                    legacy, unread.get(0).get(false));
         });
     }
 
@@ -254,10 +251,10 @@ public class AtomicMarshalledInstanceDerMigrationTest {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         ObjectOutputStream oos = new ObjectOutputStream(bos);
         Method m = JoinStateManager.class.getDeclaredMethod(
-                "writeAttributes", Entry[].class, ObjectOutput.class);
+                "writeAttributes", Entry[].class, java.util.List.class, ObjectOutput.class);
         m.setAccessible(true);
         try {
-            m.invoke(null, (Object) attrs, oos);
+            m.invoke(null, attrs, new java.util.ArrayList<>(), oos);
         } catch (InvocationTargetException e) {
             throwCause(e);
         }
@@ -266,10 +263,16 @@ public class AtomicMarshalledInstanceDerMigrationTest {
     }
 
     private static Entry[] readAttributesViaReflection(ObjectInput in) throws Exception {
-        Method m = JoinStateManager.class.getDeclaredMethod("readAttributes", ObjectInput.class);
+        return readAttributesViaReflection(in, new java.util.ArrayList<>());
+    }
+
+    private static Entry[] readAttributesViaReflection(ObjectInput in,
+            java.util.List<MarshalledInstance> unread) throws Exception {
+        Method m = JoinStateManager.class.getDeclaredMethod(
+                "readAttributes", ObjectInput.class, java.util.List.class);
         m.setAccessible(true);
         try {
-            return (Entry[]) m.invoke(null, in);
+            return (Entry[]) m.invoke(null, in, unread);
         } catch (InvocationTargetException e) {
             throwCause(e);
             throw new AssertionError("unreachable");

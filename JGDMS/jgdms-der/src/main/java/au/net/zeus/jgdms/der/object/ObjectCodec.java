@@ -34,6 +34,7 @@ import au.net.zeus.jgdms.der.object.immutable.ImmutableSortedMap;
 import au.net.zeus.jgdms.der.object.immutable.ImmutableSortedSet;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
+import au.net.zeus.jgdms.der.schema.EntryClasses;
 import au.net.zeus.jgdms.der.schema.SchemaChain;
 import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 import org.apache.river.api.io.AtomicSerial;
@@ -597,6 +598,10 @@ public final class ObjectCodec {
         if (expectedSupertype.isAssignableFrom(constructClass)) {
             return true;
         }
+        // A @SerialEntry entry stands only for itself: no substitution clause applies to it.
+        if (EntryClasses.isEntryHierarchy(constructClass)) {
+            return false;
+        }
         // (2) @Serializer substitution: decided by the STATICALLY declared replaceObType.
         Serializer ser = constructClass.getAnnotation(Serializer.class);
         if (ser != null) {
@@ -718,6 +723,13 @@ public final class ObjectCodec {
                     .append(constructClassName).append("' is not admissible into a slot declared '")
                     .append(expectedSupertype.getName()).append("' (not a subtype, not a @Serializer for it, ")
                     .append("and not a Resolve serialization proxy) -- fail-closed before construction.").toString());
+        }
+
+        if (EntryClasses.isEntryHierarchy(constructClass)) {
+            @SuppressWarnings({"unchecked", "removal"})
+            T entry = (T) EntryRecordCodec.decode(constructClass, leafFirst, hierarchyPayload, 0,
+                    decodeUnit, resolution, System.getSecurityManager());
+            return entry;
         }
 
         // Reverse for superclass-first wire order
@@ -901,6 +913,9 @@ public final class ObjectCodec {
      */
     private static Map<String, Object> invokeSerialize(Object instance, Class<?> declaringClass)
             throws DerException {
+        if (EntryClasses.isEntryLevel(declaringClass)) {
+            return EntryRecordCodec.values(instance, declaringClass);
+        }
         MarshalDelegate delegate = MarshalDelegates.delegateFor(declaringClass);
         if (delegate != null) {
             // In-package dispatch: invoke the class's own serialize(PutArg, T) with
@@ -1419,8 +1434,9 @@ public final class ObjectCodec {
         }
         // Type-check: runtime class must match the declared enum class in the wireType.
         String className = wireType.substring(5); // strip "enum:"
-        Class<?> declaredClass = loadClass(className, ResolutionContext.NONE);
-        if (!declaredClass.isInstance(value)) {
+        // By name: only names are written, and the class may be one that only the value's own
+        // loader can find.
+        if (!ev.getDeclaringClass().getName().equals(className)) {
             throw new DerException(
                     new StringBuilder("ObjectCodec: enum field '").append(fieldName)
                     .append("' has declared class '").append(className)
@@ -2172,12 +2188,30 @@ public final class ObjectCodec {
         return Enum.valueOf((Class<? extends Enum>) enumClass, name);
     }
 
-    /** The nearest class in {@code c}'s hierarchy annotated {@code @AtomicSerial}, or null if none. */
+    /**
+     * The nearest class in {@code c}'s hierarchy that writes a record ({@code @AtomicSerial} or a
+     * {@code @SerialEntry} entry class), or null if none.
+     */
     private static Class<?> nearestAtomicSerial(Class<?> c) {
         for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
-            if (k.isAnnotationPresent(AtomicSerial.class)) return k;
+            if (EntryClasses.contributes(k)) return k;
         }
         return null;
+    }
+
+    /**
+     * Runs {@code op} with {@code @SerialEntry} records refused, on encode and on decode, at any
+     * depth. For callers whose format never holds a lookup entry: a space-entry field slice.
+     *
+     * @param op the encode or decode step
+     * @return what {@code op} returns
+     * @throws DerException           if {@code op} meets an entry record, or itself fails
+     * @throws IOException            as thrown by {@code op}
+     * @throws ClassNotFoundException as thrown by {@code op}
+     */
+    public static <R> R callRefusingEntries(DecodeOp<R> op)
+            throws DerException, IOException, ClassNotFoundException {
+        return EntryRecordCodec.refusing(op);
     }
 
     /**
@@ -2519,6 +2553,13 @@ public final class ObjectCodec {
                     .append("and not a Resolve serialization proxy) -- fail-closed before construction.").toString());
         }
 
+        if (EntryClasses.isEntryHierarchy(constructClass)) {
+            @SuppressWarnings({"unchecked", "removal"})
+            T entry = (T) EntryRecordCodec.decode(constructClass, leafFirst, hierarchyPayload,
+                    depth, decodeUnit, resolution, System.getSecurityManager());
+            return entry;
+        }
+
         List<AtomicSerialSchemaRecord> rootFirst = new ArrayList<>(leafFirst);
         Collections.reverse(rootFirst);
 
@@ -2722,13 +2763,26 @@ public final class ObjectCodec {
         Class<?> componentClass = loadClass(componentClassName, resolution);
         Object result = Array.newInstance(componentClass, elementRaws.size());
 
+        // An element must fit the array that was just allocated, so it is admitted against the
+        // WIRE component class whenever that is the narrower of the two. Admitting against the
+        // declared type alone (Object.class for a top-level array) built an element of any class
+        // the sender named, and only then failed in Array.set with an unchecked exception.
+        Class<?> elementBound = expectedComponentType.isAssignableFrom(componentClass)
+                ? componentClass : expectedComponentType;
+
         for (int i = 0; i < elementRaws.size(); i++) {
             // Each element is decoded with the THREADED depth (not 0!) and the receiving
             // field's DECLARED component type as the admission bound (pre-construction gate).
             // This is the critical invariant for the cumulative depth guard.
-            Object element = decodeNested(elementRaws.get(i), expectedComponentType, depth,
+            Object element = decodeNested(elementRaws.get(i), elementBound, depth,
                                           decodeUnit, resolution);
-            Array.set(result, i, element); // null element is fine (nullable elements)
+            try {
+                Array.set(result, i, element); // null element is fine (nullable elements)
+            } catch (IllegalArgumentException e) {
+                throw new DerException("ObjectCodec.decodeNestedArray: element " + i + " is a "
+                        + element.getClass().getName() + ", which an array of "
+                        + componentClassName + " cannot hold", e);
+            }
         }
 
         return result;

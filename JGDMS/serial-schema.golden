@@ -6,14 +6,8 @@ ATOMIC au.net.zeus.jgdms.api.codebase.JarAnalysisReport  -  | contentHash:java.l
 ATOMIC au.net.zeus.jgdms.api.codebase.RegistryVerdict  -  | codebaseUrls:[Ljava.lang.String;, verdict:au.net.zeus.jgdms.api.codebase.VerdictType, timestamp:long, signature:[B
 ATOMIC au.net.zeus.jgdms.api.codebase.VerdictEvent  -  | verdict:au.net.zeus.jgdms.api.codebase.RegistryVerdict
 ATOMIC au.net.zeus.jgdms.api.telemetry.PinningReport  -  | codebaseUrls:[Ljava.lang.String;, pinnedNanos:long, eventCount:long, periodStartMs:long, periodEndMs:long
-ATOMIC au.net.zeus.jgdms.bae.proxy.BytecodeAnalysisEngineProxy  -  | 
-ATOMIC au.net.zeus.jgdms.bae.proxy.BytecodeAnalysisEngineProxy$ConstrainableBytecodeAnalysisEngineProxy  -  | 
 ATOMIC au.net.zeus.jgdms.der.object.DerProxySerializer  -  | handler:java.lang.reflect.InvocationHandler, serviceProxy:net.jini.io.MarshalledInstance
 ATOMIC au.net.zeus.jgdms.der.registry.ServiceSchemaEntry  -  | schemaDigest:[B, serviceInterface:java.lang.String, schemaVersion:java.lang.String, schemaFormat:java.lang.String
-ATOMIC au.net.zeus.jgdms.hello.proxy.HelloServiceProxy  -  | 
-ATOMIC au.net.zeus.jgdms.hello.proxy.HelloServiceProxy$ConstrainableHelloServiceProxy  -  | 
-ATOMIC au.net.zeus.jgdms.jfr.proxy.JfrTelemetryServiceProxy  -  | 
-ATOMIC au.net.zeus.jgdms.jfr.proxy.JfrTelemetryServiceProxy$ConstrainableJfrTelemetryServiceProxy  -  | 
 ATOMIC au.net.zeus.jgdms.policy.proxy.PolicyEventLease  -  | server:au.net.zeus.jgdms.api.policy.RemotePolicyService, leaseId:net.jini.id.Uuid
 ATOMIC au.net.zeus.jgdms.policy.proxy.PolicyUpdateEvent  -  | 
 ATOMIC au.net.zeus.jgdms.policy.proxy.RemotePolicyServiceProxy  -  | 
@@ -81,6 +75,7 @@ ATOMIC net.jini.discovery.ConstrainableLookupLocator  -  | constraints:net.jini.
 ATOMIC net.jini.discovery.DiscoveryEvent  -  | regs:[Lnet.jini.core.lookup.ServiceRegistrar;, groups:java.util.Map
 ATOMIC net.jini.discovery.LookupUnmarshalException  -  | registrars:[Lnet.jini.core.lookup.ServiceRegistrar;, marshalledRegistrars:[Lnet.jini.io.MarshalledInstance;, exceptions:[Ljava.lang.Throwable;
 ATOMIC net.jini.discovery.RemoteDiscoveryEvent  -  | discarded:boolean, marshalledRegs:java.util.List, regs:[Lnet.jini.core.lookup.ServiceRegistrar;, groups:java.util.Map
+PLAIN  net.jini.entry.AbstractEntry  -  | 
 ATOMIC net.jini.entry.UnusableEntriesException  -  | entries:java.util.Collection, exceptions:java.util.Collection
 ATOMIC net.jini.id.Uuid  -  | bits0:long, bits1:long
 ATOMIC net.jini.id.UuidFactory$Impl  -  | 
@@ -108,11 +103,17 @@ ENTRY  net.jini.lookup.entry.Host  -2455424707099809235  | hostName:java.lang.St
 ENTRY  net.jini.lookup.entry.Location  5882440256380858160  | floor:java.lang.String, room:java.lang.String, building:java.lang.String
 ENTRY  net.jini.lookup.entry.Name  4171455556316109860  | name:java.lang.String
 ENTRY  net.jini.lookup.entry.ServiceInfo  -8333120824101216372  | name:java.lang.String, manufacturer:java.lang.String, vendor:java.lang.String, version:java.lang.String, model:java.lang.String, serialNumber:java.lang.String
+PLAIN  net.jini.lookup.entry.ServiceType  -  | 
 ENTRY  net.jini.lookup.entry.ServiceTypes  -6980408648439691681  | serviceType:java.lang.Class
+ENTRY  net.jini.lookup.entry.Status  ?  | severity:net.jini.lookup.entry.StatusType
 ATOMIC net.jini.lookup.entry.StatusType  -  | type:int
-ENTRY  net.jini.lookup.entry.UIDescriptor  8944440790990485853  | role:java.lang.String, toolkit:java.lang.String, attributes:java.util.Set, factory:java.rmi.MarshalledObject
+ENTRY  net.jini.lookup.entry.UIDescriptor  -2387582332468740360  | role:java.lang.String, toolkit:java.lang.String, attributes:java.util.Set, factory:net.jini.io.MarshalledInstance
 ENTRY  net.jini.lookup.entry.jmx.JMXProperty  -5088604349259407677  | name:java.lang.String, value:java.lang.String
 ENTRY  net.jini.lookup.entry.jmx.JMXProtocolType  9195332107067203752  | protocolType:java.lang.String
+ATOMIC net.jini.lookup.ui.attribute.AccessibleUI  -  | 
+ATOMIC net.jini.lookup.ui.attribute.Locales  -  | supportedLocales:java.util.Set
+ATOMIC net.jini.lookup.ui.attribute.RequiredPackages  -  | requiredPackages:java.util.Map
+ATOMIC net.jini.lookup.ui.attribute.UIFactoryTypes  -  | typeNames:java.util.Set
 ATOMIC net.jini.security.BasicProxyPreparer  -  | verify:boolean, methodConstraintsSpecified:boolean, methodConstraints:net.jini.core.constraint.MethodConstraints, permissions:[Ljava.security.Permission;
 ATOMIC net.jini.space.AvailabilityEvent  -  | visibilityTransition:boolean
 ATOMIC org.apache.river.api.io.ArrayClassNotFoundException  -  | message:java.lang.String, arr:[Ljava.lang.Object;, exceptionIndexes:[I, exceptions:[Ljava.lang.ClassNotFoundException;
@@ -156,6 +157,7 @@ ATOMIC org.apache.river.landlord.LandlordProxyVerifier  -  | landlord:net.jini.c
 ATOMIC org.apache.river.lease.AbstractLease  -  | serialFormat:int, expiration:long
 ATOMIC org.apache.river.lease.BasicRenewalFailureEvent  -  | marshalledThrowable:net.jini.io.MarshalledInstance, marshalledLease:net.jini.io.MarshalledInstance
 ATOMIC org.apache.river.logging.Levels$LevelData  -  | name:java.lang.String, value:int, resourceBundleName:java.lang.String, localizedLevelName:java.lang.String
+ENTRY  org.apache.river.lookup.entry.BasicServiceType  531858998124729999  | type:java.lang.String
 ATOMIC org.apache.river.lookup.util.ConsistentMap  -  | entrySet:java.util.Set
 ATOMIC org.apache.river.lookup.util.ConsistentMapEntry  -  | key:java.lang.Object, value:java.lang.Object
 ATOMIC org.apache.river.lookup.util.ConsistentSet  -  | elements:[Ljava.lang.Object;

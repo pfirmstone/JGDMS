@@ -268,7 +268,7 @@ public final class DerFieldStore {
         if (outer.hasMore()) {
             throw new DerException("DerFieldStore: trailing bytes after payload SEQUENCE");
         }
-        DecodeResult r = decodeAllFields(schema, seq, res, false);
+        DecodeResult r = decodeAllFields(schema, seq, res, false, null);
         this.fields = r.fields;
         this.trailingDiscarded = r.trailingDiscarded;
     }
@@ -305,7 +305,7 @@ public final class DerFieldStore {
         Objects.requireNonNull(res, "res");
         this.schema = schema;
         DerReader seq = reader.readSequence();
-        DecodeResult r = decodeAllFields(schema, seq, res, false);
+        DecodeResult r = decodeAllFields(schema, seq, res, false, null);
         this.fields = r.fields;
         this.trailingDiscarded = r.trailingDiscarded;
     }
@@ -346,7 +346,25 @@ public final class DerFieldStore {
         Objects.requireNonNull(schema, "schema");
         Objects.requireNonNull(reader, "reader");
         DerReader seq = reader.readSequence();
-        return new DerFieldStore(schema, decodeAllFields(schema, seq, null, true));
+        return new DerFieldStore(schema, decodeAllFields(schema, seq, null, true, null));
+    }
+
+    /**
+     * As {@link #DerFieldStore(AtomicSerialSchemaRecord, DerReader, ResolutionContext)}, but a
+     * class is resolved only for a field named in {@code resolve}. Every other field is decoded
+     * as {@link #classFree} decodes it, so a name the receiver does not declare cannot make it
+     * load or initialise a class.
+     *
+     * @param resolve the wire names the receiver declares and has checked the wire types of
+     */
+    public static DerFieldStore resolvingOnly(AtomicSerialSchemaRecord schema, DerReader reader,
+            ResolutionContext res, Set<String> resolve) throws DerException {
+        Objects.requireNonNull(schema, "schema");
+        Objects.requireNonNull(reader, "reader");
+        Objects.requireNonNull(res, "res");
+        Objects.requireNonNull(resolve, "resolve");
+        DerReader seq = reader.readSequence();
+        return new DerFieldStore(schema, decodeAllFields(schema, seq, res, false, resolve));
     }
 
     // =========================================================================
@@ -383,7 +401,8 @@ public final class DerFieldStore {
      */
     private static DecodeResult decodeAllFields(AtomicSerialSchemaRecord schema,
                                                  DerReader seq, ResolutionContext res,
-                                                 boolean classFree) throws DerException {
+                                                 boolean classFree,
+                                                 Set<String> resolve) throws DerException {
         List<AtomicSerialFieldDef> fieldDefs = schema.fields();
         // LinkedHashMap preserves schema insertion order
         Map<String, Object> map = new LinkedHashMap<>(fieldDefs.size() * 2);
@@ -432,10 +451,11 @@ public final class DerFieldStore {
                 // @AtomicSerial / nested-collection elements thread the cumulative depth guard
                 // and der.getarg stays cycle-free.
                 value = readCollectionRawTlv(seq, def.wireType());
-            } else if (classFree) {
+            } else if (classFree || (resolve != null && !resolve.contains(def.wireName()))) {
                 // No class is resolved: enum and Class values are returned as their names
-                // (res is null here and must not be used). This arm stays ahead of the "any"
-                // arm: a class-free decode refuses an Any field.
+                // (res may be null here and must not be used). This arm stays ahead of the "any"
+                // arm: a class-free decode refuses an Any field, so a resolvingOnly store
+                // also refuses an undeclared one. No entry encoder writes an Any field.
                 value = WireTypes.decodeClassFree(seq, def.wireType());
             } else if (SchemaGenerator.ANY.equals(def.wireType())) {
                 // Any-resolved field (STD-006 memo §2.1/§3/§4 -- a serial field declared exactly

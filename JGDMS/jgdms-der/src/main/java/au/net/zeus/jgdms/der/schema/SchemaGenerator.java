@@ -19,6 +19,7 @@ package au.net.zeus.jgdms.der.schema;
 
 import au.net.zeus.jgdms.der.DerException;
 import au.net.zeus.jgdms.der.getarg.CollectionWireTypes;
+import net.jini.core.entry.EntryWireField;
 import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.MarshalDelegate;
 import org.apache.river.api.io.MarshalDelegates;
@@ -128,6 +129,19 @@ public final class SchemaGenerator {
     public static AtomicSerialSchemaRecord generate(Class<?> atomicSerialClass)
             throws DerException {
         Objects.requireNonNull(atomicSerialClass, "atomicSerialClass");
+
+        // A @SerialEntry level takes its form from entryForm() alone. The Java fields are not
+        // consulted, so a wire name need not match a field name (JGDMS-STD-005 RULE-2).
+        if (EntryClasses.isEntryLevel(atomicSerialClass)) {
+            EntryWireField[] wire = EntryClasses.wireFields(atomicSerialClass);
+            List<AtomicSerialFieldDef> defs = new ArrayList<>(wire.length);
+            for (EntryWireField f : wire) {
+                defs.add(new AtomicSerialFieldDef(
+                        f.getName(), entryWireType(f.getType(), atomicSerialClass)));
+            }
+            return new AtomicSerialSchemaRecord(
+                    atomicSerialClass.getName(), (byte[]) null, defs);
+        }
 
         // A @Stateless @AtomicSerial class (e.g. a trivial preferred-class subclass such as
         // net.jini.id.UuidFactory$Impl, or a no-extra-state Throwable like LeaseException)
@@ -331,11 +345,18 @@ public final class SchemaGenerator {
     };
 
     private static SchemaChain.Result generateChainUncached(Class<?> leafClass) throws DerException {
-        // Walk from leaf up to Object, collecting @AtomicSerial classes (leaf-first)
+        // An entry is refused here rather than encoded as an annotated superclass.
+        boolean entry = EntryClasses.isEntryHierarchy(leafClass);
+        if (entry) {
+            EntryClasses.requireWhole(leafClass);
+        }
+        // Walk from leaf up to Object, collecting @AtomicSerial classes and entry levels
+        // (leaf-first)
         List<AtomicSerialSchemaRecord> rawRecords = new ArrayList<>();
         Class<?> current = leafClass;
         while (current != null && current != Object.class) {
-            if (current.isAnnotationPresent(AtomicSerial.class)) {
+            if (entry ? EntryClasses.contributes(current)
+                      : current.isAnnotationPresent(AtomicSerial.class)) {
                 // Generate this class's schema record (no parentSchemaHash yet --
                 // SchemaChain.linkAndGetLeafDigest will set them)
                 rawRecords.add(generate(current));
@@ -453,7 +474,8 @@ public final class SchemaGenerator {
 
         // Nested @AtomicSerial object field (STD-008 sec.16): the runtime class
         // travels in the embedded schema so the marker need not name the class.
-        if (javaType.isAnnotationPresent(AtomicSerial.class))       return "@AtomicSerial";
+        // A @SerialEntry class is carried the same way.
+        if (EntryClasses.contributes(javaType))                     return "@AtomicSerial";
 
         // Enum fields (STD-008 sec.17.1): encode by NAME for version-stability.
         // Must be checked BEFORE the array check since enum types are not arrays.
@@ -535,6 +557,25 @@ public final class SchemaGenerator {
                 .append(" in class ").append(declaring.getName())
                 .append(". Supported types: boolean, byte, short, int, long, ")
                 .append("java.lang.String, byte[], @AtomicSerial, enum types, single-dim arrays").toString());
+    }
+
+    /**
+     * The wire type of one {@code @SerialEntry} field: a function of the type its
+     * {@code entryForm()} declares and of nothing else. A collection or map
+     * carries self-describing elements ({@link #ANY}). The decoder compares the
+     * sender's wire type with this before it decodes the field.
+     *
+     * @param declared  the {@code EntryWireField} type
+     * @param declaring the entry class (for error messages)
+     * @return the wireType string
+     * @throws DerException if the type has no DER form
+     */
+    public static String entryWireType(Class<?> declared, Class<?> declaring)
+            throws DerException {
+        if (Collection.class.isAssignableFrom(declared) || Map.class.isAssignableFrom(declared)) {
+            return collectionTokenFor(declared, ANY, ANY);
+        }
+        return toWireType(declared, declaring);
     }
 
     // =========================================================================

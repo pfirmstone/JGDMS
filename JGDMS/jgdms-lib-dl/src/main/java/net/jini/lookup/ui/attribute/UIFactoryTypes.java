@@ -17,10 +17,16 @@
  */
 package net.jini.lookup.ui.attribute;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
 import java.util.Set;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Collections;
+import org.apache.river.api.io.AtomicSerial;
+import org.apache.river.api.io.AtomicSerial.GetArg;
+import org.apache.river.api.io.AtomicSerial.PutArg;
+import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.lookup.util.ConsistentSet;
 
 /**
@@ -29,6 +35,7 @@ import org.apache.river.lookup.util.ConsistentSet;
  *
  * @author Bill Venners
  */
+@AtomicSerial
 public class UIFactoryTypes implements java.io.Serializable {
 
     private static final long serialVersionUID = 5400327511520984900L;
@@ -42,6 +49,48 @@ public class UIFactoryTypes implements java.io.Serializable {
      *     which this <code>UIFactoryTypes</code> appears.
      */
     private Set typeNames;
+
+    /** {@code @AtomicSerial} serial form, matching the Java field. */
+    public static SerialForm[] serialForm() {
+        return new SerialForm[]{new SerialForm("typeNames", Set.class)};
+    }
+
+    /**
+     * {@code @AtomicSerial} serialization.
+     *
+     * @param arg the destination
+     * @param obj the instance to write
+     * @throws IOException if it cannot be written
+     */
+    public static void serialize(PutArg arg, UIFactoryTypes obj) throws IOException {
+        arg.put("typeNames", obj.typeNames);
+        arg.writeArgs();
+    }
+
+    /**
+     * {@code @AtomicSerial} deserialization constructor, which refuses what the
+     * public constructor refuses.
+     *
+     * @param arg the source
+     * @throws IOException if the instance cannot be read, or is not a set of
+     *         non-null type names
+     * @throws ClassNotFoundException if a class cannot be found
+     */
+    public UIFactoryTypes(GetArg arg) throws IOException, ClassNotFoundException {
+        this(check(arg.get("typeNames", null, Set.class)));
+    }
+
+    private static Set check(Set typeNames) throws InvalidObjectException {
+        if (typeNames == null) {
+            throw new InvalidObjectException("typeNames is null");
+        }
+        for (Object name : typeNames) {
+            if (!(name instanceof String)) {
+                throw new InvalidObjectException("a type name is not a String");
+            }
+        }
+        return typeNames;
+    }
 
     /**
      * Constructs a <CODE>UIFactoryTypes</CODE> attribute using the

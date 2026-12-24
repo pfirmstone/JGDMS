@@ -17,11 +17,17 @@
  */
 package net.jini.lookup.ui.attribute;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
 import java.util.Locale;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.List;
 import java.util.Collections;
+import org.apache.river.api.io.AtomicSerial;
+import org.apache.river.api.io.AtomicSerial.GetArg;
+import org.apache.river.api.io.AtomicSerial.PutArg;
+import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.lookup.util.ConsistentSet;
 
 /**
@@ -30,6 +36,7 @@ import org.apache.river.lookup.util.ConsistentSet;
  *
  * @author Bill Venners
  */
+@AtomicSerial
 public class Locales implements java.io.Serializable {
 
     private static final long serialVersionUID = -8904904794408873606L;
@@ -41,6 +48,54 @@ public class Locales implements java.io.Serializable {
      *     <code>UIDescriptor</code>.
      */
     private Set supportedLocales;
+
+    /*
+     * java.util.Locale has no DER form (2026-12-23: it is neither a DER scalar nor in the
+     * closed serializer registry of STD-006 sec.7.6.1), so a Locales that holds any
+     * locale cannot be sent or stored with ATOMIC DER.
+     */
+
+    /** {@code @AtomicSerial} serial form, matching the Java field. */
+    public static SerialForm[] serialForm() {
+        return new SerialForm[]{new SerialForm("supportedLocales", Set.class)};
+    }
+
+    /**
+     * {@code @AtomicSerial} serialization.
+     *
+     * @param arg the destination
+     * @param obj the instance to write
+     * @throws IOException if it cannot be written
+     */
+    public static void serialize(PutArg arg, Locales obj) throws IOException {
+        arg.put("supportedLocales", obj.supportedLocales);
+        arg.writeArgs();
+    }
+
+    /**
+     * {@code @AtomicSerial} deserialization constructor, which refuses what the
+     * public constructor refuses.
+     *
+     * @param arg the source
+     * @throws IOException if the instance cannot be read, or is not a set of
+     *         non-null locales
+     * @throws ClassNotFoundException if a class cannot be found
+     */
+    public Locales(GetArg arg) throws IOException, ClassNotFoundException {
+        this(check(arg.get("supportedLocales", null, Set.class)));
+    }
+
+    private static Set check(Set locales) throws InvalidObjectException {
+        if (locales == null) {
+            throw new InvalidObjectException("supportedLocales is null");
+        }
+        for (Object locale : locales) {
+            if (!(locale instanceof Locale)) {
+                throw new InvalidObjectException("a supported locale is not a Locale");
+            }
+        }
+        return locales;
+    }
 
     /**
      * Constructs a <CODE>Locales</CODE> using the

@@ -32,6 +32,7 @@ import au.net.zeus.jgdms.der.object.ProxyWireSupport;
 import au.net.zeus.jgdms.der.object.RawWireFormRetaining;
 import au.net.zeus.jgdms.der.getarg.DerFieldStore;
 import java.util.Arrays;
+import au.net.zeus.jgdms.der.schema.EntryClasses;
 import au.net.zeus.jgdms.der.schema.SchemaGenerator;
 import au.net.zeus.jgdms.der.schema.SchemaChain;
 import net.jini.export.DynamicProxyCodebaseAccessor;
@@ -1205,7 +1206,9 @@ final class DerObjectStreamCodec {
         // not object identity/order; @AtomicSerial deserialization copies + re-checks invariants
         // per object, so shared identity is not preserved across the boundary anyway.
         Class<?> cls = obj.getClass();
-        if (!cls.isAnnotationPresent(AtomicSerial.class)) {
+        // An entry hierarchy goes on to generateChain, which admits it or refuses it with a
+        // checked exception naming the class at fault.
+        if (!cls.isAnnotationPresent(AtomicSerial.class) && !EntryClasses.isEntryHierarchy(cls)) {
             throw new UnsupportedOperationException(
                     "DER stream inc-1: unsupported object type "
                     + cls.getName()

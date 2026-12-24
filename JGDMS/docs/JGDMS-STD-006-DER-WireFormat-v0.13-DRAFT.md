@@ -112,7 +112,8 @@ There is no Appendix B. **Appendix D — Sidecar Registrar Records**
 > string form and **re-parsed** through the trusted policy parser (governing
 > authority-vs-signature principle now stated in §7.5); §7.6 `Date` is **epoch-millis
 > `INTEGER`**; §7.6 `MarshalledObject` nesting is **bound to `MAX_NESTING` + §4.5 size
-> caps** (a `maxNesting` number still to set); **§7.3.1 (new) verification policy** —
+> caps** (a `maxNesting` number still to set; the `MarshalledObject` form has since
+> been withdrawn, §7.6); **§7.3.1 (new) verification policy** —
 > the `DigestCodeSource.unverified` flag does not travel, decode forces the UNVERIFIED
 > state and reconstructs by direct field-set (no re-compute/re-download), and the
 > receiver verifies only against code present or being loaded anyway (never
@@ -767,9 +768,10 @@ for independent evolution of their respective namespaces.*
 
 ### 3.10 `@AtomicSerial` Hierarchy Wire Visibility
 
-Only classes that implement `@AtomicSerial` contribute SEQUENCE types to the wire.
-A class that does not implement `@AtomicSerial` is **invisible** to the wire format.
-Two cases follow directly:
+Only classes that implement `@AtomicSerial`, and the `@SerialEntry` entry classes
+described at the end of this section, contribute SEQUENCE types to the wire.
+Any other class is **invisible** to the wire format.
+Two cases follow directly for `@AtomicSerial` hierarchies:
 
 **Non-`@AtomicSerial` subclass (`Bar extends Foo`, only `Foo` is `@AtomicSerial`).**
 `Bar`'s state is dropped on serialisation. The wire carries only `Foo`'s SEQUENCE.
@@ -788,6 +790,28 @@ receives no `GetArg` directly. `Alpha`'s state lives in `Beta`'s SEQUENCE, under
 The consequence of §3.9 and §3.10 together: the set of SEQUENCE types on the wire
 corresponds exactly to the set of `@AtomicSerial` classes in the hierarchy, one
 SEQUENCE per class, each private to its class, each evolved independently.
+
+**`@SerialEntry` entry classes.** A `net.jini.core.entry.Entry` class annotated
+`@SerialEntry`, and not itself `@AtomicSerial`, contributes one SEQUENCE built
+from its `entryForm()`, in the same record and with the same schema chain as an
+`@AtomicSerial` class. The rule that drops a subclass does **not** apply to a
+hierarchy whose nearest annotated class is such a class, or is a class carrying
+both annotations below which the runtime class is unannotated: the entry travels
+whole or is refused (JGDMS-STD-005 RULE-2 lists the conditions). An
+`@AtomicSerial` class that extends a `@SerialEntry` class keeps the
+`@AtomicSerial` form, and only its `@AtomicSerial` classes contribute.
+
+A decoder of an entry record MUST check the `DeSerializationPermission` before
+running any code of the named classes, and MUST compare each sent field's wire
+type with the one the local `entryForm()` gives before it decodes that field. It
+refuses a wire name carried twice, a declared field carried in the SEQUENCE of a
+class that does not declare it, a record naming a class outside the local
+hierarchy or out of hierarchy order, a SEQUENCE with no record, and octets after
+the outer SEQUENCE.
+
+A space-entry field value never holds such a record, at any depth, and is never
+an array of a `@SerialEntry` class; the encoder and the decoder both refuse these.
+An `@AtomicSerial` class that implements `Entry` is an ordinary field value.
 
 ---
 
@@ -1252,7 +1276,7 @@ obligation.
 | Constant | Value | Applies to |
 |---|---|---|
 | `maxFields` | 65535 | `AtomicSerialSchemaRecord.fields`, `EntrySchemaRecord.fields`, `EntryRepV2Body.fields` (EntryRep-v2 amendment; conditional on freeze decision 18); and, provisionally, `EntryRecord.fieldValues` and `EntryTemplate.fieldValues` (Appendix D) |
-| `maxNesting` | 16 | decode nesting depth, `MAX_NESTING`. Counted on entry to every nested `@AtomicSerial` record (typed field or `Any` arm). The other steps that count against it are defined in §3.12 (the four decoder fences) and §7.6 (`MarshalledObject`); this row does not restate them. The built codec also counts a collection nested in a collection and a proxy's invocation handler (`ObjectCodec`, trunk `66ab63b67`); those two steps are not yet normative in one place (§10, item 36). A step that would exceed the ceiling is rejected before allocation. **RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision 2).** |
+| `maxNesting` | 16 | decode nesting depth, `MAX_NESTING`. Counted on entry to every nested `@AtomicSerial` record (typed field or `Any` arm). The other steps that count against it are defined in §3.12 (the four decoder fences); this row does not restate them. The built codec also counts a collection nested in a collection and a proxy's invocation handler (`ObjectCodec`, trunk `66ab63b67`); those two steps are not yet normative in one place (§10, item 36). A step that would exceed the ceiling is rejected before allocation. **RATIFIED (RL-JGDMS-0133, 2026-11-20, freeze decision 2).** |
 | `maxCollection` | 65536 | §7.6 collection-field element/entry count — the six discipline types `CanonicalSet`/`CanonicalMultiset`/`CanonicalMap`/`OrderedSetField`/`ListField`/`OrderedMapField` (`SIZE(0..maxCollection)`, inclusive; per-type schemas MAY declare tighter bounds). Enforced by **every** decoder, JVM and non-JVM (built codec, branch der-collection-codec). |
 | `maxStackFrames` | 2048 | `ThrowableRecord.stackTrace` — **RATIFIED (Peter, 2026-07-24, item 21)** |
 | `maxCauseDepth` | **12** | `ThrowableRecord.cause` nesting — **RATIFIED (Peter, 2026-07-24, item 21; was proposed 64)**: under the nested-`@AtomicSerial` carrier realization (`DerThrowableForm`) each cause level consumes one codec nesting level and `MAX_NESTING`=16 makes 64 structurally unreachable; a consistency test pins `maxCauseDepth + 2 ≤ MAX_NESTING`. Capture truncates with an explicit marker (boundary class + message preserved); decode rejects over-ceiling wire fail-secure |
@@ -1586,7 +1610,7 @@ well the current field layout is captured in available documentation.
 | 6.9 | `RegistryVerdict` | SCAP | `…api.codebase.RegistryVerdict` | **RESOLVED** §7.4 |
 | 6.10 | `CrashReport` | SCAP | `…api.codebase.CrashReport` | **RESOLVED** §7.4 |
 | 6.11 | `PermissionGrant` / `DigestGrant` | Policy | STD-004 (policy syntax) | **RATIFIED — string-form, not a wire record** §7.5 |
-| 6.12 | Substituted standard types (boxed primitives, `URI`/`URL`, `Date`, `UID`, `MarshalledObject`, `StackTraceElement`, `X500Principal`, `Permission`, `Throwable`, `Properties`) | Cross-cutting | `AtomicMarshalOutputStream.replaceObject()` | drafted §7.6 |
+| 6.12 | Substituted standard types (boxed primitives, `URI`/`URL`, `Date`, `UID`, `StackTraceElement`, `X500Principal`, `Permission`, `Throwable`, `Properties`) | Cross-cutting | `AtomicMarshalOutputStream.replaceObject()` | drafted §7.6 |
 | — | Collections (`Map`/`Set`/`List`) | Cross-cutting | `AtomicMarshal*` carriers | **collapsed to native `SEQUENCE OF` — no wire type (§3.8, §7.6)** |
 | 6.13 | `EntrySchemaRecord` | Jini Entry identity | STD-005 `entryForm()` / `EntryClass.computeSerialEntryHash()` | drafted §7.7.1 |
 | 6.14 | `EntryRecord` | Jini Entry instance | STD-005 `@SerialEntry` / `EntryRep` | provisional, Appendix D §D.1 |
@@ -2343,7 +2367,6 @@ The irreducible substituted types requiring their own DER form:
 | `URI` | `URISerializer` | `UTF8String` = `URI.toString()` external form | **[RESOLVED — external-form string; see note]** |
 | `UID` (`java.rmi.server.UID`) | `UIDSerializer` | `SEQUENCE { unique INTEGER, time INTEGER, count INTEGER }` — `unique`=int32, `time`=int64, `count`=int16 (the `UID.write` field set) | **[RESOLVED — see note]** |
 | `File` | `FileSerializer` | `UTF8String` = `File.toURI().toString()` (a `file:` URI, RFC 3986 — **not** a raw platform path) | **[RESOLVED — File DOES travel, as a URI; see note]** |
-| `MarshalledObject` | `MarshalledObjectSerializer` | nested `MarshalledInstanceRecord` (§7.8) — no codebase annotation (§8.3); nesting bound to `MAX_NESTING` + the §4.5 size caps (see note) | **[RATIFIED (Peter, 2026-07-06) — explicit depth + size bounds; see note]** |
 | `StackTraceElement` | `StackTraceElementSerializer` | `SEQUENCE { declaringClass UTF8String, methodName UTF8String, fileName UTF8String OPTIONAL, lineNumber INTEGER }` | **[RESOLVED — matches `StackTraceElementSerializer.serialForm()`]** |
 | `X500Principal` | `X500PrincipalSerializer` | `OCTET STRING` = `X500Principal.getEncoded()` — opaque & verbatim (§3.8), never re-encoded | **[RESOLVED — opaque octets; see note below]** |
 | `Date` | `DateSerializer` | `INTEGER` epoch-millis (`Date.getTime()`) | **[RATIFIED (Peter, 2026-07-06) — epoch-millis `INTEGER`, not `GeneralizedTime`]** |
@@ -2391,23 +2414,10 @@ timezone ambiguity, no sub-millisecond loss. `GeneralizedTime` is **not** used (
 cannot represent the full `long` range unambiguously and admits multiple textual forms
 of one instant, breaking canonicity). Alternative dropped.
 
-**`MarshalledObject` (RATIFIED 2026-07-06 — nested frame with explicit depth + size
-bounds).** `MarshalledObjectSerializer` carries a single `MarshalledInstance` field
-(`instance`) and reconstructs via `instance.convertToMarshalledObject()`. On the wire
-a `MarshalledObject` is therefore exactly a nested **`MarshalledInstanceRecord`**
-(§7.8) — no separate structure, no codebase annotation (§8.3). Because this nests the
-STD-006 wire format inside itself (a `MarshalledInstanceRecord`'s `payloadBytes` may
-contain a field that is itself a `MarshalledObject`, and so on), the nesting **MUST**
-be bounded by the existing decoder fences (§3.12, "the four decoder fences"): the
-`MAX_NESTING` depth counter is decremented and bounded on entry to every nested
-`MarshalledInstanceRecord` frame exactly as for an `Any`→`atomicSerialObject` step,
-and the frame's own variable-length fields (`payloadBytes`, `schemaBytes`) and any
-collection fields inside the nested payload remain subject to their §4.5 `SIZE`
-ceilings (`maxCollection`, `maxFields`, `maxStackFrames`/`maxCauseDepth` for a nested
-`Throwable`, etc.). A nested frame that would exceed `MAX_NESTING`, or whose inner
-fields exceed their §4.5 caps, is **rejected before allocation** (fail-secure,
-principle 6). `MAX_NESTING` is the §4.5 ceiling `maxNesting` = 16 (**RATIFIED**,
-RL-JGDMS-0133, 2026-11-20, freeze decision 2).
+**`MarshalledObject` (not a DER type).** `java.rmi.MarshalledObject` has no registered
+serializer and encoding one is refused. The nested-frame form ratified on 2026-07-06
+was not built and is withdrawn: RL-JGDMS-0373 removes `MarshalledObject` from the 4.0
+public API, which carries `net.jini.io.MarshalledInstance` (`@AtomicSerial`) instead.
 
 **`URL` / `URI` / `File` / `UID` / `Properties` / `StackTraceElement` (RESOLVED from
 source).**
@@ -2517,7 +2527,7 @@ the carried class name; typed rebuild happens only at the trusted client seam.
 - **Complete substituted-type set (RESOLVED from source, with two additions).** Against
   the live `@Serializer(replaceObType=…)` set in `org.apache.river.api.io`, the
   substituted types are: the boxed primitives (`Boolean`/`Byte`/`Character`/`Short`/
-  `Integer`/`Long`/`Float`/`Double`), `Date`, `File`, `MarshalledObject`, `Properties`,
+  `Integer`/`Long`/`Float`/`Double`), `Date`, `File`, `Properties`,
   `StackTraceElement`, `Throwable`, `UID`, `URI`, `URL` — **plus two the table above
   omitted**: `net.jini.id.Uuid` (`UuidSerializer`) and an internal `Marker`
   (`MarkerSerializer`, a stream-internal control marker, not application data).
@@ -2531,8 +2541,7 @@ the carried class name; typed rebuild happens only at the trusted client seam.
   (§7.6.2).
 - `Date`: **RATIFIED 2026-07-06** — epoch-millis `INTEGER`.
 - `Permission`: **RATIFIED 2026-07-06** — string-form + reparse; not structured.
-- `MarshalledObject`: **RATIFIED 2026-07-06** — nested `MarshalledInstanceRecord` bound
-  to `MAX_NESTING` + §4.5 size caps (`maxNesting` = 16, §4.5).
+- `MarshalledObject`: **withdrawn** — not a DER type (see the note above).
 - `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`: **RESOLVED from source**
   (see the note block above).
 - `Throwable`: **RATIFIED 2026-07-06** — the bounded `ThrowableRecord` safe subset
@@ -3717,9 +3726,10 @@ Consolidated list of every **[OPEN]** above, for the next working session:
    governing authority-vs-signature principle.
 8. §7.6 — **Substituted-type set RESOLVED from source** (adds `Uuid`, `Marker` the table
    omitted). `Date` **RATIFIED** epoch-millis `INTEGER`. `Permission` **RATIFIED**
-   string-form + reparse (structured form withdrawn). `MarshalledObject` **RATIFIED**
-   nested `MarshalledInstanceRecord` bound to `MAX_NESTING` + §4.5 caps (`maxNesting` =
-   16, **RATIFIED**, RL-JGDMS-0133). `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`
+   string-form + reparse (structured form withdrawn). `MarshalledObject` was ratified
+   2026-07-06 as a nested `MarshalledInstanceRecord` and is since **withdrawn**: it is
+   not a DER type (§7.6, RL-JGDMS-0373). `maxNesting` = 16 (**RATIFIED**,
+   RL-JGDMS-0133). `URL`/`URI`/`File`/`UID`/`Properties`/`StackTraceElement`
    **RESOLVED from source** (external-form strings; `File`→`file:` URI; `Properties`
    values always `String`). `Uuid` is a 16-byte `OCTET STRING` (freeze decision 9, agreed by
    the decisions board). `Throwable`: **RATIFIED 2026-07-06** — the safe subset (the old
@@ -3973,8 +3983,8 @@ Consolidated list of every **[OPEN]** above, for the next working session:
     key, the registry key and the Phoenix key are three different keys, each used for that
     one record type only. Choice (a) changes the signed bytes.
 36. §3.12, §4.5 — **[PROPOSED - operator] The steps that count against `maxNesting` are not
-    listed in one normative place.** §3.12 names the `Any` steps and §7.6 names the
-    `MarshalledObject` frame, and the §4.5 row counts every nested `@AtomicSerial` record
+    listed in one normative place.** §3.12 names the `Any` steps,
+    and the §4.5 row counts every nested `@AtomicSerial` record
     (typed field or `Any` arm). The built codec also counts a collection nested in a
     collection and a proxy's invocation handler; the handler
     costs two levels, one for the handler step and one for its record (`ObjectCodec`
@@ -3999,6 +4009,21 @@ change. This section enumerates each case and states its consequence precisely.
 The governing principle throughout: **the wire contract is owned by `@AtomicSerial`
 classes only, one SEQUENCE per class, each namespace private and independently
 evolved.** Non-`@AtomicSerial` classes are invisible to the wire.
+
+The cases below are for `@AtomicSerial` hierarchies. For a `@SerialEntry` entry
+record (§3.10) they differ:
+
+- §11.1 does not apply: an unannotated subclass is refused.
+- A field the stored record lacks takes the constructor's default, and a stored
+  field the local `entryForm()` does not declare is ignored.
+- A field whose wire type has changed is refused.
+- §11.7 and §11.8 do not apply to a class that is named in a stored record and is
+  no longer a superclass of the local leaf: the record is refused. Removing or
+  replacing an entry superclass therefore makes every stored record of its
+  subclasses unreadable. A superclass added locally is accepted, and its fields
+  take their defaults.
+- Moving a field from one class of the hierarchy to another is a breaking change:
+  a stored record carries it under the old class, and is refused.
 
 ### 11.1 Adding a Non-`@AtomicSerial` Subclass
 

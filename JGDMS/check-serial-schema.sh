@@ -9,7 +9,9 @@
 #   - @SerialEntry (GATE): a change to a class's registrar type hash means
 #     previously-stored entries become invisible (JGDMS-STD-005 RULE-7) -> FAIL.
 #     The hash is computed by the runtime reggie ClassMapper, so it is identical
-#     to the registrar's.
+#     to the registrar's. A class that gains or loses @SerialEntry changes its
+#     hash too -> FAIL; the golden lists unannotated Entry classes (PLAIN) so
+#     that a gain can be told from a new class.
 #   - @AtomicSerial (CLASSIFIED): serialForm() field drift is classified per
 #     field:
 #       ADD     -> informative (schema evolves via defaulted GetArg.get;

@@ -428,9 +428,8 @@ public class LookupAttributes {
      */
     private static Entry updateSerialEntry(Class<?> cls, Entry base, Entry mods) {
 	try {
-	    EntryWireField[] wireFields = wireForm(cls);
-	    Map<String, Object> baseVals = wireValues(cls, wireFields, base);
-	    Map<String, Object> modsVals = wireValues(cls, wireFields, mods);
+	    Map<String, Object> baseVals = chainWireValues(base);
+	    Map<String, Object> modsVals = chainWireValues(mods);
 
 	    // Merge: non-null values in mods override base values
 	    for (Map.Entry<String, Object> entry : modsVals.entrySet()) {
@@ -526,6 +525,16 @@ public class LookupAttributes {
 				       "unexpected IllegalAccessException");
 	}
 	return vals;
+    }
+
+    /** The wire values of every {@code @SerialEntry} class in the chain of {@code e}, by wire name. */
+    private static Map<String, Object> chainWireValues(Entry e) throws Exception {
+	Map<String, Object> all = new LinkedHashMap<String, Object>();
+	for (Class<?> c = e.getClass(); c != null; c = c.getSuperclass()) {
+	    if (c.isAnnotationPresent(SerialEntry.class))
+		all.putAll(wireValues(c, wireForm(c), e));
+	}
+	return all;
     }
 
     /** The static {@code entryForm()} of a {@code @SerialEntry} class. */

@@ -34,6 +34,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
+import net.jini.core.entry.Entry;
 import org.apache.river.api.io.AtomicSerial;
 import org.apache.river.api.io.AtomicSerial.GetArg;
 import org.apache.river.api.io.AtomicSerial.SerialForm;
@@ -44,6 +45,7 @@ import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -134,6 +136,36 @@ public class SerialSchemaTrackerReadsTest {
         static void check(GetArg arg, String name) throws IOException, ClassNotFoundException {
             arg.get(name, null);
         }
+    }
+
+    public static class Unannotated implements Entry {}
+
+    public static class BelowUnannotated extends Unannotated {}
+
+    public interface UnannotatedInterface extends Entry {}
+
+    /**
+     * The golden file has to know a class before it can say that the class has
+     * since gained {@code @SerialEntry}, and with it another registrar hash.
+     */
+    @Test
+    public void aClassThatGainsSerialEntryIsReportedAsAHashChange() throws Exception {
+        Map<String, SerialSchemaTracker.Schema> found =
+                scan(Unannotated.class, BelowUnannotated.class, UnannotatedInterface.class);
+        assertEquals("interfaces are not entry classes", 2, found.size());
+        SerialSchemaTracker.Schema now = found.get(BelowUnannotated.class.getName());
+        assertEquals(SerialSchemaTracker.Kind.PLAIN, now.kind);
+        String recorded = SerialSchemaTracker.line(now);
+        assertNull(SerialSchemaTracker.entryAnnotationChange(recorded, now));
+
+        now.kind = SerialSchemaTracker.Kind.ENTRY;
+        assertTrue(SerialSchemaTracker.entryAnnotationChange(recorded, now)
+                .contains("gained @SerialEntry: hash changed"));
+
+        String annotated = SerialSchemaTracker.line(now);
+        now.kind = SerialSchemaTracker.Kind.PLAIN;
+        assertTrue(SerialSchemaTracker.entryAnnotationChange(annotated, now)
+                .contains("lost @SerialEntry: hash changed"));
     }
 
     private Map<String, SerialSchemaTracker.Schema> scan(Class<?>... classes) throws Exception {

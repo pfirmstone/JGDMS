@@ -22,9 +22,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
-import java.io.OutputStream;
-import java.rmi.MarshalledObject;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.io.OutputStream;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.logging.Level;
@@ -34,8 +34,6 @@ import java.util.logging.LogRecord;
 import net.jini.config.Configuration;
 import net.jini.config.ConfigurationException;
 import net.jini.config.NoSuchEntryException;
-import net.jini.core.constraint.InvocationConstraints;
-import net.jini.core.constraint.MarshallingFormat;
 import net.jini.core.discovery.LookupLocator;
 import net.jini.core.entry.Entry;
 import net.jini.core.lookup.ServiceID;
@@ -51,6 +49,7 @@ import org.apache.river.config.Config;
 import org.apache.river.logging.Levels;
 import org.apache.river.reliableLog.LogHandler;
 import org.apache.river.reliableLog.ReliableLog;
+import org.apache.river.system.PersistedAttributes;
 import net.jini.io.MarshalledInstance;
 
 /**
@@ -92,6 +91,12 @@ public class JoinState extends LogHandler implements SubStore {
      * persistent.
      */
     private ReliableLog log;
+
+    /**
+     * The stored forms of the attributes recovery could not read. They are not
+     * published, and every snapshot writes them back.
+     */
+    private List<MarshalledInstance> unread = Collections.emptyList();
 
     /**
      * Set to true if there was existing persistent data that was recovered --
@@ -279,6 +284,7 @@ public class JoinState extends LogHandler implements SubStore {
     private void getInitialEntries() throws ConfigurationException {
 	attributes = (Entry[]) getArrayEntry(
 	    "initialLookupAttributes", Entry[].class, null);
+	PersistedAttributes.requireConfigured(attributes, JoinState.class.getClassLoader());
 	if (attributes == null || attributes.length == 0) {
 	    attributes = serviceAttributes;
 	} else {
@@ -369,7 +375,7 @@ public class JoinState extends LogHandler implements SubStore {
     // Inherit doc comment from super interface
     public synchronized void snapshot(OutputStream out) throws IOException {
 	ObjectOutputStream oostream = new ObjectOutputStream(out);
-	writeAttributes(joinMgr.getAttributes(), oostream);
+	writeAttributes(joinMgr.getAttributes(), unread, oostream);
 	oostream.writeObject(((DiscoveryGroupManagement) dm).getGroups());
 	oostream.writeObject(((DiscoveryLocatorManagement) dm).getLocators());
 	oostream.flush();
@@ -378,7 +384,9 @@ public class JoinState extends LogHandler implements SubStore {
     // Inherit doc comment from super interface
     public synchronized void recover(InputStream in) throws Exception {
 	ObjectInputStream oistream = new ObjectInputStream(in);
-	attributes = readAttributes(oistream);
+	final List<MarshalledInstance> unreadNow = new ArrayList<>();
+	attributes = readAttributes(oistream, unreadNow);
+	unread = unreadNow;
 	groups     = (String[]) oistream.readObject();
 	locators   = (LookupLocator[]) oistream.readObject();
 	recoveredData = true;
@@ -402,6 +410,7 @@ public class JoinState extends LogHandler implements SubStore {
      * a bad codebase on an attribute class will not corrupt the whole array.
      */
     static private void writeAttributes(Entry[] attributes,
+					List<MarshalledInstance> unread,
 					ObjectOutputStream out) 
 	throws IOException
     {
@@ -410,15 +419,12 @@ public class JoinState extends LogHandler implements SubStore {
 	// and, when we unpack, that we can discard attributes whose codebase
 	// has been lost without throwing away those we can still deal with. 
 	
-	out.writeInt(attributes.length);
-	for (int i=0; i<attributes.length; i++) {
-	    // Dual-read upgrade: write via DER (MarshallingFormat.ATOMIC_DER);
-	    // old JOSS-encoded entries still decode via the existing dual-read
-	    // instanceof MarshalledInstance check in readAttributes below
-	    // (payloadFormat dispatch happens inside MarshalledInstance.get(),
-	    // no code change needed there).
-	    out.writeObject(new MarshalledInstance(attributes[i], Collections.EMPTY_SET,
-	            new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null)));
+	// Written in ATOMIC DER; readAttributes also reads the JOSS form of older releases.
+	// One that cannot be encoded is logged and left out.
+	final MarshalledInstance[] stored = PersistedAttributes.marshal(attributes, unread, logger);
+	out.writeInt(stored.length);
+	for (MarshalledInstance instance : stored) {
+	    out.writeObject(instance);
 	}
     }
 
@@ -428,41 +434,28 @@ public class JoinState extends LogHandler implements SubStore {
      * by a call to <code>writeAttributes()</code>.
      * <p>
      * Will try and recover as many attributes as possible.
-     * Attributes which can't be recovered won't be returned but they
-     * will remain in the log (though they will be lost when the next
-     * snapshot is taken).
+     * The stored form of an attribute which can't be recovered is added to
+     * <code>unread</code>.
      */
-    static private Entry[] readAttributes(ObjectInputStream in) 
+    static private Entry[] readAttributes(ObjectInputStream in,
+					  List<MarshalledInstance> unread) 
 	throws IOException, ClassNotFoundException
     {
-	final List entries = new LinkedList();
+	final List<Entry> entries = new LinkedList<>();
 	final int objectCount = in.readInt();
 	for (int i=0; i<objectCount; i++) {
+	    final Object o;
 	    try {
-		// Dual-read: accept a legacy java.rmi.MarshalledObject or a new
-		// MarshalledInstance; normalize to the canonical instance.
-		Object o = in.readObject();
-		MarshalledInstance mi = (o instanceof MarshalledInstance)
-			? (MarshalledInstance) o
-			: new MarshalledInstance((MarshalledObject) o);
-		entries.add(mi.get(false));
-	    } catch (IOException e) {
-		logger.log(Level.INFO,
+		o = in.readObject();
+	    } catch (IOException | ClassNotFoundException e) {
+		logger.log(Level.WARNING,
 			   "Problem recovering attribute -- discarding",
 			   e);
-	    } catch (ClassNotFoundException e) {
-		logger.log(Level.INFO,
-			   "Problem recovering attribute -- discarding",
-			   e);
-	    } catch (IllegalStateException e) {
-		// MarshalledInstance.get()'s payloadFormat could not be
-		// resolved (e.g. jgdms-der missing from the classpath).
-		logger.log(Level.INFO,
-			   "Problem recovering attribute -- discarding",
-			   e);
+		continue;
 	    }
+	    PersistedAttributes.read(o, JoinState.class.getClassLoader(), logger, entries, unread);
 	}
-	return (Entry[]) entries.toArray(new Entry[0]);
+	return entries.toArray(new Entry[0]);
     }
 
     /**
@@ -675,9 +668,16 @@ public class JoinState extends LogHandler implements SubStore {
      */
     public void addAttributes(Entry[] attrSets, boolean checkSC) {
         JoinManager jm;
+        boolean persists;
         synchronized (this){
             jm = joinMgr;
+            persists = log != null;
         }
+	// Refused before anything changes: an attribute this service could not store would be
+	// served now and lost at restart.
+	if (persists) {
+	    PersistedAttributes.requireStorable(attrSets, JoinState.class.getClassLoader());
+	}
 	jm.addAttributes(attrSets, checkSC);
 	try {
 	    takeSnapshot();
@@ -709,9 +709,15 @@ public class JoinState extends LogHandler implements SubStore {
 				 boolean checkSC)
     {
         JoinManager jm;
+        boolean persists;
         synchronized (this){
             jm = joinMgr;
+            persists = log != null;
         }
+	// Templates are not stored, so only the modification sets have to be readable.
+	if (persists) {
+	    PersistedAttributes.requireStorable(attrSets, JoinState.class.getClassLoader());
+	}
 	jm.modifyAttributes(attrSetTemplates, attrSets, checkSC);
 
 	try {

@@ -19,9 +19,9 @@ package net.jini.lookup.entry;
 
 import java.beans.ConstructorProperties;
 import java.io.Serializable;
-import java.rmi.MarshalledObject;
 import java.util.Set;
 import net.jini.core.entry.Entry;
+import net.jini.io.MarshalledInstance;
 
 /**
  * A JavaBeans(TM) component that encapsulates a <code>UIDescriptor</code> object.
@@ -46,7 +46,7 @@ public class UIDescriptorBean implements EntryBean, Serializable {
     
     @ConstructorProperties({"role", "toolkit", "attributes", "factory"})
     public UIDescriptorBean(String role, String toolkit, 
-	    Set attributes, MarshalledObject factory)
+	    Set attributes, MarshalledInstance factory)
     {
 	assoc = new UIDescriptor(role, toolkit, attributes, factory);
     }
@@ -139,10 +139,10 @@ public class UIDescriptorBean implements EntryBean, Serializable {
      * Return the value of the <code>factory</code> field in the object linked to by
      * this JavaBeans component.
      *
-     * @return a <code>MarshalledObject</code> representing the factory value
+     * @return a <code>MarshalledInstance</code> representing the factory value
      * @see #setFactory
      */
-    public MarshalledObject getFactory() {
+    public MarshalledInstance getFactory() {
         return assoc.factory;
     }
 
@@ -150,10 +150,10 @@ public class UIDescriptorBean implements EntryBean, Serializable {
      * Set the value of the <code>factory</code> field in the object linked to by this
      * JavaBeans component.
      *
-     * @param factory  a <code>MarshalledObject</code> specifying the factory value
+     * @param factory  a <code>MarshalledInstance</code> specifying the factory value
      * @see #getFactory
      */
-    public void setFactory(MarshalledObject factory) {
+    public void setFactory(MarshalledInstance factory) {
         assoc.factory = factory;
     }
 }

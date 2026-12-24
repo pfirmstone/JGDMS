@@ -17,11 +17,17 @@
  */
 package net.jini.lookup.ui.attribute;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
 import java.util.Map;
 import java.util.Set;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Collections;
+import org.apache.river.api.io.AtomicSerial;
+import org.apache.river.api.io.AtomicSerial.GetArg;
+import org.apache.river.api.io.AtomicSerial.PutArg;
+import org.apache.river.api.io.AtomicSerial.SerialForm;
 import org.apache.river.lookup.util.ConsistentMap;
 
 /**
@@ -76,6 +82,7 @@ import org.apache.river.lookup.util.ConsistentMap;
  *
  * @author Bill Venners
  */
+@AtomicSerial
 public class RequiredPackages implements java.io.Serializable {
 
     private static final long serialVersionUID = 1814117871506550968L;
@@ -92,6 +99,49 @@ public class RequiredPackages implements java.io.Serializable {
      *     numbers," as used by the <CODE>java.lang.Package</CODE> class.
      */
     private Map requiredPackages;
+
+    /** {@code @AtomicSerial} serial form, matching the Java field. */
+    public static SerialForm[] serialForm() {
+        return new SerialForm[]{new SerialForm("requiredPackages", Map.class)};
+    }
+
+    /**
+     * {@code @AtomicSerial} serialization.
+     *
+     * @param arg the destination
+     * @param obj the instance to write
+     * @throws IOException if it cannot be written
+     */
+    public static void serialize(PutArg arg, RequiredPackages obj) throws IOException {
+        arg.put("requiredPackages", obj.requiredPackages);
+        arg.writeArgs();
+    }
+
+    /**
+     * {@code @AtomicSerial} deserialization constructor, which refuses what the
+     * public constructor refuses.
+     *
+     * @param arg the source
+     * @throws IOException if the instance cannot be read, or is not a map of
+     *         package names to version strings
+     * @throws ClassNotFoundException if a class cannot be found
+     */
+    public RequiredPackages(GetArg arg) throws IOException, ClassNotFoundException {
+        this(check(arg.get("requiredPackages", null, Map.class)));
+    }
+
+    private static Map check(Map packages) throws InvalidObjectException {
+        if (packages == null) {
+            throw new InvalidObjectException("requiredPackages is null");
+        }
+        for (Object e : packages.entrySet()) {
+            Map.Entry entry = (Map.Entry) e;
+            if (!(entry.getKey() instanceof String) || !(entry.getValue() instanceof String)) {
+                throw new InvalidObjectException("a required package or version is not a String");
+            }
+        }
+        return packages;
+    }
 
     /**
      * Constructs a <CODE>RequiredPackages</CODE> attribute

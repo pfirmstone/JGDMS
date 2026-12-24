@@ -20,6 +20,11 @@ package au.net.zeus.jgdms.der.stream;
 import au.net.zeus.jgdms.der.marshal.fixtures.VersionedRecord;
 import au.net.zeus.jgdms.der.object.ObjectCodec;
 import au.net.zeus.jgdms.der.object.fixtures.*;
+import net.jini.core.entry.Entry;
+import net.jini.core.entry.EntryWireField;
+import net.jini.core.entry.GetEntryArg;
+import net.jini.core.entry.PutEntryArg;
+import net.jini.core.entry.SerialEntry;
 import org.apache.river.api.io.AtomicSerial;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
@@ -466,10 +471,56 @@ class DerGoldenBytesTest {
             java.util.Set.of("blob-16MiB-minus-1", "list-65536");
 
 
+    // ---- a @SerialEntry entry of two classes: the [1] record form (STD-006 sec.3.10) ----
+
+    @SerialEntry
+    public static class GoldenEntryBase implements Entry {
+        public static EntryWireField[] entryForm() {
+            return new EntryWireField[] {
+                new EntryWireField("name", String.class),
+                new EntryWireField("count", Integer.class)
+            };
+        }
+        public static void serialize(PutEntryArg arg, GoldenEntryBase e) throws IOException {
+            arg.put("name", e.name);
+            arg.put("count", e.count);
+            arg.writeArgs();
+        }
+        final String name;
+        final Integer count;
+        public GoldenEntryBase(String name, Integer count) { this.name = name; this.count = count; }
+        public GoldenEntryBase(GetEntryArg arg) throws IOException {
+            this(arg.get("name", null, String.class), arg.get("count", null, Integer.class));
+        }
+    }
+
+    @SerialEntry
+    public static final class GoldenEntryLeaf extends GoldenEntryBase {
+        public static EntryWireField[] entryForm() {
+            return new EntryWireField[] { new EntryWireField("tags", Set.class) };
+        }
+        public static void serialize(PutEntryArg arg, GoldenEntryLeaf e) throws IOException {
+            arg.put("tags", e.tags);
+            arg.writeArgs();
+        }
+        final Set<String> tags;
+        public GoldenEntryLeaf(String name, Integer count, Set<String> tags) {
+            super(name, count);
+            this.tags = tags;
+        }
+        @SuppressWarnings("unchecked")
+        public GoldenEntryLeaf(GetEntryArg arg) throws IOException {
+            super(arg);
+            this.tags = arg.get("tags", null, Set.class);
+        }
+    }
+
     // ---- corpus ----
 
     static Map<String, Supplier<Object>> corpus() {
         Map<String, Supplier<Object>> c = new LinkedHashMap<>();
+        c.put("entry-two-level", () -> new GoldenEntryLeaf("name", null,
+                new HashSet<>(Arrays.asList("b", "a"))));
         c.put("bench-point", () -> new Point(7, -42));
         c.put("bench-record", () -> rec(1));
         c.put("bench-batch100", DerGoldenBytesTest::batch100);

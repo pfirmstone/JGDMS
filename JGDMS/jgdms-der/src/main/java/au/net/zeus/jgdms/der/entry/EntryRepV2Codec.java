@@ -32,6 +32,7 @@ import au.net.zeus.jgdms.der.stream.DerMarshalOutputStream;
 import au.net.zeus.jgdms.der.getarg.ResolutionContext;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
+import au.net.zeus.jgdms.der.schema.EntryClasses;
 import net.jini.core.constraint.RemoteMethodControl;
 import net.jini.export.CodebaseAccessor;
 import net.jini.export.DynamicProxyCodebaseAccessor;
@@ -149,6 +150,7 @@ public final class EntryRepV2Codec {
         // the value alone -- it would breach the pure-function contract (amendment A.4.1). So a
         // proxy-typed field value is refused LOUDLY at encode.
         rejectProxyValue(value);
+        rejectEntryValue(value);
         byte[] digest;
         byte[] payload;
         byte[] chainBytes;
@@ -157,16 +159,20 @@ public final class EntryRepV2Codec {
                 // @AtomicSerial graph: schema-separated form (byte-identical to a DER
                 // MarshalledInstance's schemaDigest/payloadBytes).
                 SchemaChain.Result chain = SchemaGenerator.generateChain(value.getClass());
-                payload = ObjectCodec.encodeHierarchy(value, chain);
+                payload = ObjectCodec.callRefusingEntries(
+                        () -> ObjectCodec.encodeHierarchy(value, chain));
                 digest = chain.leafDigest();
                 chainBytes = EntrySchemaGenerator.concatChain(chain.chain());
             } else {
                 // No @AtomicSerial class (String/boxed/byte[]/enum/collection/bare proxy):
                 // self-describing object-stream item; empty schema digest.
-                payload = encodeObjectStreamItem(value);
+                payload = ObjectCodec.callRefusingEntries(() -> encodeObjectStreamItem(value));
                 digest = EMPTY;
                 chainBytes = null;
             }
+        } catch (ClassNotFoundException e) {
+            throw new IOException("EntryRepV2: cannot DER-encode field value of type "
+                    + value.getClass().getName() + ": " + e.getMessage(), e);
         } catch (DerException e) {
             throw new IOException("EntryRepV2: cannot DER-encode field value of type "
                     + value.getClass().getName() + ": " + e.getMessage(), e);
@@ -636,7 +642,8 @@ public final class EntryRepV2Codec {
                 // self-describing object-stream item
                 DerMarshalInputStream in = DerMarshalInputStream.recordLevelCapture(
                         new ByteArrayInputStream(payload), ResolutionContext.NONE);
-                Object o = in.readObject(Object.class);
+                Object o = ObjectCodec.callRefusingEntries(() -> in.readObject(Object.class));
+                if (o != null) rejectEntryValue(o);
                 if (o != null && receiverType != null && !receiverType.isInstance(o)) {
                     throw new DerException("EntryRepV2: decoded value type "
                             + o.getClass().getName() + " not assignable to " + receiverType.getName());
@@ -652,7 +659,13 @@ public final class EntryRepV2Codec {
             MarshalledInstanceRecord rec = new MarshalledInstanceRecord(
                     payload, chainBytes, digest, MarshalledInstanceRecord.PAYLOAD_FORMAT);
             Class<?> rt = receiverType == null ? Object.class : receiverType;
-            return MarshalledInstanceCodec.decodeMarshalledInstance(rec, rt).object();
+            Object value = ObjectCodec.callRefusingEntries(
+                    () -> MarshalledInstanceCodec.decodeMarshalledInstance(rec, rt).object());
+            // The refusal encodeFieldSlice makes, on the value as built. The refusing scope
+            // above stops every @SerialEntry record, so this is for what construction hands
+            // back without reading one, as a package's MarshalDelegate can.
+            if (value != null) rejectEntryValue(value);
+            return value;
         } catch (DerException e) {
             throw new IOException("EntryRepV2: cannot decode field value: " + e.getMessage(), e);
         }
@@ -688,6 +701,27 @@ public final class EntryRepV2Codec {
                     + value.getClass().getName() + " may not be stored as an entry field"
                     + " (its encoding is not a pure function of the value -- F1). Store a data"
                     + " value, not a proxy.");
+        }
+    }
+
+    /**
+     * Refuses a {@code @SerialEntry} entry, or an array of a {@code @SerialEntry} class, held
+     * as a field value. Such an entry travels only as a {@code [1]} record, which here would
+     * sit under an empty digest; appendix A.9 item 12 forbids that, and A.4.2 lists no entry
+     * payload. A {@code @SerialEntry} object deeper in the value, or in an {@code Entry[]}, is
+     * refused by {@link ObjectCodec#callRefusingEntries}. An {@code @AtomicSerial} class that
+     * implements {@code Entry} is not refused: it has a schema of its own and was a legal
+     * field value before {@code @SerialEntry} entries had a DER form. Encode and decode both
+     * call this. Decode does not refuse all that encode refuses: {@link #rejectProxyValue}
+     * has no call there, and an {@code @AtomicSerial} value is also accepted under an empty
+     * digest, a form no encoder writes (both measured 2026-12-23, second-round review).
+     */
+    private static void rejectEntryValue(Object value) throws IOException {
+        Class<?> c = value.getClass();
+        Class<?> held = c.isArray() ? c.getComponentType() : c;
+        if (EntryClasses.isEntryHierarchy(held)) {
+            throw new IOException("EntryRepV2: a @SerialEntry entry may not be stored as an"
+                    + " entry field (" + c.getTypeName() + ")");
         }
     }
 

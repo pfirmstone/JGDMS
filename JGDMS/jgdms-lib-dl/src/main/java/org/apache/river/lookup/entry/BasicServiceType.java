@@ -18,8 +18,13 @@
 package org.apache.river.lookup.entry;
 
 import java.awt.Image;
+import java.io.IOException;
 import java.util.ResourceBundle;
 import java.util.MissingResourceException;
+import net.jini.core.entry.EntryWireField;
+import net.jini.core.entry.GetEntryArg;
+import net.jini.core.entry.PutEntryArg;
+import net.jini.core.entry.SerialEntry;
 
 /**
  * An implementation of ServiceType that uses ResourceBundles.  If the
@@ -32,6 +37,7 @@ import java.util.MissingResourceException;
  * @author Sun Microsystems, Inc.
  *
  */
+@SerialEntry
 public class BasicServiceType extends net.jini.lookup.entry.ServiceType {
 
     private static final long serialVersionUID = -9077088179092831351L;
@@ -48,6 +54,39 @@ public class BasicServiceType extends net.jini.lookup.entry.ServiceType {
 
     /** Simple constructor, leaves type field set to null. */
     public BasicServiceType() {}
+
+    /**
+     * Returns the wire field schema of this entry class.
+     *
+     * @return the wire fields
+     */
+    public static EntryWireField[] entryForm() {
+	return new EntryWireField[] {
+	    new EntryWireField("type", String.class)
+	};
+    }
+
+    /**
+     * Deserialization constructor required by {@link SerialEntry @SerialEntry}.
+     *
+     * @param arg the source of field values
+     * @throws IOException if a field value cannot be read
+     */
+    public BasicServiceType(GetEntryArg arg) throws IOException {
+	type = arg.get("type", null, String.class);
+    }
+
+    /**
+     * Serialization method required by {@link SerialEntry @SerialEntry}.
+     *
+     * @param arg the destination for field values
+     * @param obj the instance to serialize
+     * @throws IOException if a field value cannot be written
+     */
+    public static void serialize(PutEntryArg arg, BasicServiceType obj) throws IOException {
+	arg.put("type", obj.type);
+	arg.writeArgs();
+    }
 
     /**
      *Simple constructor, sets type field to parameter value.

@@ -28,7 +28,6 @@ import java.io.InvalidObjectException;
 import java.io.Serializable;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -94,9 +93,9 @@ import static org.junit.Assert.assertTrue;
  * step failed again (design 2026-11-21, Q3 reason 1, a HYPOTHESIS until this test).
  *
  * <p>Real parts: the DER wire path, a real {@link PersistentOutriggerImpl}, the real snaplogstore
- * ({@link LogStore}) and its recovery. Stand-ins: the exporter (a recording proxy, no network), the
- * lookup groups (none) and the join-state log record, which is dropped (see
- * {@link StoreWithoutJoinState}). The test sits in package {@code org.apache.river.outrigger} because
+ * ({@link LogStore}) and its recovery, including the join-state record with the server's own default
+ * attributes. Stand-ins: the exporter (a recording proxy, no network) and the lookup groups (none).
+ * The test sits in package {@code org.apache.river.outrigger} because
  * {@code PersistentOutriggerImpl} is package-private.
  *
  * <p>Each run reports what happened at each step on standard output ("R1 OBSERVED") so that a failure
@@ -178,40 +177,7 @@ public class PoisonSuperclassesRestartTest {
     public static Store openStore(Configuration config) throws ConfigurationException {
         LogStore opened = new LogStore(config);
         lastStore = opened;
-        return new StoreWithoutJoinState(opened);
-    }
-
-    /**
-     * The real store, minus the join-state record. MEASURED at 1c4f13726 (one harness, this one): with the
-     * server's own default attributes the join state cannot be written, because
-     * {@code net.jini.lookup.entry.ServiceInfo} has no DER form ({@code UnsupportedOperationException} from
-     * {@code JoinStateManager.writeAttributes}). The record was then left half written and every restart failed
-     * with an {@code OptionalDataException}. The store now serialises a record before writing any of it, so the
-     * failure is only logged; dropping the record here just keeps this test clear of it.
-     */
-    private static final class StoreWithoutJoinState implements Store {
-        private final LogStore real;
-
-        StoreWithoutJoinState(LogStore real) { this.real = real; }
-
-        public LogOps setupStore(Recover space, String entryFormat) throws IOException {
-            final LogOps log = real.setupStore(space, entryFormat);
-            return (LogOps) Proxy.newProxyInstance(LogOps.class.getClassLoader(), new Class<?>[] { LogOps.class },
-                new InvocationHandler() {
-                    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-                        if (method.getName().equals("joinStateOp")) return null;
-                        try {
-                            return method.invoke(log, args);
-                        } catch (InvocationTargetException e) {
-                            throw e.getCause();
-                        }
-                    }
-                });
-        }
-
-        public void destroy() throws IOException { real.destroy(); }
-
-        public void close() throws IOException { real.close(); }
+        return opened;
     }
 
     // ---- the wire path ----
@@ -823,8 +789,7 @@ public class PoisonSuperclassesRestartTest {
      * A listener the store can write. The registration record holds the listener in DER form, which needs
      * an {@code @AtomicSerial} class. MEASURED 2026-12-14 at 65a4a3648 (this harness, one run): with a
      * {@code java.lang.reflect.Proxy} listener the notify call returned normally, the log record was left
-     * unreadable and the restart failed with "Error consuming log file" (OptionalDataException); the same
-     * silent store failure as the join-state record, see {@link StoreWithoutJoinState}.
+     * unreadable and the restart failed with "Error consuming log file" (OptionalDataException).
      */
     @AtomicSerial
     public static class StoredListener implements RemoteEventListener, Serializable {

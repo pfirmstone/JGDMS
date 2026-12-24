@@ -55,7 +55,11 @@ import org.objectweb.asm.Type;
  *       bit-identical to the registrar, including the superclass-hash chain).
  *       A hash change between the golden file and the current build is a
  *       breaking change (stored entries become invisible &mdash; STD-005
- *       RULE-7) and fails the build under {@code --fail-on-change}.</li>
+ *       RULE-7) and fails the build under {@code --fail-on-change}. So does a
+ *       class that gains or loses {@code @SerialEntry}: the annotation changes
+ *       how the registrar hashes it. So that a gain can be told from a new
+ *       class, the golden file also lists (as {@code PLAIN}) every public
+ *       {@code Entry} class that carries neither annotation.</li>
  *   <li><b>{@code @AtomicSerial} mode &mdash; CLASSIFIED.</b> ASM extracts the
  *       {@code serialForm()} / {@code entryForm()} (name,type) schema and
  *       field-level drift is classified by severity:
@@ -114,8 +118,10 @@ public final class SerialSchemaTracker {
     private static final String GET_ARG       = "org/apache/river/api/io/AtomicSerial$GetArg";
     private static final String SERIAL_FORMS  = "[Lorg/apache/river/api/io/AtomicSerial$SerialForm;";
     private static final String RETURNS_SERIAL_FORMS = ")[Lorg/apache/river/api/io/AtomicSerial$SerialForm;";
+    private static final String ENTRY = "net/jini/core/entry/Entry";
 
-    enum Kind { ENTRY, ATOMIC }
+    /** PLAIN: a public Entry class with neither annotation; only its name is recorded. */
+    enum Kind { ENTRY, ATOMIC, PLAIN }
 
     static final class Schema {
         final String fqcn;
@@ -567,8 +573,21 @@ public final class SerialSchemaTracker {
         if (major > 67) { b[6] = 0; b[7] = 52; }   // present as Java 8 for parsing
     }
 
+    /** Whether {@code name} is {@code Entry} or has it as a supertype among the scanned classes. */
+    private static boolean isEntryType(String name, Map<String, String[]> supertypes) {
+        if (ENTRY.equals(name)) return true;
+        String[] above = name == null ? null : supertypes.get(name);
+        if (above == null) return false;
+        for (String supertype : above) {
+            if (isEntryType(supertype, supertypes)) return true;
+        }
+        return false;
+    }
+
     static Map<String, Schema> scan(List<Path> dirs) throws IOException {
         Map<String, Schema> out = new TreeMap<String, Schema>();
+        Map<String, String[]> supertypes = new HashMap<String, String[]>();
+        List<String> unannotated = new ArrayList<String>();
         for (Path dir : dirs) {
             if (!Files.isDirectory(dir)) continue;
             final List<Path> classFiles = new ArrayList<Path>();
@@ -587,7 +606,17 @@ public final class SerialSchemaTracker {
                 Scan s = new Scan();
                 // Keep method code (no SKIP_CODE): FormReader needs the instruction stream.
                 cr.accept(s, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
-                if (!s.isEntry && !s.isAtomic) continue;
+                String[] above = new String[cr.getInterfaces().length + 1];
+                above[0] = cr.getSuperName();
+                System.arraycopy(cr.getInterfaces(), 0, above, 1, cr.getInterfaces().length);
+                supertypes.put(cr.getClassName(), above);
+                if (!s.isEntry && !s.isAtomic) {
+                    if ((cr.getAccess() & (Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE))
+                            == Opcodes.ACC_PUBLIC) {
+                        unannotated.add(cr.getClassName());
+                    }
+                    continue;
+                }
                 Schema sch = new Schema(cr.getClassName().replace('/', '.'));
                 sch.kind = s.isEntry ? Kind.ENTRY : Kind.ATOMIC;
                 sch.fields.addAll(s.fields);
@@ -595,7 +624,26 @@ public final class SerialSchemaTracker {
                 out.put(sch.fqcn, sch);
             }
         }
+        for (String name : unannotated) {
+            if (!isEntryType(name, supertypes)) continue;
+            Schema sch = new Schema(name.replace('/', '.'));
+            sch.kind = Kind.PLAIN;
+            out.put(sch.fqcn, sch);
+        }
         return out;
+    }
+
+    /**
+     * The gate line for a class the golden file lists that has since gained or
+     * lost {@code @SerialEntry}, or {@code null} if it has done neither.
+     */
+    static String entryAnnotationChange(String goldenLine, Schema now) {
+        boolean was = goldenLine.startsWith("ENTRY");
+        boolean is = now.kind == Kind.ENTRY;
+        if (was == is) return null;
+        return new StringBuilder("  ! HASH    ").append(now.fqcn)
+                .append(is ? "  gained @SerialEntry: hash changed" : "  lost @SerialEntry: hash changed")
+                .append("  *** BREAKING (stored entries invisible)").toString();
     }
 
     static void resolveHashes(Map<String, Schema> m) {
@@ -623,6 +671,9 @@ public final class SerialSchemaTracker {
         if (s.kind == Kind.ENTRY) {
             return new StringBuilder("ENTRY  ").append(s.fqcn).append("  ")
                     .append((s.hasHash ? Long.toString(s.hash) : "?")).append("  | ").append(fields).toString();
+        }
+        if (s.kind == Kind.PLAIN) {
+            return new StringBuilder("PLAIN  ").append(s.fqcn).append("  -  | ").toString();
         }
         return new StringBuilder("ATOMIC ").append(s.fqcn).append("  -  | ").append(fields).toString();
     }
@@ -725,10 +776,13 @@ public final class SerialSchemaTracker {
 
         if ("generate".equals(mode)) {
             writeGolden(golden, cur);
-            int entries = 0, atomic = 0;
-            for (Schema s : cur.values()) { if (s.kind == Kind.ENTRY) entries++; else atomic++; }
+            int entries = 0, atomic = 0, plain = 0;
+            for (Schema s : cur.values()) {
+                if (s.kind == Kind.ENTRY) entries++; else if (s.kind == Kind.ATOMIC) atomic++; else plain++;
+            }
             System.out.println(new StringBuilder("Wrote ").append(golden).append(": ").append(entries)
-                    .append(" @SerialEntry, ").append(atomic).append(" @AtomicSerial.").toString());
+                    .append(" @SerialEntry, ").append(atomic).append(" @AtomicSerial, ").append(plain)
+                    .append(" unannotated Entry.").toString());
             System.exit(0);
         }
 
@@ -743,7 +797,17 @@ public final class SerialSchemaTracker {
             String o = old.get(fqcn);
             Schema c = cur.get(fqcn);
             boolean isEntry = (c != null && c.kind == Kind.ENTRY) || (o != null && o.startsWith("ENTRY"));
-            if (o == null) {
+            String annotationChange = o == null || c == null ? null : entryAnnotationChange(o, c);
+            boolean plain = c != null ? c.kind == Kind.PLAIN : o.startsWith("PLAIN");
+            if (annotationChange != null) {
+                System.out.println(annotationChange);
+                gateFailures++;
+            } else if (plain && (o == null || c == null || o.startsWith("PLAIN"))) {
+                continue; // recorded only so that a later gain is recognised
+            } else if (plain) {
+                System.out.println(new StringBuilder("  - REMOVED ").append(fqcn)
+                        .append("  (informative - no longer @AtomicSerial)").toString());
+            } else if (o == null) {
                 System.out.println(new StringBuilder("  + ADDED   ").append(fqcn)
                         .append((isEntry ? " (new @SerialEntry — ok)" : " (new @AtomicSerial)")).toString());
             } else if (c == null) {

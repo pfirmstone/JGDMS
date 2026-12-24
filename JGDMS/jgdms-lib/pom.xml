@@ -88,6 +88,20 @@
                         <maxmem>1024m</maxmem>
                     </configuration>
             </plugin>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!--
+                      PersistedAttributesTest reads stored attributes, which
+                      resolves classes via RMIClassLoader. The
+                      PreferredClassProvider RMIClassLoaderSpi impl
+                      (jgdms-pref-class-loader) is not on this module's test
+                      classpath, so use the JDK default provider (same pattern
+                      as jgdms-lib-dl and jgdms-url-integrity).
+                    -->
+                    <argLine>-Djava.rmi.server.RMIClassLoaderSpi=default</argLine>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 

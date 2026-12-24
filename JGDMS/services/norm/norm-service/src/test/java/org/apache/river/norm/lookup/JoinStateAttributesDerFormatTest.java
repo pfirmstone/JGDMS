@@ -93,8 +93,8 @@ public class JoinStateAttributesDerFormatTest {
         ByteArrayOutputStream bout = new ByteArrayOutputStream();
         ObjectOutputStream oos = new ObjectOutputStream(bout);
         DerFormatTestSupport.invokePrivateStatic(JoinState.class, "writeAttributes",
-            new Class<?>[]{ Entry[].class, ObjectOutputStream.class },
-            (Object) attrs, oos);
+            new Class<?>[]{ Entry[].class, java.util.List.class, ObjectOutputStream.class },
+            (Object) attrs, new java.util.ArrayList<>(), oos);
         oos.flush();
         return bout.toByteArray();
     }
@@ -102,7 +102,8 @@ public class JoinStateAttributesDerFormatTest {
     private static Entry[] readAttributes(byte[] bytes) throws Exception {
         ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(bytes));
         return (Entry[]) DerFormatTestSupport.invokePrivateStatic(JoinState.class, "readAttributes",
-            new Class<?>[]{ ObjectInputStream.class }, ois);
+            new Class<?>[]{ ObjectInputStream.class, java.util.List.class },
+            ois, new java.util.ArrayList<>());
     }
 
     // ── (a) the write site actually uses ATOMIC_DER, and decodes correctly ──

@@ -17,6 +17,11 @@
  */
 package net.jini.lookup.entry;
 
+import java.io.IOException;
+import net.jini.core.entry.EntryWireField;
+import net.jini.core.entry.GetEntryArg;
+import net.jini.core.entry.PutEntryArg;
+import net.jini.core.entry.SerialEntry;
 import net.jini.entry.AbstractEntry;
 
 /**
@@ -28,9 +33,44 @@ import net.jini.entry.AbstractEntry;
  * @see StatusBean
  * @see StatusType
  */
+@SerialEntry
 public abstract class Status extends AbstractEntry implements ServiceControlled
 {
     private static final long serialVersionUID = -5193075846115040838L;
+
+    /**
+     * Returns the wire field schema of this entry class.
+     *
+     * @return the wire fields
+     */
+    public static EntryWireField[] entryForm() {
+	return new EntryWireField[] {
+	    new EntryWireField("severity", StatusType.class)
+	};
+    }
+
+    /**
+     * Serialization method required by {@link SerialEntry @SerialEntry}.
+     *
+     * @param arg the destination for field values
+     * @param obj the instance to serialize
+     * @throws IOException if a field value cannot be written
+     */
+    public static void serialize(PutEntryArg arg, Status obj) throws IOException {
+	arg.put("severity", obj.severity);
+	arg.writeArgs();
+    }
+
+    /**
+     * Deserialization constructor, for the {@code (GetEntryArg)} constructor of
+     * a subclass.
+     *
+     * @param arg the source of field values
+     * @throws IOException if a field value cannot be read
+     */
+    protected Status(GetEntryArg arg) throws IOException {
+	severity = arg.get("severity", null, StatusType.class);
+    }
 
     /**
      * Construct an empty Status object.

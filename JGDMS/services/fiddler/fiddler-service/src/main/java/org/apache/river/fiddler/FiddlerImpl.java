@@ -117,6 +117,7 @@ import org.apache.river.proxy.ThrowThis;
 import org.apache.river.reliableLog.LogHandler;
 import org.apache.river.reliableLog.ReliableLog;
 import org.apache.river.start.lifecycle.LifeCycle;
+import org.apache.river.system.PersistedAttributes;
 import org.apache.river.thread.InterruptedStatusThread;
 import org.apache.river.thread.ReadersWriter;
 import org.apache.river.thread.ReadersWriter.ConcurrentLockException;
@@ -378,6 +379,12 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
                  { new ServiceInfo(PRODUCT,MANUFACTURER,VENDOR,VERSION,"",""),
                    new BasicServiceType("Lookup Discovery Service")
                  };
+    /* The stored forms of the lookup attributes recovery could not read. They
+     * are not published, and every log record and snapshot of the attributes
+     * writes them back.
+     */
+    private List<MarshalledInstance> unreadAttrs
+                                    = new ArrayList<MarshalledInstance>();
     /* Object used to obtain the configuration items for this service. */
     private Configuration config;
     /* The JAAS login context to use when performing a JAAS login. */
@@ -2764,9 +2771,16 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
 	readyState.check();
         concurrentObj.writeLock();
         try {
+            /* Refused before anything changes: an attribute this service could not
+             * store would be served now and lost at restart
+             */
+            if( log != null ) {
+                PersistedAttributes.requireStorable
+                             (attrSets, FiddlerImpl.class.getClassLoader());
+            }//endif
             joinMgr.addAttributes(attrSets, true);
             thisServicesAttrs = joinMgr.getAttributes();
-	    addLogRecord(new LookupAttrsAddedLogObj(this,attrSets));
+	    if( log != null ) addLogRecord(new LookupAttrsSetLogObj(this));
         } finally {
             concurrentObj.writeUnlock();
         }
@@ -2805,10 +2819,16 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
 	readyState.check();
         concurrentObj.writeLock();
         try {
+            /* The templates are not logged, so only the modification sets have
+             * to be readable
+             */
+            if( log != null ) {
+                PersistedAttributes.requireStorable
+                             (attrSets, FiddlerImpl.class.getClassLoader());
+            }//endif
             joinMgr.modifyAttributes(attrSetTemplates, attrSets, true);
             thisServicesAttrs = joinMgr.getAttributes();
-            addLogRecord
-               (new LookupAttrsModifiedLogObj(this,attrSetTemplates,attrSets));
+            if( log != null ) addLogRecord(new LookupAttrsSetLogObj(this));
         } finally {
             concurrentObj.writeUnlock();
         }
@@ -4886,33 +4906,17 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
      * @param fiddlerImpl reference to the current instance of this service
      * @param attrs       <code>Entry[]</code> array consisting of the
      *                    attributes to marshal
+     * @param unread      stored forms recovery could not read
      * @return array of <code>MarshalledObject[]</code>, where each element
      *         corresponds to an attribute in marshalled form 
      */
     private static MarshalledInstance[] marshalAttributes
-                                                   (FiddlerImpl fiddlerImpl,
-                                                    Entry[] attrs)
+                                            (FiddlerImpl fiddlerImpl,
+                                             Entry[] attrs,
+                                             List<MarshalledInstance> unread)
     {
-        if(attrs == null) return new MarshalledInstance[0];
-        List<MarshalledInstance> marshalledAttrs = new ArrayList<MarshalledInstance>();
-        for(int i=0;i<attrs.length;i++) {
-            /* Do not let an attribute problem prevent the service from
-             * continuing to operate
-             */
-            try {
-                marshalledAttrs.add(
-                    new MarshalledInstance(attrs[i], Collections.EMPTY_SET,
-                        new InvocationConstraints(MarshallingFormat.ATOMIC_DER, null)));
-            } catch(Throwable e) {
-                if( problemLogger.isLoggable(Level.INFO) ) {
-                    problemLogger.log(Level.INFO,
-                                      "Error while marshalling attribute["+i
-                                      +"] ("+attrs[i]+")", e);
-                }//endif
-            }
-        }//end loop
-        return ((MarshalledInstance[])(marshalledAttrs.toArray
-                             (new MarshalledInstance[marshalledAttrs.size()])));
+        /* An attribute problem must not stop the service: it is logged and left out */
+        return PersistedAttributes.marshal(attrs, unread, problemLogger);
     }//end marshalAttributes
 
     /**
@@ -4929,29 +4933,13 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
      */
     private static Entry[] unmarshalAttributes
                                           (FiddlerImpl fiddlerImpl,
-                                           Object[] marshalledAttrs)
+                                           Object[] marshalledAttrs,
+                                           List<MarshalledInstance> unread)
     {
-        if(marshalledAttrs == null) return new Entry[0];
-        ArrayList attrs = new ArrayList();
-        for(int i=0;i<marshalledAttrs.length;i++) {
-            /* Do not let an attribute problem prevent the service from
-             * continuing to operate
-             */
-            try {
-                Object el = marshalledAttrs[i];
-                MarshalledInstance mi = (el instanceof MarshalledInstance)
-                    ? (MarshalledInstance) el
-                    : new MarshalledInstance((MarshalledObject) el);
-                attrs.add( (Entry)( mi.get(false) ) );
-            } catch(Throwable e) {
-                if( problemLogger.isLoggable(Level.INFO) ) {
-                    problemLogger.log(Level.INFO,
-                                      "Error while unmarshalling attribute["+i
-                                      +"]", e);
-                }//endif
-            }
-        }//end loop
-        return ((Entry[])(attrs.toArray(new Entry[attrs.size()])));
+        /* An attribute problem must not stop the service: it is set aside */
+        return PersistedAttributes.unmarshal
+                   (marshalledAttrs, FiddlerImpl.class.getClassLoader(),
+                    problemLogger, unread);
     }//end unmarshalAttributes
 
     /** Using the given <code>ProxyPreparer</code>, attempts to prepare each
@@ -5305,6 +5293,8 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
                                                             "initialLookupAttributes",
                                                             Entry[].class,
                                                             null );
+                    PersistedAttributes.requireConfigured
+                                             (initAttrs, FiddlerImpl.class.getClassLoader());
                     if(initAttrs != null) {
                         ArrayList attrsList
                            = new ArrayList(thisServicesAttrs.length+initAttrs.length);
@@ -6900,7 +6890,7 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
         /* The current join state of this service */
         stream.writeObject(thisServicesGroups);
         stream.writeObject(thisServicesLocators);
-        stream.writeObject( marshalAttributes(this,thisServicesAttrs) );
+        stream.writeObject( marshalAttributes(this,thisServicesAttrs,unreadAttrs) );
         /* The current configuration parameters of this service */
         stream.writeLong(leaseBound);
         stream.writeInt(snapshotThresh);
@@ -6963,7 +6953,9 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
         /* Retrieve the attributes to register with each lookup service. */
         Object[] marshalledAttrs
                                     = (Object[])stream.readObject();
-        thisServicesAttrs = unmarshalAttributes(this, marshalledAttrs);
+        List<MarshalledInstance> unread = new ArrayList<MarshalledInstance>();
+        thisServicesAttrs = unmarshalAttributes(this, marshalledAttrs, unread);
+        unreadAttrs = unread;
         /* Retrieve the current configuration parameters of this service */
         leaseBound     = stream.readLong();
         snapshotThresh = stream.readInt();
@@ -7076,8 +7068,39 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
     /* 1. Definitions related to state changes generated by JoinAdmin */
 
     /**
-     * LogObj class whose instances are recorded to the log file whenever
-     * new attributes are added to this service's existing set of attributes.
+     * LogObj class whose instances are recorded to the log file whenever this
+     * service's set of lookup attributes changes. It holds the resulting set
+     * and not the change, so that replaying it gives what was live even when a
+     * template or a modification of the change could not be read back.
+     * 
+     * @see FiddlerImpl.LocalLogHandler
+     */
+    private static class LookupAttrsSetLogObj implements LogRecord {
+        private static final long serialVersionUID = 1L;
+        /** The stored forms of every lookup attribute after the change, the
+         *  unreadable ones included.
+         *  @serial
+         */
+        private final Object[] marshalledAttrs;
+        LookupAttrsSetLogObj(FiddlerImpl fiddlerImpl) {
+            this.marshalledAttrs = marshalAttributes
+                                      (fiddlerImpl,
+                                       fiddlerImpl.thisServicesAttrs,
+                                       fiddlerImpl.unreadAttrs);
+        }
+        public void apply(FiddlerImpl fiddlerImpl) {
+            logInfoPersist("Log recovery: apply setting lookup attributes");
+            List<MarshalledInstance> unread
+                                    = new ArrayList<MarshalledInstance>();
+            fiddlerImpl.thisServicesAttrs
+                 = unmarshalAttributes(fiddlerImpl, marshalledAttrs, unread);
+            fiddlerImpl.unreadAttrs = unread;
+        }
+    }//end LookupAttrsSetLogObj
+
+    /**
+     * Written by earlier releases whenever new attributes were added to this
+     * service's set; kept to replay their logs.
      * 
      * @see FiddlerImpl.LocalLogHandler
      */
@@ -7088,10 +7111,6 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
          *  @serial
          */
         private Object[] marshalledAttrs;
-        /** Constructs this class and stores the attributes that were added */
-        public LookupAttrsAddedLogObj(FiddlerImpl fiddlerImpl, Entry[] attrs) {
-            this.marshalledAttrs = marshalAttributes(fiddlerImpl,attrs);
-        }
         /** Modifies this service's state by adding (after unmarshalling) the
          *  elements of marshalledAttrs to the service's existing set of
          *  attributes.
@@ -7099,16 +7118,16 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
          */
         public void apply(FiddlerImpl fiddlerImpl) {
             logInfoPersist("Log recovery: apply adding lookup attributes");
-            Entry[] attrs = unmarshalAttributes(fiddlerImpl, marshalledAttrs);
+            Entry[] attrs = unmarshalAttributes(fiddlerImpl, marshalledAttrs,
+                                                fiddlerImpl.unreadAttrs);
             fiddlerImpl.thisServicesAttrs 
                   = LookupAttributes.add(fiddlerImpl.thisServicesAttrs,attrs);
         }
     }//end LookupAttrsAddedLogObj
 
     /**
-     * LogObj class whose instances are recorded to the log file whenever
-     * the attributes currently associated with this service in the lookup
-     * services with which it is registered are modified.
+     * Written by earlier releases whenever this service's lookup attributes
+     * were modified; kept to replay their logs.
      * 
      * @see FiddlerImpl.LocalLogHandler
      */
@@ -7125,15 +7144,6 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
          *  @serial
          */
         private Object[] marshalledModAttrs;
-        /** Constructs this class and stores the modified attributes */
-        public LookupAttrsModifiedLogObj(FiddlerImpl fiddlerImpl,
-                                         Entry[] attrTmpls,
-                                         Entry[] modAttrs)
-        {
-            this.marshalledAttrTmpls = marshalAttributes
-                                                       (fiddlerImpl,attrTmpls);
-            this.marshalledModAttrs = marshalAttributes(fiddlerImpl,modAttrs);
-        }
         /** Modifies this service's state by modifying (after unmarshalling)
          *  the service's existing attributes according to the contents of
          *  marshalledAttrTmpls and marshalledModAttrs.
@@ -7141,13 +7151,23 @@ public class FiddlerImpl implements ServerProxyTrust, ProxyAccessor, Fiddler,
          */
         public void apply(FiddlerImpl fiddlerImpl) {
             logInfoPersist("Log recovery: apply modifying lookup attributes");
-            Entry[] attrTmpls = unmarshalAttributes
-                                            (fiddlerImpl, marshalledAttrTmpls);
-            Entry[] modAttrs  = unmarshalAttributes
-                                            (fiddlerImpl, marshalledModAttrs);
-            fiddlerImpl.thisServicesAttrs 
+            /* Templates and modifications pair by position: applying a change with
+             * one of them missing would change the wrong attribute sets
+             */
+            ClassLoader loader = FiddlerImpl.class.getClassLoader();
+            Entry[] attrTmpls = PersistedAttributes.unmarshalAll
+                                  (marshalledAttrTmpls, loader, problemLogger);
+            Entry[] modAttrs  = PersistedAttributes.unmarshalAll
+                                  (marshalledModAttrs, loader, problemLogger);
+            if( attrTmpls == null || modAttrs == null ) {
+                problemLogger.log(Level.WARNING, "A logged change to the lookup "
+                                  +"attributes cannot be read: it is not applied,"
+                                  +" and the next snapshot will not hold it");
+            } else {
+                fiddlerImpl.thisServicesAttrs
                        = LookupAttributes.modify(fiddlerImpl.thisServicesAttrs,
                                                  attrTmpls, modAttrs);
+            }//endif
         }
     }//end LookupAttrsModifiedLogObj
 
