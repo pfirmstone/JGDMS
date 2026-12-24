@@ -443,6 +443,10 @@ final class CompiledNodes {
                 }
                 CelValue value = current.fieldValue(cls, names[i]);
                 if (i == last) {
+                    if (Evaluator.isUndecodableObject(value)) {
+                        f.err(CelError.CANDIDATE_UNDECODABLE); // RL-JGDMS-0388, as the walker
+                        return;
+                    }
                     f.value(value); // the final step's null is a NullV value, not an error (§4.6)
                     return;
                 }
@@ -493,6 +497,10 @@ final class CompiledNodes {
                 }
                 CelValue value = current.fieldValue(cls, names[i]);
                 if (i == last) {
+                    if (Evaluator.isUndecodableObject(value)) {
+                        f.err(CelError.CANDIDATE_UNDECODABLE); // RL-JGDMS-0388, as the walker
+                        return;
+                    }
                     f.bool(!(value instanceof CelValue.NullV));
                     return;
                 }

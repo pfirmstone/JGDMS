@@ -872,8 +872,9 @@ public final class EntryProjection implements CandidateProjection {
      * eagerly; a sub-field of a non-scalar kind (a deeper {@code @AtomicSerial}
      * object, collection, enum, ...) that {@code decodeToFieldMap} produced but
      * this bounded descent cannot map to a scalar renders the nested projection
-     * {@link #isUndecodable()} — the evaluator then fail-closes at that selector
-     * step (sound; deep nesting is deferred, matching {@code
+     * {@link #isUndecodable()} — the evaluator then fail-closes at a selector
+     * step into it, or a reference or {@code has} ending at it (sound; deep
+     * nesting is deferred, matching {@code
      * DerSchemaChainView.nestedSchema()}).
      */
     private static final class FieldMapProjection implements CandidateProjection {
@@ -920,7 +921,7 @@ public final class EntryProjection implements CandidateProjection {
                         values);
             } catch (RuntimeException notScalar) {
                 // A sub-field this bounded one-level descent cannot map class-free =>
-                // the nested projection is undecodable (fail-closed at the next step).
+                // the nested projection is undecodable (fail-closed wherever a reference reaches it).
                 return new FieldMapProjection(true, List.of(), Map.of(), Map.of());
             }
         }
