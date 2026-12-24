@@ -98,7 +98,7 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * candidate's fields: the decode's opaque <em>schema table</em> is required to resolve the
      * candidate's own v2 schema chain, and it used to be discarded — forcing the server-side
      * CEL filter projection to re-run a full {@code O(body)} structural decode per candidate,
-     * inside the confirm window's {@code synchronized(handle)} lock and on the single
+     * on query threads and on the single
      * {@code OperationJournal} fan-out thread. Retaining the {@code Decoded} lets
      * {@code EntryProjection.projectReusing} skip that re-decode entirely.
      *
@@ -150,8 +150,7 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * decode is already bounded by the STD-006 &sect;4.5 chain ceilings
      * ({@code maxChainBytes} 64&nbsp;KiB / {@code maxChainRecords} 64), so the ratified
      * &sect;4.4 ceiling holds without this memo — but it re-ran <em>per candidate, per
-     * evaluation, over byte-identical input</em>, inside {@code
-     * EntryHolder.confirmAvailability}'s {@code synchronized(handle)} window and on the single
+     * evaluation, over byte-identical input</em>, on query threads and on the single
      * {@code OperationJournal} fan-out thread. Memoising it makes it once-per-rep.
      *
      * <p><b>Transient and purely derived from {@link #body} — no wire-format change</b>,
@@ -1160,7 +1159,7 @@ public class EntryRep implements StorableResource<EntryRep>, LeasedResource {
      * fully-validating structural decode of {@link #body}. Handing that {@code Decoded} back
      * lets {@code EntryProjection.projectReusing} build a projection <em>without</em> re-running
      * an {@code O(body)} structural decode per candidate — a decode that would otherwise run
-     * inside {@code EntryHolder.confirmAvailability}'s {@code synchronized(handle)} window and
+     * on every evaluation, on query threads and
      * on the single {@code OperationJournal} fan-out thread, charged against nothing but the
      * 8&nbsp;MiB (attacker-controlled, write-time) body ceiling.
      *

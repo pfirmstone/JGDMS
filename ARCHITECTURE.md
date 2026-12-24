@@ -370,8 +370,8 @@ before any untrusted service proxy is loaded.
 
 * **Authoritative, low-risk component** — never downloads or parses bytecode.
 * Verifies `SignedVerdict` signatures against registered engine public keys.
-* Applies a **quorum policy**: `SAFE` requires verdicts from ≥ K independent engines; a single
-  `DANGEROUS` verdict or `CrashReport` triggers an immediate `DANGEROUS` publication
+* Applies a **quorum policy**: `COMPLIANT` requires verdicts from ≥ K independent engines; a single
+  `NON_COMPLIANT` verdict or `CrashReport` triggers an immediate `NON_COMPLIANT` publication
   (fail-safe semantics).
 * Exposes event registration (`registerVerdictListener`) so clients can subscribe to codebase
   verdict changes via the standard Jini remote event mechanism (`VerdictRegistry.java` lines 197–201).
@@ -753,8 +753,8 @@ clients to attach per-method security constraints to any proxy whose server stub
 
 * BAE scans constant pools for dangerous API references before any service proxy is trusted.
 * Quorum policy defends against a single compromised BAE instance.
-* Fail-safe semantics: one `DANGEROUS` verdict or one `CrashReport` immediately revokes safety.
-* A BAE crash is itself treated as a `DANGEROUS` vote for the codebase under analysis at crash
+* Fail-safe semantics: one `NON_COMPLIANT` verdict or one `CrashReport` immediately revokes safety.
+* A BAE crash is itself treated as a `NON_COMPLIANT` vote for the codebase under analysis at crash
   time.
 
 ### 7.6 Tamper-Evident Data
@@ -846,7 +846,7 @@ follows these steps:
 | **Constrainable proxy pattern** | `ConstrainableSmartProxy` + `ConstrainableProxyUtil.translateConstraints` in every `*-dl` proxy |
 | **Process isolation via Phoenix groups** | BAE, Reggie, services in separate JVM groups |
 | **Quorum-based trust aggregation** | VerdictRegistry quorum policy |
-| **Fail-safe DANGEROUS propagation** | VerdictRegistry + CrashReport path |
+| **Fail-safe NON_COMPLIANT propagation** | VerdictRegistry + CrashReport path |
 | **Append-only crash-safe log + snapshot** | `ReliableLog` in Phoenix and persistence services |
 | **Dynamic permission grants** | `RemotePolicyProvider` during proxy preparation |
 | **Subject-based authorization** | JAAS login context in Phoenix, Reggie, and every activatable service |

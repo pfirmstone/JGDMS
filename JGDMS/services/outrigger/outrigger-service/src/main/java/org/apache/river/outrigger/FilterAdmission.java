@@ -17,12 +17,15 @@
  */
 package org.apache.river.outrigger;
 
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.river.outrigger.proxy.EntryRep;
 import org.apache.river.outrigger.proxy.FilterEnvelope;
 import net.jini.space.FilterRejectedException;
 
+import au.net.zeus.jgdms.cel.ast.ExprNode;
 import au.net.zeus.jgdms.cel.verifier.CelVerifier;
 import au.net.zeus.jgdms.cel.verifier.DerSchemaChainView;
 import au.net.zeus.jgdms.cel.verifier.SchemaView;
@@ -31,6 +34,10 @@ import au.net.zeus.jgdms.cel.wire.CelFilterRecord;
 import au.net.zeus.jgdms.cel.wire.EvaluationContext;
 import au.net.zeus.jgdms.der.DerException;
 import au.net.zeus.jgdms.der.entry.EntryRepV2Codec;
+import au.net.zeus.jgdms.der.getarg.CollectionWireTypes;
+import au.net.zeus.jgdms.der.getarg.DerFieldStore;
+import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
+import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
 
 /**
  * The server-side CEL filter <em>admission seam</em> (SOW Part&nbsp;B,
@@ -55,6 +62,9 @@ import au.net.zeus.jgdms.der.entry.EntryRepV2Codec;
  *   <li>Require the record's evaluation context to be a
  *       {@link EvaluationContext.Predicate}; a {@link EvaluationContext.Transform}
  *       is refused ({@code NOT_A_PREDICATE}).</li>
+ *   <li>Refuse a filter that reads a collection field of the template, or an
+ *       array of anything but scalars ({@code FILTER_TYPE_MISMATCH}), since
+ *       evaluation cannot read one.</li>
  *   <li>Construct the immutable {@link CompiledFilter} (verified AST, static
  *       cost, applicability {@code entrySchemaDigest}).</li>
  * </ol>
@@ -142,7 +152,7 @@ public final class FilterAdmission {
     /**
      * Candidates excluded because they blew the per-candidate
      * {@code MAX_PROJECTION_DECODE_BYTES} budget (a broken-out sub-category of
-     * {@link #FAIL_CLOSED_EXCLUSIONS}, so lock-hold-DoS attempts are visible;
+     * {@link #FAIL_CLOSED_EXCLUSIONS}, so evaluation-cost DoS attempts are visible;
      * B3 &sect;4.3/&sect;7). Populated by unit&nbsp;B3.
      */
     static final AtomicLong REJECTED_PROJECTION_BUDGET = new AtomicLong();
@@ -301,10 +311,12 @@ public final class FilterAdmission {
         final byte[] body = (tmpl == null) ? new byte[0] : tmpl.bodyBytes();
         final SchemaView schemaView;
         final byte[] applicabilityDigest;
+        final List<AtomicSerialSchemaRecord> schemaChain;
         if (body.length == 0) {
             // Null / match-any template: a legal schema-less full scan.
             schemaView = null;
             applicabilityDigest = null;
+            schemaChain = List.of();
         } else {
             final EntryRepV2Codec.EntrySchemaChain esc;
             try {
@@ -318,6 +330,7 @@ public final class FilterAdmission {
             }
             schemaView = new DerSchemaChainView(esc.chain());
             applicabilityDigest = esc.entrySchemaDigest();
+            schemaChain = esc.chain();
         }
 
         // 3. Verify the CEL wire bytes. CelVerifier.verify is documented to never
@@ -354,10 +367,52 @@ public final class FilterAdmission {
                     "filter evaluation context is a Transform; only a boolean Predicate may gate a query");
         }
 
-        // 5. Compile.
+        // 5. Refuse a filter that reads a collection, or an array of non-scalars,
+        //    of the template. EntryProjection cannot decode one, so the filter
+        //    would silently exclude every entry holding a value there. A
+        //    schema-less filter cannot be checked here, and still fails closed at
+        //    evaluation.
+        final String unreadable = unreadableListFieldReadBy(record.expression(), schemaChain);
+        if (unreadable != null) {
+            REJECTED_TYPE.incrementAndGet();
+            throw new FilterRejectedException(
+                    FilterRejectedException.Reason.FILTER_TYPE_MISMATCH,
+                    "filter reads field '" + unreadable + "', which the server cannot read:"
+                    + " only arrays of booleans, numbers or strings can be searched");
+        }
+
+        // 6. Compile.
         final long cost = vr.cost().orElse(0L);
         ADMITTED.incrementAndGet();
         return new CompiledFilter(record.expression(), cost, applicabilityDigest);
+    }
+
+    /**
+     * Whether a wire type is an array or collection the projection cannot read.
+     * {@code byte[]} has a token of its own and is read as a scalar.
+     */
+    private static boolean isUnreadableList(String wireType) {
+        return CollectionWireTypes.isCollection(wireType)
+                || (wireType.startsWith("array:")
+                    && !DerFieldStore.isScalarArrayWireType(wireType));
+    }
+
+    /**
+     * The name of an array or collection field in {@code chain}, other than a
+     * scalar array, that {@code expression} reads, or {@code null} if it reads
+     * none. Matches by name across the whole chain, as the projection does.
+     */
+    private static String unreadableListFieldReadBy(ExprNode expression,
+                                                    List<AtomicSerialSchemaRecord> chain) {
+        final Set<String> read = EntryProjection.referencedFieldNames(expression);
+        for (AtomicSerialSchemaRecord rec : chain) {
+            for (AtomicSerialFieldDef f : rec.fields()) {
+                if (read.contains(f.wireName()) && isUnreadableList(f.wireType())) {
+                    return f.wireName();
+                }
+            }
+        }
+        return null;
     }
 
     /**

@@ -75,7 +75,7 @@ public enum ClinitVerdict {
      * <p><strong>Note:</strong> if the permission guarding this blocking path
      * is also declared in the JAR's {@code META-INF/PERMISSIONS.LIST}, the
      * verdict is upgraded to {@link #BLOCKING_DECLARED} (which maps to
-     * {@link VerdictType#DANGEROUS}) because the declaration signals that the
+     * {@link VerdictType#NON_COMPLIANT}) because the declaration signals that the
      * developer intends the permission to be granted, making the blocking path
      * reachable and creating a potential Denial of Service (DoS) vector.
      */
@@ -104,7 +104,7 @@ public enum ClinitVerdict {
      * <p>Unlike {@link #BLOCKING_GUARDED}, which is treated as
      * {@link VerdictType#INCONCLUSIVE} because the blocking path may never
      * be reached if the permission is withheld, {@code BLOCKING_DECLARED}
-     * is treated as {@link VerdictType#DANGEROUS} because the JAR's own
+     * is treated as {@link VerdictType#NON_COMPLIANT} because the JAR's own
      * {@code PERMISSIONS.LIST} makes it evident that the permission is
      * intended to be granted.
      *

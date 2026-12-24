@@ -26,6 +26,9 @@ package au.net.zeus.jgdms.cel.authoring;
  * <p>
  * The encoder is otherwise total over well-formed ASTs: every AST built by
  * {@link CelTextParser} encodes without this exception.
+ * <p>
+ * {@link CelCostCheck} also throws it, for an expression a verifier would
+ * refuse as too expensive. The encoder itself does not check cost.
  */
 public final class CelEncodeException extends Exception {
 

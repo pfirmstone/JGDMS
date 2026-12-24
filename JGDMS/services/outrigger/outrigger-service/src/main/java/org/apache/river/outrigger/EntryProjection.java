@@ -17,6 +17,7 @@
  */
 package org.apache.river.outrigger;
 
+import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -30,14 +31,17 @@ import java.util.Set;
 import org.apache.river.api.io.EntryV2Codec;
 import org.apache.river.outrigger.proxy.EntryRep;
 
+import au.net.zeus.jgdms.cel.CelType;
 import au.net.zeus.jgdms.cel.CelValue;
 import au.net.zeus.jgdms.cel.ast.ExprNode;
 import au.net.zeus.jgdms.cel.eval.CandidateProjection;
+import au.net.zeus.jgdms.cel.verifier.DerSchemaChainView;
 
 import au.net.zeus.jgdms.der.DerException;
 import au.net.zeus.jgdms.der.DerReader;
 import au.net.zeus.jgdms.der.Tag;
 import au.net.zeus.jgdms.der.entry.EntryRepV2Codec;
+import au.net.zeus.jgdms.der.getarg.DerFieldStore;
 import au.net.zeus.jgdms.der.object.ObjectCodec;
 import au.net.zeus.jgdms.der.schema.AtomicSerialFieldDef;
 import au.net.zeus.jgdms.der.schema.AtomicSerialSchemaRecord;
@@ -107,7 +111,9 @@ import au.net.zeus.jgdms.der.schema.SchemaChain;
  * level deep via {@link ObjectCodec#decodeToScalarFieldMapClassFree} (its own scalar
  * sub-fields, exposed as a nested {@link CandidateProjection} inside a {@link
  * CelValue.ObjectV}), which supports {@code has(obj)} and a single {@code obj.sub}
- * step. A referenced field of any other kind (enum / collection / array / {@code
+ * step. A top-level array of booleans, numbers or strings, of at most {@link
+ * #MAX_PROJECTED_ARRAY_ELEMENTS} elements, is projected as a list. A referenced
+ * field of any other kind (enum / collection / other array / {@code
  * char} / {@code any}), or a deeper object step this bounded descent cannot
  * resolve class-free, is treated fail-closed — consistent with {@code
  * DerSchemaChainView.nestedSchema()} deferring deep nesting to dynamic evaluation.
@@ -149,6 +155,16 @@ public final class EntryProjection implements CandidateProjection {
      * compile-time constant; no runtime/deployment knob.
      */
     public static final int MAX_PROJECTION_DECODE_BYTES = 64 * 1024;
+
+    /**
+     * The most elements an array field may have and still be read by a filter; a
+     * longer one excludes the candidate. The byte budget alone is not enough: every
+     * element becomes several objects, so a 64&nbsp;KiB array of small elements costs
+     * far more to decode than a 64&nbsp;KiB string, while the filter's static cost
+     * counts neither. It also keeps a list below {@code maxCollection}, which that
+     * cost assumes. Fixed compile-time constant.
+     */
+    public static final int MAX_PROJECTED_ARRAY_ELEMENTS = 4096;
 
     /**
      * Test-observable count of how many times the candidate's own entry schema chain was
@@ -289,9 +305,8 @@ public final class EntryProjection implements CandidateProjection {
      *
      * <p><b>What this removes.</b> {@link #projectFields} re-runs a full
      * {@code EntryRepV2Codec.decode(body)} — an {@code O(body)} <em>structural</em> decode —
-     * for every candidate, inside {@code EntryHolder.confirmAvailability}'s
-     * {@code synchronized(handle)} window and on the single {@code OperationJournal} fan-out
-     * thread. That term is charged against <b>nothing</b>: the per-candidate
+     * for every candidate evaluation, on query threads and on the single
+     * {@code OperationJournal} fan-out thread. That term is charged against <b>nothing</b>: the per-candidate
      * {@link #MAX_PROJECTION_DECODE_BYTES} budget charges only per-field <em>value</em>
      * decode, so the structural term was bounded solely by the EntryRep-v2 8&nbsp;MiB body
      * ceiling — a storage ceiling an attacker fixes at write time. Every server-side candidate
@@ -319,7 +334,7 @@ public final class EntryProjection implements CandidateProjection {
      *       recomputing the chain's leaf digest and comparing it to {@code entryDigest}. On
      *       every real path (both decode constructors) that binding was already proved once by
      *       the validating decode; re-proving it per candidate here would cost a SHA-256 under
-     *       the confirm window's {@code synchronized(handle)} lock — exactly the per-candidate
+     *       every evaluation — exactly the per-candidate
      *       cost the ratified &sect;4.4 ceiling exists to avoid. A caller that hands in a
      *       {@code Decoded} which is well-shaped but was never actually produced by a validating
      *       decode (not reachable from any in-tree call site) would not be caught by this method.</li>
@@ -364,8 +379,7 @@ public final class EntryProjection implements CandidateProjection {
      * the STD-006 &sect;4.5 chain ceilings ({@code MAX_CHAIN_BYTES} 64&nbsp;KiB /
      * {@code MAX_CHAIN_RECORDS} 64), so the ratified &sect;4.4 ceiling holds with or
      * without this method — but it re-ran <em>per candidate, per evaluation, over
-     * byte-identical input</em>, under {@code EntryHolder.confirmAvailability}'s
-     * {@code synchronized(handle)} window and on the single {@code OperationJournal}
+     * byte-identical input</em>, on query threads and on the single {@code OperationJournal}
      * fan-out thread. Memoising it on the rep makes it once-per-rep.
      *
      * <p><b>The memo changes no verdict.</b> The chain is a pure function of the
@@ -701,6 +715,8 @@ public final class EntryProjection implements CandidateProjection {
      *       scalars and cross-checks the item's actual wire tag against {@code declaredWireType}
      *       (a constructed {@code @AtomicSerial}/enum/proxy/array/collection item in a scalar slot is
      *       fail-closed, loading no class); or</li>
+     *   <li>for a field declared as a scalar array, an array item (also with an empty digest), decoded
+     *       by {@link EntryRepV2Codec#decodeScalarArraySliceValueClassFree}; or</li>
      *   <li>a nested {@code @AtomicSerial} object (32-byte {@code valueSchemaDigest} keying a chain in
      *       the body's {@code schemaTable}), projected one level deep via
      *       {@link ObjectCodec#decodeToScalarFieldMapClassFree} — class-free, scalar sub-fields only,
@@ -745,6 +761,11 @@ public final class EntryProjection implements CandidateProjection {
                 throw new DerException("EntryProjection: field declared @AtomicSerial carries a"
                         + " self-describing (non-nested) slice -- declared/actual mismatch");
             }
+            if (DerFieldStore.isScalarArrayWireType(declaredWireType)) {
+                return toListCelValue(declaredWireType,
+                        EntryRepV2Codec.decodeScalarArraySliceValueClassFree(
+                                declaredWireType, payload, MAX_PROJECTED_ARRAY_ELEMENTS));
+            }
             Object v = EntryRepV2Codec.decodeScalarSliceValueClassFree(declaredWireType, payload);
             if (v == EntryRepV2Codec.NON_SCALAR_SLICE) {
                 // Non-scalar declared type, tag mismatch (object/enum/proxy/array/collection item
@@ -775,6 +796,35 @@ public final class EntryProjection implements CandidateProjection {
         LinkedHashMap<String, Map<String, Object>> fieldMap =
                 ObjectCodec.decodeToScalarFieldMapClassFree(nestedResult, payload);
         return new CelValue.ObjectV(FieldMapProjection.of(nestedChain, fieldMap));
+    }
+
+    /**
+     * Maps a class-free decoded scalar array to a CEL list. A null element fails
+     * closed: a CEL list holds values of one scalar type.
+     */
+    private static CelValue toListCelValue(String wireType, Object array) throws DerException {
+        if (array == null) {
+            return CelValue.NullV.INSTANCE;
+        }
+        if (array == EntryRepV2Codec.NON_SCALAR_SLICE) {
+            throw new DerException("EntryProjection: referenced field is not an array of its"
+                    + " declared type '" + wireType + "', or has more than "
+                    + MAX_PROJECTED_ARRAY_ELEMENTS + " elements -- fail-closed");
+        }
+        final int n = Array.getLength(array);
+        final List<CelValue> elements = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            Object element = Array.get(array, i);
+            if (element == null) {
+                throw new DerException("EntryProjection: null element in '" + wireType
+                        + "' -- fail-closed");
+            }
+            elements.add(toScalarCelValue(element));
+        }
+        final CelType elementType = DerSchemaChainView.arrayElementType(wireType)
+                .orElseThrow(() -> new DerException(
+                        "EntryProjection: unsupported array type " + wireType));
+        return new CelValue.ListV(elementType, elements);
     }
 
     /** Maps a class-free decoded scalar Java value to its {@link CelValue}; throws for any non-scalar. */

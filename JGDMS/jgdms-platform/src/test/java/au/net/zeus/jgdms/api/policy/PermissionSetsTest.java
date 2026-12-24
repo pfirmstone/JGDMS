@@ -40,7 +40,7 @@ public class PermissionSetsTest {
     private static Permission[] ceilingOf(Permission... declared) throws Exception {
         RegistryVerdict v = new RegistryVerdict(
                 new Uri[]{ new Uri("http://example.com/foo-dl.jar") },
-                VerdictType.SAFE, 1L, new byte[]{ 1 });
+                VerdictType.COMPLIANT, 1L, new byte[]{ 1 });
         return VerdictPermissionMapper.computeSubProcessCeiling(v, HASH, declared,
                 new GrantPermission(new AllPermission()), false);
     }

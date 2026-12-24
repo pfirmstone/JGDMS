@@ -142,11 +142,9 @@ public class PoisonSuperclassesRestartTest {
      * The real store, minus the join-state record. MEASURED at 1c4f13726 (one harness, this one): with the
      * server's own default attributes the join state cannot be written, because
      * {@code net.jini.lookup.entry.ServiceInfo} has no DER form ({@code UnsupportedOperationException} from
-     * {@code JoinStateManager.writeAttributes}), and {@code LogOutputFile} runs every op on an executor whose
-     * {@code submit} discards the failure. The record is left half written, the next record is appended to it,
-     * and recovery then fails with an {@code OptionalDataException}. That is a separate defect that fails every
-     * restart, with or without a poison write. Dropping the record keeps the log readable, so this test
-     * isolates the write under test.
+     * {@code JoinStateManager.writeAttributes}). The record was then left half written and every restart failed
+     * with an {@code OptionalDataException}. The store now serialises a record before writing any of it, so the
+     * failure is only logged; dropping the record here just keeps this test clear of it.
      */
     private static final class StoreWithoutJoinState implements Store {
         private final LogStore real;

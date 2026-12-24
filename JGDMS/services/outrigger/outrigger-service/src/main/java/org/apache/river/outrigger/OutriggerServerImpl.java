@@ -1844,11 +1844,10 @@ public class OutriggerServerImpl
      *               since the beginning of the epoch.
      * @param watcher The <code>QueryWatcher</code> requesting
      *               capture of the entry.
-     * @return <code>true</code> if the entry could be read/taken and
-     *         <code>false</code> otherwise.
-     * @throws NullPointerException if entry is <code>null</code>.  
+     * @return as for <code>EntryHolder.attemptCapture</code>.
+     * @throws NullPointerException if entry is <code>null</code>.
      */
-     boolean attemptCapture(EntryHandle handle, TransactableMgr txn,
+     EntryHolder.Capture attemptCapture(EntryHandle handle, TransactableMgr txn,
           boolean takeIt, Set lockedEntrySet, 
 	  Set<EntryHandle> provisionallyRemovedEntrySet, long now,
 	  QueryWatcher watcher) 
@@ -1858,14 +1857,12 @@ public class OutriggerServerImpl
 	 // B3: a blocked filtered query carries its FilterSet on the watcher; the
 	 // confirm window re-makes the authoritative predicate decision at capture
 	 // (design memo §1.4). FilterSet.EMPTY (unfiltered) is a no-op.
-	 if (holder.attemptCapture(handle, txn, takeIt,
-				   conflictSet, lockedEntrySet,
-				   provisionallyRemovedEntrySet, now,
-				   watcher.filters(), null))
-	     return true;
-
-	 monitor(watcher, conflictSet);
-	 return false;
+	 final EntryHolder.Capture capture = holder.attemptCapture(handle, txn,
+	     takeIt, conflictSet, lockedEntrySet,
+	     provisionallyRemovedEntrySet, now, watcher.filters(), null);
+	 if (capture != EntryHolder.Capture.CAPTURED)
+	     monitor(watcher, conflictSet);
+	 return capture;
      }
 
     /**
@@ -4675,26 +4672,34 @@ public class OutriggerServerImpl
 
 	Txn txn = getTxn(mgr, id);
 
-	// quick check to see if already in prepared state (due
-	// to a crash after a prepareOp was written but before
-	// a return to the TM
-	//
-        synchronized (txn){
-            if (txn.getState() == PREPARED)
-                return PREPARED;
-        }
-	/* Make all state changes (in memory and on disk) atomic wrt.
-	 * to operations trying to use the txn.
+	/* The vote and its record are made under the txn's monitor, and
+	 * abort() logs under it too. An abort then comes wholly before this,
+	 * and no prepare record follows it, or wholly after. A prepare record
+	 * after an abort record would be recovered as a prepared transaction
+	 * without its writes and takes.
+	 *
+	 * Nothing may wait for the log under this monitor: Txn.store takes
+	 * it on the log thread.
 	 */
-	txn.makeInactive();
+	final int result;
+	synchronized (txn) {
+	    /* Make all state changes (in memory and on disk) atomic wrt.
+	     * to operations trying to use the txn. This releases the
+	     * monitor while it waits, so the state is read after it.
+	     */
+	    txn.makeInactive();
 
-	if (log != null)
-	    log.prepareOp(txn.getId(), txn);
+	    // already prepared: recovered, or asked again
+	    if (txn.getState() == PREPARED)
+		return PREPARED;
 
-	int result = txn.prepare(this);
+	    result = txn.prepare(this);
+	    if (result == PREPARED && log != null)
+		log.prepareOp(txn.getId(), txn);
+	}
 	if (result == NOTCHANGED || result == ABORTED) {
 
-	    // log that the prepare does not need to be done
+	    // log that the txn's operations are to be discarded
 	    if (log != null)
 		log.abortOp(txn.getId());
 
@@ -4735,18 +4740,23 @@ public class OutriggerServerImpl
 	txnLogger.entering("OutriggerServerImpl", "abort");
 
 	Txn txn = getTxn(mgr, id);
-	/* Make all state changes (in memory and on disk) atomic wrt.
-	 * to operations trying to use the txn.
+	/* Under the txn's monitor, as in prepare: a prepare that already
+	 * has the txn then finds it aborted and logs no prepare record.
 	 */
-	txn.makeInactive();
-        try {
-	    if (log != null)
-		log.abortOp(txn.getId());
+	synchronized (txn) {
+	    /* Make all state changes (in memory and on disk) atomic wrt.
+	     * to operations trying to use the txn.
+	     */
+	    txn.makeInactive();
+	    try {
+		if (log != null)
+		    log.abortOp(txn.getId());
 
-            txn.abort(this);
-        } finally {
-	    txnTable.remove(mgr, id);
-        }
+		txn.abort(this);
+	    } finally {
+		txnTable.remove(mgr, id);
+	    }
+	}
     }
 
     // inherit doc comment

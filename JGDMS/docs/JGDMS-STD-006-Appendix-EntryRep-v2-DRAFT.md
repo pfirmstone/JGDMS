@@ -374,7 +374,8 @@ source of truth for the type table). Entry fields are reference types, so:
 | `byte[]` | `byte[]` (OCTET STRING; NOT `array:byte`) |
 | an `@AtomicSerial` class | `@AtomicSerial` |
 | an `enum` type | `enum:<fqcn>` |
-| single-dim `T[]` (T ≠ byte) | `array:<componentWireType>` (`array:@AtomicSerial:<fqcn>` for `@AtomicSerial` components) |
+| single-dim `T[]` (T ≠ byte, T not a boxed type) | `array:<componentWireType>` (`array:@AtomicSerial:<fqcn>` for `@AtomicSerial` components) |
+| single-dim array of a boxed type (`Integer[]`, `Byte[]`, …) | `array:nullable:<primitive name>`, e.g. `array:nullable:int` for `Integer[]` (STD-008 §17.2) |
 | `Collection`/`Map` subtype | discipline token from `CollectionWireTypes` (`set:`/`orderedset:`/`list:`/`map:`/`orderedmap:` + element/key/value derived by the element-derivation rule over the declared generic signature; `any` when unresolvable) |
 | an interface or abstract class (a polymorphic slot, e.g. `Number`, `Object`, a service interface) | `@AtomicSerial` (the runtime value's concrete class travels in its own slice's `valueSchemaDigest`/chain) |
 | a concrete non-`@AtomicSerial`, non-listed type | **rejected** at encode: `MarshalException` (the value cannot be canonically DER-encoded — §3 design principle 6, fail-secure) |
@@ -602,6 +603,7 @@ integrity setting is not stated. A proposed rule is in §A.13, item 11.
    the prose and the code, the non-injective `wireType` (`Integer[]` and `int[]`), the
    unstated binary-name and UTF-16 field-order rules, and the absence of embedded test
    vectors and of a stated non-JVM peer role were not changed in this pass.
+   (2026-12-11: `Integer[]` and `int[]` now have distinct `wireType`s, §A.5.)
 7. **Upstream read bound (§A.6, unit-2 obligation).** It is still written as an open
    wiring obligation. Whether it is now done in the code was not checked.
 8. **`schemaTable` size.** §A.1 admits `SIZE(0..maxSchemaTable)`, but the entry chain is

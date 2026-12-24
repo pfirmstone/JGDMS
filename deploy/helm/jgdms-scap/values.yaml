@@ -95,7 +95,7 @@ host3:
   replicas: 1
   jeriPort: 1098
   codebasePort: 9080
-  # Quorum: minimum number of distinct BAE SAFE verdicts required.
+  # Quorum: minimum number of distinct BAE COMPLIANT verdicts required.
   quorum: 2
   persistence:
     storageClass: ""

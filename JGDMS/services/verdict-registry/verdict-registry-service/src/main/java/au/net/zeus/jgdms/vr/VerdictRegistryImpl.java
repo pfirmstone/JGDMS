@@ -101,7 +101,7 @@ import au.net.zeus.jgdms.vr.proxy.VerdictEventLease;
  *       {@link RegistryVerdict} (push model, including crash/pinning
  *       condemnations).</li>
  *   <li>{@link PublishedVerdictRecord} — a newly published URL-keyed
- *       DANGEROUS {@link RegistryVerdict} (crash/pinning fail-safe).</li>
+ *       NON_COMPLIANT {@link RegistryVerdict} (crash/pinning fail-safe).</li>
  * </ul>
  * On startup, {@link ReliableLog#recover()} replays the snapshot plus all
  * subsequent log entries to reconstruct the full in-memory state.  A new
@@ -131,7 +131,7 @@ public class VerdictRegistryImpl implements VerdictRegistry {
     // Configuration
     // -------------------------------------------------------------------------
 
-    /** Minimum number of independent SAFE votes required before issuing SAFE. */
+    /** Minimum number of independent COMPLIANT votes required before issuing COMPLIANT. */
     private final int quorumMinimum;
 
     /** The registry's private signing key, used to sign RegistryVerdict objects. */
@@ -206,7 +206,7 @@ public class VerdictRegistryImpl implements VerdictRegistry {
      * URIs that have been condemned (via {@link #reportCrash} /
      * {@link #reportPinning}) before any report mapping them to a content hash
      * arrived.  When a later report declares one of these URIs, its content
-     * hash is forced to {@link VerdictType#DANGEROUS} and the applied URIs are
+     * hash is forced to {@link VerdictType#NON_COMPLIANT} and the applied URIs are
      * removed from this set.
      */
     private final Set<String> pendingUrlCondemnations =
@@ -277,23 +277,23 @@ public class VerdictRegistryImpl implements VerdictRegistry {
     }
 
     /**
-     * Mutable per-codebase DANGEROUS-condemnation state.  All fields are
+     * Mutable per-codebase condemnation state (NON_COMPLIANT verdicts).  All fields are
      * accessed only while {@code synchronized (this)}.
      *
      * <p>Only {@link #reportCrash} and {@link #reportPinning} populate this
-     * URL-keyed store, publishing permanent DANGEROUS verdicts that
-     * {@link #getVerdict(Set)} reads.  There is no URL-keyed SAFE quorum; SAFE
+     * URL-keyed store, publishing permanent NON_COMPLIANT verdicts that
+     * {@link #getVerdict(Set)} reads.  There is no URL-keyed COMPLIANT quorum; COMPLIANT
      * verdicts are produced solely on the hash-keyed push path
      * ({@link #submitReport}).
      */
     private static final class VerdictState {
         /**
          * Sorted URL strings captured when the first condemnation for this
-         * codebase key arrives.  Used to issue the URL-keyed DANGEROUS verdict.
+         * codebase key arrives.  Used to issue the URL-keyed NON_COMPLIANT verdict.
          */
         Uri[] codebaseUrls;
 
-        /** True once a DANGEROUS RegistryVerdict has been published. Permanent. */
+        /** True once a NON_COMPLIANT RegistryVerdict has been published. Permanent. */
         boolean dangerous;
     }
 
@@ -308,7 +308,7 @@ public class VerdictRegistryImpl implements VerdictRegistry {
         /** Per-engine votes for this content hash: engineId → VerdictType. */
         final Map<String, VerdictType> votes = new HashMap<String, VerdictType>();
 
-        /** True once a DANGEROUS RegistryVerdict has been published. Permanent. */
+        /** True once a NON_COMPLIANT RegistryVerdict has been published. Permanent. */
         boolean dangerous;
     }
 
@@ -406,8 +406,8 @@ public class VerdictRegistryImpl implements VerdictRegistry {
      * @param phoenixSigAlgorithm  JCA algorithm name used by Phoenix to sign
      *                             {@link CrashReport} objects; must be non-null
      *                             and non-empty
-     * @param quorumMinimum        minimum number of independent SAFE verdicts
-     *                             required before issuing a SAFE
+     * @param quorumMinimum        minimum number of independent COMPLIANT verdicts
+     *                             required before issuing a COMPLIANT
      *                             {@link RegistryVerdict}; must be &ge; 1
      * @throws NullPointerException     if any argument is {@code null}
      * @throws IllegalArgumentException if any String argument is empty, or
@@ -568,18 +568,18 @@ public class VerdictRegistryImpl implements VerdictRegistry {
         appendLogRecord(new RevokeEngineRecord(engineId));
 
         // Remove the revoked engine's vote from every hash-keyed state and
-        // re-evaluate the SAFE quorum on the live (push-model) store.
-        // DANGEROUS verdicts are permanent (fail-safe), so only SAFE
+        // re-evaluate the COMPLIANT quorum on the live (push-model) store.
+        // NON_COMPLIANT verdicts are permanent (fail-safe), so only COMPLIANT
         // re-evaluation is needed.
         reevaluateHashStatesAfterRevoke(engineId);
     }
 
     /**
      * Removes {@code engineId}'s vote from every {@link HashVerdictState} and
-     * re-evaluates the SAFE quorum on the live hash-keyed store.  For each
+     * re-evaluates the COMPLIANT quorum on the live hash-keyed store.  For each
      * content hash whose vote set changed and that is not permanently
-     * {@code dangerous}: if the SAFE quorum is still met the hash verdict is
-     * re-published (idempotent); otherwise any previously-published SAFE hash
+     * {@code dangerous}: if the COMPLIANT quorum is still met the hash verdict is
+     * re-published (idempotent); otherwise any previously-published COMPLIANT hash
      * verdict is retracted so clients do not rely on a stale result.  Each
      * change is persisted and any newly published verdict is notified.
      *
@@ -599,17 +599,17 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                         new Object[]{engineId, contentHash});
                 long safeCount = 0;
                 for (VerdictType v : state.votes.values()) {
-                    if (v == VerdictType.SAFE) safeCount++;
+                    if (v == VerdictType.COMPLIANT) safeCount++;
                 }
                 if (safeCount >= quorumMinimum) {
-                    RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.SAFE);
+                    RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.COMPLIANT);
                     if (rv != null) {
                         hashPublishedVerdicts.put(contentHash, rv);
                         publishedRv = rv;
                     }
                 } else {
                     // Quorum is no longer met; retract any previously-published
-                    // SAFE hash verdict.
+                    // COMPLIANT hash verdict.
                     hashPublishedVerdicts.remove(contentHash);
                 }
             }
@@ -653,12 +653,12 @@ public class VerdictRegistryImpl implements VerdictRegistry {
             if (state.codebaseUrls == null) {
                 state.codebaseUrls = sortedUriArray(codebaseUrls);
             }
-            RegistryVerdict rv = issueVerdict(state.codebaseUrls, VerdictType.DANGEROUS);
+            RegistryVerdict rv = issueVerdict(state.codebaseUrls, VerdictType.NON_COMPLIANT);
             if (rv != null) {
                 state.dangerous = true;
                 publishedVerdicts.put(codebaseKey, rv);
                 logger.log(Level.WARNING,
-                        "Published DANGEROUS verdict (crash report) for key: {0}",
+                        "Published NON_COMPLIANT verdict (crash report) for key: {0}",
                         codebaseKey);
                 publishedRv = rv;
             }
@@ -697,12 +697,12 @@ public class VerdictRegistryImpl implements VerdictRegistry {
             if (state.codebaseUrls == null) {
                 state.codebaseUrls = sortedUriArray(codebaseUrls);
             }
-            RegistryVerdict rv = issueVerdict(state.codebaseUrls, VerdictType.DANGEROUS);
+            RegistryVerdict rv = issueVerdict(state.codebaseUrls, VerdictType.NON_COMPLIANT);
             if (rv != null) {
                 state.dangerous = true;
                 publishedVerdicts.put(codebaseKey, rv);
                 logger.log(Level.WARNING,
-                        "Published DANGEROUS verdict (JFR pinning report: {0} events, {1} ns pinned) for key: {2}",
+                        "Published NON_COMPLIANT verdict (JFR pinning report: {0} events, {1} ns pinned) for key: {2}",
                         new Object[]{
                             report.getEventCount(),
                             report.getPinnedNanos(),
@@ -767,6 +767,12 @@ public class VerdictRegistryImpl implements VerdictRegistry {
         }
 
         String   contentHash  = report.getContentHash();
+        if (!isCanonicalContentHash(contentHash)) {
+            logger.log(Level.WARNING,
+                    "Discarding report from engine {0}: content hash is not 64 lowercase hex characters: {1}",
+                    new Object[]{engineId, contentHash});
+            return;
+        }
         String[] reportUrls   = report.getCodebaseUrls();
         VerdictType derived   = report.deriveVerdictType();
 
@@ -781,9 +787,9 @@ public class VerdictRegistryImpl implements VerdictRegistry {
             }
         }
         if (forcedDangerous) {
-            derived = VerdictType.DANGEROUS;
+            derived = VerdictType.NON_COMPLIANT;
             logger.log(Level.WARNING,
-                    "Forcing DANGEROUS for content hash {0} due to a pending URL condemnation", contentHash);
+                    "Forcing NON_COMPLIANT for content hash {0} due to a pending URL condemnation", contentHash);
         }
 
         HashVerdictState state = hashVerdictStates.computeIfAbsent(
@@ -801,13 +807,13 @@ public class VerdictRegistryImpl implements VerdictRegistry {
             }
             state.votes.put(engineId, derived);
 
-            if (derived == VerdictType.DANGEROUS) {
-                RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.DANGEROUS);
+            if (derived == VerdictType.NON_COMPLIANT) {
+                RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.NON_COMPLIANT);
                 if (rv != null) {
                     state.dangerous = true;
                     hashPublishedVerdicts.put(contentHash, rv);
                     logger.log(Level.WARNING,
-                            "Published DANGEROUS hash verdict for content hash: {0}",
+                            "Published NON_COMPLIANT hash verdict for content hash: {0}",
                             contentHash);
                     publishedRv = rv;
                     isDangerous = true;
@@ -815,17 +821,26 @@ public class VerdictRegistryImpl implements VerdictRegistry {
             } else {
                 long safeCount = 0;
                 for (VerdictType v : state.votes.values()) {
-                    if (v == VerdictType.SAFE) safeCount++;
+                    if (v == VerdictType.COMPLIANT) safeCount++;
                 }
                 if (safeCount >= quorumMinimum) {
-                    RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.SAFE);
+                    RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.COMPLIANT);
                     if (rv != null) {
                         hashPublishedVerdicts.put(contentHash, rv);
                         logger.log(Level.INFO,
-                                "Published SAFE hash verdict for content hash: {0}",
+                                "Published COMPLIANT hash verdict for content hash: {0}",
                                 contentHash);
                         publishedRv = rv;
                     }
+                } else {
+                    // The vote just recorded may have replaced this engine's
+                    // COMPLIANT vote (a revised report).  Without a quorum no
+                    // COMPLIANT verdict is served, as on the revoke path
+                    // (reevaluateHashStatesAfterRevoke).  Before 2026-12-13 the
+                    // verdict published earlier stayed (Fable review F3,
+                    // testVoteRevisedToInconclusiveRetractsCompliantHashVerdict).
+                    // The HashVoteRecord replay in applyUpdate does the same.
+                    hashPublishedVerdicts.remove(contentHash);
                 }
             }
         }
@@ -841,11 +856,11 @@ public class VerdictRegistryImpl implements VerdictRegistry {
 
     /**
      * Condemns every content hash known to be served from {@code uri} as
-     * permanently {@link VerdictType#DANGEROUS}, publishing a hash-keyed
+     * permanently {@link VerdictType#NON_COMPLIANT}, publishing a hash-keyed
      * {@link RegistryVerdict} and notifying {@code hash:}-scoped listeners.
      * If no content hash is yet known for {@code uri}, the URI is recorded in
      * {@link #pendingUrlCondemnations} so that a later report mapping it to a
-     * hash is forced DANGEROUS.
+     * hash is forced NON_COMPLIANT.
      *
      * <p>Called from {@link #reportCrash} and {@link #reportPinning} after the
      * existing URL-keyed condemnation.
@@ -866,12 +881,12 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                 if (state.dangerous) {
                     continue;
                 }
-                RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.DANGEROUS);
+                RegistryVerdict rv = issueHashVerdict(contentHash, VerdictType.NON_COMPLIANT);
                 if (rv != null) {
                     state.dangerous = true;
                     hashPublishedVerdicts.put(contentHash, rv);
                     logger.log(Level.WARNING,
-                            "Condemned content hash {0} (DANGEROUS) via URL {1}",
+                            "Condemned content hash {0} (NON_COMPLIANT) via URL {1}",
                             new Object[]{contentHash, uri});
                     publishedRv = rv;
                 }
@@ -1089,11 +1104,71 @@ public class VerdictRegistryImpl implements VerdictRegistry {
     }
 
     /**
+     * Whether {@code contentHash} is spelled the one way this registry keys
+     * and signs a SHA-256 digest: exactly 64 characters, each {@code 0-9} or
+     * {@code a-f}.  This is the form the client computes
+     * ({@code PreferredProxyCodebaseProvider.computeJarHash}).
+     *
+     * <p>Why (Fable review, 2026-12-13, of branch verdict-rename-2026-11-29 at
+     * fed5f084a).  The vote state, the permanent NON_COMPLIANT flag and the
+     * published verdict are keyed by the report's content-hash string, and the
+     * signed name is {@code new Uri("urn:sha256:" + contentHash)}.  A second
+     * spelling of a digest is therefore a second key that no condemnation of
+     * the first reaches, and the verdict signed for it can still name the
+     * first:
+     * <ul>
+     *   <li>{@code Uri(String)} decodes a percent-encoded unreserved character
+     *       ({@code URIEncoderDecoder.decodeUnreserved}), so a report for
+     *       {@code %61...} was signed as {@code urn:sha256:a...}.  Measured
+     *       before this check
+     *       ({@code testPercentEncodedContentHashGetsNoVerdictForACondemnedDigest}):
+     *       the registry signed COMPLIANT, signature valid, for the URN of a
+     *       digest it held NON_COMPLIANT.  A read replica files a verdict
+     *       under the hash in its URN
+     *       ({@code ReadReplicaVerdictRegistry.storeVerdict}; read, not run),
+     *       so there it would replace the condemnation.</li>
+     *   <li>upper-case hex is a different key here, and the client's
+     *       {@code bindsContentHash} compares hex case-insensitively, so a
+     *       verdict for {@code urn:sha256:ABC...} binds the jar whose digest
+     *       is {@code abc...}.</li>
+     * </ul>
+     * Rejected alternative: lower-casing or decoding the reported hash and
+     * accepting it.  A canonical form is kept by refusing the other
+     * spellings, not by repairing them (JGDMS board guidance G1).
+     *
+     * @param contentHash the content hash named by an engine report; may be
+     *                    {@code null}
+     * @return {@code true} only for 64 lowercase hex characters
+     */
+    static boolean isCanonicalContentHash(String contentHash) {
+        if (contentHash == null || contentHash.length() != 64) {
+            return false;
+        }
+        for (int i = 0; i < 64; i++) {
+            char c = contentHash.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Issues a hash-keyed {@link RegistryVerdict} for the given content hash.
      * The verdict uses a synthetic {@code urn:sha256:<hash>} URI as the single
-     * codebase URL, which is a valid RFC 3986 URN.
+     * codebase URL, which is a valid RFC 3986 URN.  Returns {@code null}, and
+     * signs nothing, for a content hash that is not
+     * {@linkplain #isCanonicalContentHash canonical}.
      */
     private RegistryVerdict issueHashVerdict(String contentHash, VerdictType type) {
+        if (!isCanonicalContentHash(contentHash)) {
+            // Reached only from state that predates the check in submitReport
+            // (a recovered log): such a key is never signed.
+            logger.log(Level.SEVERE,
+                    "Refusing to sign a verdict for a content hash that is not 64 lowercase hex characters: {0}",
+                    contentHash);
+            return null;
+        }
         try {
             Uri urn = new Uri(new StringBuilder()
                     .append("urn:sha256:").append(contentHash).toString());
@@ -1405,7 +1480,7 @@ public class VerdictRegistryImpl implements VerdictRegistry {
             } else if (update instanceof RevokeEngineRecord) {
                 RevokeEngineRecord rec = (RevokeEngineRecord) update;
                 engines.remove(rec.engineId);
-                // Re-evaluate the SAFE quorum on the live hash-keyed store for
+                // Re-evaluate the COMPLIANT quorum on the live hash-keyed store for
                 // every content hash that had a vote from the revoked engine,
                 // mirroring the runtime revoke path.
                 for (Map.Entry<String, HashVerdictState> entry
@@ -1418,11 +1493,11 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                         }
                         long safeCount = 0;
                         for (VerdictType v : state.votes.values()) {
-                            if (v == VerdictType.SAFE) safeCount++;
+                            if (v == VerdictType.COMPLIANT) safeCount++;
                         }
                         if (safeCount >= quorumMinimum) {
                             RegistryVerdict rv = issueHashVerdict(
-                                    contentHash, VerdictType.SAFE);
+                                    contentHash, VerdictType.COMPLIANT);
                             if (rv != null) {
                                 hashPublishedVerdicts.put(contentHash, rv);
                             }
@@ -1468,25 +1543,29 @@ public class VerdictRegistryImpl implements VerdictRegistry {
                     state.votes.put(rec.engineId, rec.verdictType);
                     // Re-evaluate in case the corresponding
                     // HashPublishedVerdictRecord was not flushed before a crash.
-                    if (rec.verdictType == VerdictType.DANGEROUS && !state.dangerous) {
+                    if (rec.verdictType == VerdictType.NON_COMPLIANT && !state.dangerous) {
                         RegistryVerdict rv = issueHashVerdict(
-                                rec.contentHash, VerdictType.DANGEROUS);
+                                rec.contentHash, VerdictType.NON_COMPLIANT);
                         if (rv != null) {
                             state.dangerous = true;
                             hashPublishedVerdicts.put(rec.contentHash, rv);
                         }
-                    } else if (rec.verdictType != VerdictType.DANGEROUS
+                    } else if (rec.verdictType != VerdictType.NON_COMPLIANT
                             && !state.dangerous) {
                         long safeCount = 0;
                         for (VerdictType v : state.votes.values()) {
-                            if (v == VerdictType.SAFE) safeCount++;
+                            if (v == VerdictType.COMPLIANT) safeCount++;
                         }
                         if (safeCount >= quorumMinimum) {
                             RegistryVerdict rv = issueHashVerdict(
-                                    rec.contentHash, VerdictType.SAFE);
+                                    rec.contentHash, VerdictType.COMPLIANT);
                             if (rv != null) {
                                 hashPublishedVerdicts.put(rec.contentHash, rv);
                             }
+                        } else {
+                            // Mirrors submitReport: a vote that leaves no
+                            // quorum retracts the COMPLIANT verdict.
+                            hashPublishedVerdicts.remove(rec.contentHash);
                         }
                     }
                 }
@@ -1558,7 +1637,7 @@ public class VerdictRegistryImpl implements VerdictRegistry {
         }
     }
 
-    /** Serialisable form of {@link VerdictState} (URL-keyed DANGEROUS state). */
+    /** Serialisable form of {@link VerdictState} (URL-keyed NON_COMPLIANT state). */
     static final class SerializableVerdictState implements Serializable {
         private static final long serialVersionUID = 2L;
         final String[] codebaseUrls; // sorted URI strings

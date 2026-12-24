@@ -57,6 +57,12 @@
 --      registration reference (spec section 7.9.2).
 --   No type was added or removed. Counts: validation.md section 7.5.
 --
+-- VERDICT RENAME PASS (2026-11-29, comments only; RL-JGDMS-0271): the VerdictType
+-- constants SAFE and DANGEROUS are now COMPLIANT and NON_COMPLIANT; INCONCLUSIVE is
+-- unchanged. RegistryVerdict.verdict carries the constant name as a UTF8String, so the
+-- value strings change and no type or constraint does. The rename was made before the
+-- 1.0 freeze and has no alias (spec section 7.4).
+--
 -- VALIDATION FINDING (type-model-pinning pass, 2026-07-05): the section 3.12
 -- AnyElement CHOICE's collection arms (canonicalCollection/orderedCollection)
 -- wrap CanonicalCollection/OrderedCollection, which are themselves CHOICEs over
@@ -376,7 +382,7 @@ RegistryVerdict ::= SEQUENCE {
     -- URL). Which URL forms carry a key, and what a record with no key means, is
     -- the [PROPOSED - operator] key rule of spec section 7.4 (section 10, item 22):
     -- an httpmd digest outside the section 4.3 allow-list keys nothing, and a
-    -- record with no key binds no artifact and is never applied as SAFE.
+    -- record with no key binds no artifact and is never applied as COMPLIANT.
     codebaseUrls  SEQUENCE (SIZE(0..maxCollection)) OF UTF8String,
     verdict       UTF8String,     -- VerdictType constant name, never an ordinal
     timestamp     INTEGER,

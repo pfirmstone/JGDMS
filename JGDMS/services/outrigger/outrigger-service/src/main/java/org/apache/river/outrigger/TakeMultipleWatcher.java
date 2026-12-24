@@ -152,7 +152,8 @@ class TakeMultipleWatcher extends QueryWatcher implements Transactable {
 	if (transition.isAvailable() &&
 	    ((null == transitionTxn) || (txn == transitionTxn)) &&
 	    (server.attemptCapture(handle, txn, true, null,
-				   provisionallyRemovedEntrySet, now, this)))
+				   provisionallyRemovedEntrySet, now, this)
+				   == EntryHolder.Capture.CAPTURED))
 	{
 	    // Got it
 	    captured(handle);
@@ -186,7 +187,8 @@ class TakeMultipleWatcher extends QueryWatcher implements Transactable {
 
 	// Is it still available?
 	if (server.attemptCapture(handle, txn, true, null,
-				  provisionallyRemovedEntrySet, now, this))
+				  provisionallyRemovedEntrySet, now, this)
+				  == EntryHolder.Capture.CAPTURED)
 	{
 	    // Got it
 	    captured(handle);

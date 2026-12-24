@@ -37,7 +37,7 @@ import jdk.jfr.StackTrace;
  * event additionally gives a <b>timestamped stream</b> that an operator can use to
  * prove the confused-deputy invariant (INV-1) <em>as a mechanism, not an outcome</em>:
  * because {@link FilterEval#matches} is only ever called <b>after</b> the caller's
- * entitlement gate (the confirm window's {@code canPerform} on the capture path; the
+ * entitlement gate (the visibility check on the capture path; the
  * {@code transition.getTxn()} gate on the fan-out path), a transition under a third
  * party's uncommitted transaction produces <b>no {@code FilterEvaluation} event at
  * all</b> — the predicate never ran against an entry the registrant is not entitled

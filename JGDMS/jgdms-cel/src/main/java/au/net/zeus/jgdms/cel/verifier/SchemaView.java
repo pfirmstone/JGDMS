@@ -98,6 +98,15 @@ public interface SchemaView {
     Optional<CelType> fieldType(String className, String fieldName);
 
     /**
+     * When {@link #fieldType(String, String)} for the same pair is present and
+     * equal to {@link CelType#LIST}, the type of the list's elements, or
+     * {@link Optional#empty()} if the schema does not pin it down.
+     */
+    default Optional<CelType> listElementType(String className, String fieldName) {
+        return Optional.empty();
+    }
+
+    /**
      * When {@link #fieldType(String, String)} for the same pair is present
      * and equal to {@link CelType#OBJECT}, this field's own nested-object
      * {@code SchemaView} -- <em>if and only if</em> the field's concrete

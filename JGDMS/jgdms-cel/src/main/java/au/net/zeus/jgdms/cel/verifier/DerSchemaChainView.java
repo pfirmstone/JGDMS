@@ -44,7 +44,8 @@ import java.util.Optional;
  * tokens with an unambiguous, lossless {@link CelType} correspondence
  * ({@code boolean->BOOL}, the four integral tokens {@code ->INT}, {@code
  * double}/{@code float->DOUBLE}, {@code java.lang.String->STRING}, {@code
- * byte[]->BYTES}, {@code @AtomicSerial->OBJECT}) and returns {@link
+ * byte[]->BYTES}, {@code @AtomicSerial->OBJECT}, and an {@code array:} of
+ * booleans, numbers or strings {@code ->LIST}) and returns {@link
  * Optional#empty()} for every other token ({@code char} has no expression-
  * language counterpart; {@code enum:*}/collection tokens/{@code any} carry
  * no closed-grammar scalar type) -- per {@link SchemaView}'s soundness
@@ -120,6 +121,36 @@ public final class DerSchemaChainView implements SchemaView {
     }
 
     @Override
+    public Optional<CelType> listElementType(String className, String fieldName) {
+        AtomicSerialSchemaRecord r = recordFor(className);
+        if (r == null) return Optional.empty();
+        AtomicSerialFieldDef f = fieldFor(r, fieldName);
+        if (f == null) return Optional.empty();
+        return arrayElementType(f.wireType());
+    }
+
+    /**
+     * The element type of an array wire type that is presented as a CEL list:
+     * an array of booleans, integers, floating-point numbers or strings. CEL has
+     * one floating-point type, so {@code float} elements are widened to double.
+     * Empty for every other token.
+     *
+     * @param wireType a wire-type token (must not be {@code null})
+     * @return the element type, if the token is such an array
+     */
+    public static Optional<CelType> arrayElementType(String wireType) {
+        return switch (wireType) {
+            case "array:boolean", "array:nullable:boolean" -> Optional.of(CelType.BOOL);
+            case "array:short", "array:int", "array:long", "array:nullable:short",
+                 "array:nullable:int", "array:nullable:long" -> Optional.of(CelType.INT);
+            case "array:float", "array:double", "array:nullable:float",
+                 "array:nullable:double" -> Optional.of(CelType.DOUBLE);
+            case "array:java.lang.String" -> Optional.of(CelType.STRING);
+            default -> Optional.empty();
+        };
+    }
+
+    @Override
     public Optional<SchemaView> nestedSchema(String className, String fieldName) {
         return Optional.empty(); // see class javadoc: plain @AtomicSerial fields are polymorphic, not statically resolvable here
     }
@@ -133,7 +164,8 @@ public final class DerSchemaChainView implements SchemaView {
             case "java.lang.String" -> Optional.of(CelType.STRING);
             case "byte[]" -> Optional.of(CelType.BYTES);
             case "@AtomicSerial" -> Optional.of(CelType.OBJECT);
-            default -> Optional.empty(); // char, enum:*, array:*, set:/list:/map:/orderedset:/orderedmap:*, any, java.lang.Class
+            // char, enum:*, other array:*, the collection tokens, any and java.lang.Class stay empty
+            default -> arrayElementType(wireType).map(element -> CelType.LIST);
         };
     }
 }

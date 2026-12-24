@@ -81,7 +81,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
      * configuration.  Verdicts produced by {@link #newVerdict} /
      * {@link #newVerdictForHash} are genuinely signed with
      * {@link #REGISTRY_KEYS} so that, under the secure-by-default (mandatory
-     * signature) gate, SAFE/INCONCLUSIVE verdicts are accepted.
+     * signature) gate, COMPLIANT/INCONCLUSIVE verdicts are accepted.
      */
     private static final KeyPair REGISTRY_KEYS = generateRsaKeyPair();
 
@@ -104,7 +104,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         PreferredProxyCodebaseProvider.setVerdictRetryBaseDelayMs(0L);
         // Secure by default: a known-good registry key is REQUIRED for any
         // verdict to be accepted.  Configure the shared test key so the
-        // SAFE/INCONCLUSIVE/cache tests (whose verdicts are genuinely signed by
+        // COMPLIANT/INCONCLUSIVE/cache tests (whose verdicts are genuinely signed by
         // REGISTRY_KEYS) can proceed.  Fail-closed behaviour without a key is
         // covered by directPath_noKeyConfigured_failsClosed().
         PreferredProxyCodebaseProvider.setVerdictRegistryPublicKey(
@@ -258,12 +258,12 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     }
 
     // -------------------------------------------------------------------------
-    // checkVerdictForJar — SAFE verdict
+    // checkVerdictForJar — COMPLIANT verdict
     // -------------------------------------------------------------------------
 
     @Test
-    public void checkVerdictForJar_safe_proceeds() throws Exception {
-        RegistryVerdict verdict = newVerdict(VerdictType.SAFE);
+    public void checkVerdictForJar_compliant_proceeds() throws Exception {
+        RegistryVerdict verdict = newVerdict(VerdictType.COMPLIANT);
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(verdict);
 
@@ -287,23 +287,77 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     }
 
     // -------------------------------------------------------------------------
-    // checkVerdictForJar — DANGEROUS verdict
+    // checkVerdictForJar — NON_COMPLIANT verdict
     // -------------------------------------------------------------------------
 
     @Test
-    public void checkVerdictForJar_dangerous_throwsIOException() throws Exception {
-        RegistryVerdict verdict = newVerdict(VerdictType.DANGEROUS);
+    public void checkVerdictForJar_nonCompliant_throwsIOException() throws Exception {
+        RegistryVerdict verdict = newVerdict(VerdictType.NON_COMPLIANT);
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(verdict);
 
         try {
             PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
-            fail("Expected IOException for DANGEROUS verdict");
+            fail("Expected IOException for NON_COMPLIANT verdict");
         } catch (IOException ex) {
-            assertTrue("Exception message should mention DANGEROUS",
-                    ex.getMessage().contains("DANGEROUS"));
+            assertTrue("Exception message should mention NON_COMPLIANT",
+                    ex.getMessage().contains("NON_COMPLIANT"));
             assertTrue("Exception message should contain hash",
                     ex.getMessage().contains(FAKE_HASH));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // admitVerdictType — fail-closed: only an exact COMPLIANT is compliant
+    // (RL-JGDMS-0271).  A well-formed RegistryVerdict has three constants and
+    // never a null type, so checkVerdictForJar cannot reach the final branch
+    // today; these two tests reach it through the package-private decision
+    // method.  Runtime tier: fast unit tests.
+    // -------------------------------------------------------------------------
+
+    /**
+     * A {@code null} type is not {@link VerdictType#COMPLIANT} and is refused.
+     * This fails if the final branch is a bare {@code else} that accepts: the
+     * old code treated every type that was not NON_COMPLIANT or INCONCLUSIVE as
+     * compliant, {@code null} included.
+     */
+    @Test
+    public void admitVerdictType_nullType_refusedFailClosed() {
+        try {
+            PreferredProxyCodebaseProvider.admitVerdictType(null, FAKE_HASH, PATH);
+            fail("a null verdict type must be refused, not accepted as COMPLIANT");
+        } catch (IOException ex) {
+            assertTrue("Exception message should say fail-closed",
+                    ex.getMessage().contains("fail-closed"));
+            assertTrue("Exception message should contain hash",
+                    ex.getMessage().contains(FAKE_HASH));
+            assertTrue("Exception message should contain path",
+                    ex.getMessage().contains(PATH));
+        }
+    }
+
+    /**
+     * Every {@link VerdictType} constant is decided explicitly: COMPLIANT and
+     * INCONCLUSIVE are admitted, NON_COMPLIANT and any constant added later are
+     * refused.  Vacuous for the "added later" half until a fourth constant
+     * exists; it then fails if the new constant is accepted without the code
+     * and this test naming it.
+     */
+    @Test
+    public void admitVerdictType_everyConstant_onlyCompliantAndInconclusiveAdmitted() {
+        PreferredProxyCodebaseProvider.setInconclusiveStrictMode(false);
+        for (VerdictType type : VerdictType.values()) {
+            boolean admitted;
+            try {
+                PreferredProxyCodebaseProvider.admitVerdictType(type, FAKE_HASH, PATH);
+                admitted = true;
+            } catch (IOException ex) {
+                admitted = false;
+            }
+            boolean mayBeAdmitted = type == VerdictType.COMPLIANT
+                    || type == VerdictType.INCONCLUSIVE;
+            assertEquals(new StringBuilder("admission of ").append(type).toString(),
+                    mayBeAdmitted, admitted);
         }
     }
 
@@ -354,7 +408,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     @Test
     public void checkVerdictForJar_remoteException_retriesThenSucceeds()
             throws Exception {
-        RegistryVerdict verdict = newVerdict(VerdictType.SAFE);
+        RegistryVerdict verdict = newVerdict(VerdictType.COMPLIANT);
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(verdict);
         stub.setFailTimes(2);
@@ -401,7 +455,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
      */
     @Test
     public void verdictCache_successfulLookupPopulatesCache() throws Exception {
-        RegistryVerdict verdict = newVerdict(VerdictType.SAFE);
+        RegistryVerdict verdict = newVerdict(VerdictType.COMPLIANT);
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(verdict);
 
@@ -423,10 +477,10 @@ public class PreferredProxyCodebaseProviderVerdictTest {
      */
     @Test
     public void verdictCache_registryOutage_freshentryShouldNotThrow() throws Exception {
-        // Pre-populate the cache with a SAFE verdict.
+        // Pre-populate the cache with a COMPLIANT verdict.
         PreferredProxyCodebaseProvider.CachedVerdict cached =
                 new PreferredProxyCodebaseProvider.CachedVerdict(
-                        newVerdict(VerdictType.SAFE),
+                        newVerdict(VerdictType.COMPLIANT),
                         System.currentTimeMillis());
         PreferredProxyCodebaseProvider.VERDICT_CACHE.put(FAKE_HASH, cached);
 
@@ -449,7 +503,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
                 - PreferredProxyCodebaseProvider.DEFAULT_VERDICT_CACHE_TTL_MS - 1_000L;
         PreferredProxyCodebaseProvider.CachedVerdict cached =
                 new PreferredProxyCodebaseProvider.CachedVerdict(
-                        newVerdict(VerdictType.SAFE),
+                        newVerdict(VerdictType.COMPLIANT),
                         expiredTime);
         PreferredProxyCodebaseProvider.VERDICT_CACHE.put(FAKE_HASH, cached);
 
@@ -474,7 +528,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         long now = System.currentTimeMillis();
         PreferredProxyCodebaseProvider.CachedVerdict cv =
                 new PreferredProxyCodebaseProvider.CachedVerdict(
-                        newVerdict(VerdictType.SAFE), now - 1_000L);
+                        newVerdict(VerdictType.COMPLIANT), now - 1_000L);
         assertTrue("1 s old entry with 5 min TTL should be alive",
                 cv.isAlive(now, 300_000L));
     }
@@ -484,7 +538,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         long now = System.currentTimeMillis();
         PreferredProxyCodebaseProvider.CachedVerdict cv =
                 new PreferredProxyCodebaseProvider.CachedVerdict(
-                        newVerdict(VerdictType.SAFE), now - 400_000L);
+                        newVerdict(VerdictType.COMPLIANT), now - 400_000L);
         assertFalse("400 s old entry with 5 min TTL should be expired",
                 cv.isAlive(now, 300_000L));
     }
@@ -494,7 +548,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         long now = System.currentTimeMillis();
         PreferredProxyCodebaseProvider.CachedVerdict cv =
                 new PreferredProxyCodebaseProvider.CachedVerdict(
-                        newVerdict(VerdictType.SAFE), now);
+                        newVerdict(VerdictType.COMPLIANT), now);
         assertFalse("TTL=0 means cache is disabled, should always be expired",
                 cv.isAlive(now, 0L));
     }
@@ -534,22 +588,22 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     }
 
     /**
-     * With the (default) configured key, a SAFE verdict bearing a genuine
+     * With the (default) configured key, a COMPLIANT verdict bearing a genuine
      * registry signature is accepted on the direct path.
      */
     @Test
-    public void directPath_genuineSignature_safeProceeds() throws Exception {
+    public void directPath_genuineSignature_compliantProceeds() throws Exception {
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(
-                signedHashVerdict(VerdictType.SAFE, REGISTRY_KEYS.getPrivate()));
+                signedHashVerdict(VerdictType.COMPLIANT, REGISTRY_KEYS.getPrivate()));
 
-        assertFalse("genuinely signed SAFE verdict must proceed",
+        assertFalse("genuinely signed COMPLIANT verdict must proceed",
                 PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH));
     }
 
     /**
      * Secure by default: with NO registry key configured, NO verdict can be
-     * trusted — even a genuine SAFE verdict is refused (fail-closed).  This is
+     * trusted — even a genuine COMPLIANT verdict is refused (fail-closed).  This is
      * the behaviour change from the previous opt-in design.
      */
     @Test
@@ -560,9 +614,9 @@ public class PreferredProxyCodebaseProviderVerdictTest {
                 PreferredProxyCodebaseProvider.getVerdictRegistryPublicKey());
 
         StubVerdictRegistry stub = new StubVerdictRegistry();
-        // Even a genuinely-signed SAFE verdict must be refused with no key.
+        // Even a genuinely-signed COMPLIANT verdict must be refused with no key.
         stub.setVerdictToReturn(
-                signedHashVerdict(VerdictType.SAFE, REGISTRY_KEYS.getPrivate()));
+                signedHashVerdict(VerdictType.COMPLIANT, REGISTRY_KEYS.getPrivate()));
 
         try {
             PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
@@ -578,21 +632,21 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     /**
      * The core of the fix: a verdict whose signature does NOT verify against
      * the configured key is refused (fail-closed) even when its VerdictType is
-     * SAFE — a substituted/forged verdict cannot green-light a codebase.
+     * COMPLIANT — a substituted/forged verdict cannot green-light a codebase.
      */
     @Test
-    public void directPath_forgedSignature_safeRefused() throws Exception {
+    public void directPath_forgedSignature_compliantRefused() throws Exception {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(2048);
         KeyPair attacker = kpg.generateKeyPair();
 
         // Client trusts REGISTRY_KEYS (from @Before); verdict is signed by 'attacker'.
         StubVerdictRegistry stub = new StubVerdictRegistry();
-        stub.setVerdictToReturn(signedHashVerdict(VerdictType.SAFE, attacker.getPrivate()));
+        stub.setVerdictToReturn(signedHashVerdict(VerdictType.COMPLIANT, attacker.getPrivate()));
 
         try {
             PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
-            fail("Expected IOException: forged SAFE verdict must be refused");
+            fail("Expected IOException: forged COMPLIANT verdict must be refused");
         } catch (IOException ex) {
             assertTrue("message should mention signature",
                     ex.getMessage().toLowerCase().contains("signature"));
@@ -603,13 +657,13 @@ public class PreferredProxyCodebaseProviderVerdictTest {
 
     /**
      * A DUMMY-signature verdict is refused under the configured key — proving
-     * the gate is live on the SAFE path regardless of VerdictType.
+     * the gate is live on the COMPLIANT path regardless of VerdictType.
      */
     @Test
     public void directPath_unverifiableDummySignature_refused() throws Exception {
         Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH) };
         RegistryVerdict dummy = new RegistryVerdict(
-                urls, VerdictType.SAFE, System.currentTimeMillis(), DUMMY_SIG);
+                urls, VerdictType.COMPLIANT, System.currentTimeMillis(), DUMMY_SIG);
 
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(dummy);
@@ -623,22 +677,22 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     }
 
     /**
-     * A genuine DANGEROUS verdict passes the signature gate and is then refused
-     * as DANGEROUS — confirming verification runs before type dispatch and does
-     * not mask the DANGEROUS refusal.
+     * A genuine NON_COMPLIANT verdict passes the signature gate and is then refused
+     * as NON_COMPLIANT — confirming verification runs before type dispatch and does
+     * not mask the NON_COMPLIANT refusal.
      */
     @Test
-    public void directPath_genuineDangerous_refusedAsDangerous() throws Exception {
+    public void directPath_genuineNonCompliant_refusedAsNonCompliant() throws Exception {
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(
-                signedHashVerdict(VerdictType.DANGEROUS, REGISTRY_KEYS.getPrivate()));
+                signedHashVerdict(VerdictType.NON_COMPLIANT, REGISTRY_KEYS.getPrivate()));
 
         try {
             PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
-            fail("Expected IOException for DANGEROUS verdict");
+            fail("Expected IOException for NON_COMPLIANT verdict");
         } catch (IOException ex) {
-            assertTrue("genuine DANGEROUS verdict refused as DANGEROUS",
-                    ex.getMessage().contains("DANGEROUS"));
+            assertTrue("genuine NON_COMPLIANT verdict refused as NON_COMPLIANT",
+                    ex.getMessage().contains("NON_COMPLIANT"));
         }
     }
 
@@ -675,9 +729,9 @@ public class PreferredProxyCodebaseProviderVerdictTest {
 
     @Test
     public void verdictForAnotherHashIsRefused() throws Exception {
-        // Validly signed SAFE, but for a different jar: replayed in answer to this hash.
+        // Validly signed COMPLIANT, but for a different jar: replayed in answer to this hash.
         StubVerdictRegistry stub = new StubVerdictRegistry();
-        stub.setVerdictToReturn(newVerdictForHash(VerdictType.SAFE, OTHER_HASH));
+        stub.setVerdictToReturn(newVerdictForHash(VerdictType.COMPLIANT, OTHER_HASH));
         try {
             PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
             fail("a signed verdict for another content hash must not be accepted");
@@ -692,8 +746,8 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH), 
                 new Uri("urn:sha256:" + OTHER_HASH) };
         long ts = System.currentTimeMillis();
-        RegistryVerdict rv = new RegistryVerdict(urls, VerdictType.SAFE, ts, 
-                signVerdict(urls, VerdictType.SAFE, ts, REGISTRY_KEYS.getPrivate()));
+        RegistryVerdict rv = new RegistryVerdict(urls, VerdictType.COMPLIANT, ts, 
+                signVerdict(urls, VerdictType.COMPLIANT, ts, REGISTRY_KEYS.getPrivate()));
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(rv);
         try {
@@ -707,7 +761,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     @Test
     public void verdictHashComparisonIgnoresHexCase() throws Exception {
         StubVerdictRegistry stub = new StubVerdictRegistry();
-        stub.setVerdictToReturn(newVerdictForHash(VerdictType.SAFE, FAKE_HASH.toUpperCase()));
+        stub.setVerdictToReturn(newVerdictForHash(VerdictType.COMPLIANT, FAKE_HASH.toUpperCase()));
         assertFalse(PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH));
     }
 
@@ -717,8 +771,8 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         long ts = System.currentTimeMillis() 
                 + PreferredProxyCodebaseProvider.VERDICT_MAX_FUTURE_SKEW_MS + 60_000L;
         StubVerdictRegistry stub = new StubVerdictRegistry();
-        stub.setVerdictToReturn(new RegistryVerdict(urls, VerdictType.SAFE, ts, 
-                signVerdict(urls, VerdictType.SAFE, ts, REGISTRY_KEYS.getPrivate())));
+        stub.setVerdictToReturn(new RegistryVerdict(urls, VerdictType.COMPLIANT, ts, 
+                signVerdict(urls, VerdictType.COMPLIANT, ts, REGISTRY_KEYS.getPrivate())));
         try {
             PreferredProxyCodebaseProvider.checkVerdictForJar(stub, FAKE_HASH, PATH);
             fail("a verdict dated beyond clock skew must be refused");
@@ -731,8 +785,8 @@ public class PreferredProxyCodebaseProviderVerdictTest {
     public void maxAgeUnsetAcceptsAnOldVerdict_andSetRefusesIt() throws Exception {
         Uri[] urls = new Uri[]{ new Uri("urn:sha256:" + FAKE_HASH) };
         long ts = System.currentTimeMillis() - 3L * 24 * 3600 * 1000; // 3 days old
-        RegistryVerdict old = new RegistryVerdict(urls, VerdictType.SAFE, ts, 
-                signVerdict(urls, VerdictType.SAFE, ts, REGISTRY_KEYS.getPrivate()));
+        RegistryVerdict old = new RegistryVerdict(urls, VerdictType.COMPLIANT, ts, 
+                signVerdict(urls, VerdictType.COMPLIANT, ts, REGISTRY_KEYS.getPrivate()));
         StubVerdictRegistry stub = new StubVerdictRegistry();
         stub.setVerdictToReturn(old);
         long saved = PreferredProxyCodebaseProvider.verdictMaxAgeMs;
@@ -1603,7 +1657,7 @@ public class PreferredProxyCodebaseProviderVerdictTest {
         String expectedHash = rawHash(rawJar);
 
         HashCapturingStubRegistry stub = new HashCapturingStubRegistry();
-        stub.setVerdictToReturn(newVerdictForHash(VerdictType.SAFE, expectedHash));
+        stub.setVerdictToReturn(newVerdictForHash(VerdictType.COMPLIANT, expectedHash));
 
         String computed = PreferredProxyCodebaseProvider.computeJarHash(jarUrl);
         PreferredProxyCodebaseProvider.checkVerdictForJar(stub, computed, PATH);

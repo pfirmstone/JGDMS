@@ -196,7 +196,7 @@ public class JarAnalyzerTest {
      * The presence of {@code META-INF/PERMISSIONS.LIST} must not change the
      * {@link VerdictType} derived from the class analysis — it is purely
      * informational.  A JAR with only a clean class should still be
-     * {@link VerdictType#SAFE} regardless of what the PERMISSIONS.LIST contains.
+     * {@link VerdictType#COMPLIANT} regardless of what the PERMISSIONS.LIST contains.
      */
     @Test
     public void testDeclaredPermissions_DoesNotAffectVerdict()
@@ -206,7 +206,7 @@ public class JarAnalyzerTest {
         byte[] jarBytes = buildJar(minimalClassBytes(), content);
         JarAnalysisReport report = analyzer.analyze(
                 new AnalysisRequest(jarBytes, HASH, null));
-        assertEquals(VerdictType.SAFE, report.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, report.deriveVerdictType());
         assertEquals(1, report.getDeclaredPermissions().length);
     }
 
@@ -219,7 +219,7 @@ public class JarAnalyzerTest {
      * {@link java.net.SocketPermission} but contains no constrainable proxy is
      * talking to the network outside JERI.  It is not proof of malice (a trusted
      * codebase might legitimately do this), so the verdict is not
-     * {@link VerdictType#DANGEROUS} — but it is not confirmed safe either, so it
+     * {@link VerdictType#NON_COMPLIANT} — but it is not confirmed COMPLIANT either, so it
      * must be {@link VerdictType#INCONCLUSIVE}.
      */
     @Test
@@ -263,13 +263,13 @@ public class JarAnalyzerTest {
     /**
      * A smart proxy that uses java.io serialization
      * ({@link ConstrainableProxyVerdict#JAVA_SERIALIZATION}) escalates the whole
-     * report to {@link VerdictType#DANGEROUS} — an unvalidated deserialization
+     * report to {@link VerdictType#NON_COMPLIANT} — an unvalidated deserialization
      * path with no legitimate use, stronger than the raw-network signal
      * (INCONCLUSIVE).  Verified directly against
      * {@link JarAnalysisReport#deriveVerdictType()}.
      */
     @Test
-    public void testJavaSerializationProxy_isDangerous() {
+    public void testJavaSerializationProxy_isNonCompliant() {
         Map<String, ClassAnalysisResult> results =
                 new LinkedHashMap<String, ClassAnalysisResult>();
         results.put("p/SerialProxy", new ClassAnalysisResult(
@@ -281,7 +281,7 @@ public class JarAnalyzerTest {
                 Collections.<String>emptyList()));
         JarAnalysisReport report = new JarAnalysisReport(
                 HASH, results, new byte[]{ 0 }, new String[0], new String[0]);
-        assertEquals(VerdictType.DANGEROUS, report.deriveVerdictType());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
     }
 
     // =========================================================================
@@ -435,7 +435,7 @@ public class JarAnalyzerTest {
         JarAnalysisReport report = analyzer.analyze(
                 new AnalysisRequest(jarBytes, HASH, null));
         assertNotNull(report);
-        assertEquals(VerdictType.SAFE, report.deriveVerdictType());
+        assertEquals(VerdictType.COMPLIANT, report.deriveVerdictType());
     }
 
     /** Builds a JAR with a single entry whose uncompressed size is ~65 MiB
@@ -479,7 +479,7 @@ public class JarAnalyzerTest {
      * {@code PERMISSIONS.LIST} declares {@code java.net.SocketPermission},
      * the per-class verdict must be
      * {@link ClinitVerdict#BLOCKING_DECLARED} and the aggregate
-     * {@link VerdictType} must be {@link VerdictType#DANGEROUS}.
+     * {@link VerdictType} must be {@link VerdictType#NON_COMPLIANT}.
      *
      * <p>The rationale: the declaration signals that the developer intends
      * {@code SocketPermission} to be granted.  Granting it allows the JDK's
@@ -488,7 +488,7 @@ public class JarAnalyzerTest {
      * pin the virtual-thread carrier — a potential Denial of Service (DoS).
      */
     @Test
-    public void testBlockingDeclared_SocketConnectGuarded_SocketPermDeclared_isDangerous()
+    public void testBlockingDeclared_SocketConnectGuarded_SocketPermDeclared_isNonCompliant()
             throws IOException, AnalysisException {
         byte[] classBytes = buildGuardedClinitCallingMethod(
                 "java/net/Socket", "connect",
@@ -505,7 +505,7 @@ public class JarAnalyzerTest {
                 report.getResults().get("au/net/zeus/jgdms/bae/test/Synthetic");
         assertNotNull("Expected result for Synthetic class", car);
         assertEquals(ClinitVerdict.BLOCKING_DECLARED, car.getClinitVerdict());
-        assertEquals(VerdictType.DANGEROUS, report.deriveVerdictType());
+        assertEquals(VerdictType.NON_COMPLIANT, report.deriveVerdictType());
     }
 
     /**

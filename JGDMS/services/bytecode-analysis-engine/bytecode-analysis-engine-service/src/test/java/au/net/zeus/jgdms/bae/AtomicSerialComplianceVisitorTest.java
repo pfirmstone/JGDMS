@@ -738,7 +738,7 @@ public class AtomicSerialComplianceVisitorTest {
      * {@code String.valueOf}) does not silently regress into
      * {@code COMPLIANT} either. The overall verdict is
      * {@link AtomicSerialVerdict#VALIDATION_ORDER} (ordering, checked
-     * first, correctly rejects this method on its own), which is DANGEROUS
+     * first, correctly rejects this method on its own), which is NON_COMPLIANT
      * in {@link au.net.zeus.jgdms.api.codebase.JarAnalysisReport} the same
      * as {@code UNTYPED_GET} would have been.
      */

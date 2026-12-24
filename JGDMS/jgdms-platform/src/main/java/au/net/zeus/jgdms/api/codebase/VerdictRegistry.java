@@ -55,14 +55,14 @@ import au.net.zeus.jgdms.api.telemetry.PinningReport;
  * Analysis engines call {@link #submitReport} after completing an analysis.
  * Phoenix crash reporters call {@link #reportCrash} directly, bypassing any
  * analysis engine.  Each {@link CrashReport} is treated as an implicit
- * {@link VerdictType#DANGEROUS} vote.
+ * {@link VerdictType#NON_COMPLIANT} vote.
  *
  * <h2>Quorum policy</h2>
- * Before issuing a {@link VerdictType#SAFE} {@link RegistryVerdict} the
+ * Before issuing a {@link VerdictType#COMPLIANT} {@link RegistryVerdict} the
  * registry requires verdicts from at least a configured minimum number of
- * independent registered engines.  A single {@link VerdictType#DANGEROUS}
+ * independent registered engines.  A single {@link VerdictType#NON_COMPLIANT}
  * verdict from any source causes the registry to immediately publish a
- * {@link VerdictType#DANGEROUS} {@link RegistryVerdict} (fail-safe
+ * {@link VerdictType#NON_COMPLIANT} {@link RegistryVerdict} (fail-safe
  * semantics).
  *
  * <h2>Client interaction</h2>
@@ -128,9 +128,9 @@ public interface VerdictRegistry extends Remote {
      * <ol>
      *   <li>Verifies the Phoenix identity signature against its configured
      *       Phoenix public key.</li>
-     *   <li>Treats the crash as an implicit {@link VerdictType#DANGEROUS}
+     *   <li>Treats the crash as an implicit {@link VerdictType#NON_COMPLIANT}
      *       vote for the affected codebase URLs.</li>
-     *   <li>Immediately publishes a {@code DANGEROUS} {@link RegistryVerdict}
+     *   <li>Immediately publishes a {@code NON_COMPLIANT} {@link RegistryVerdict}
      *       for the affected codebase URLs.</li>
      * </ol>
      *
@@ -146,7 +146,7 @@ public interface VerdictRegistry extends Remote {
      *
      * <p>The registry treats confirmed carrier-thread pinning as evidence of
      * DoS-capable blocking behaviour and immediately publishes a
-     * {@link VerdictType#DANGEROUS} {@link RegistryVerdict} for the affected
+     * {@link VerdictType#NON_COMPLIANT} {@link RegistryVerdict} for the affected
      * codebase URLs.
      *
      * <p>Authentication is handled entirely by the JERI mutual-authentication

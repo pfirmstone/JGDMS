@@ -90,6 +90,20 @@ import java.util.Collections;
  */
 public final class SchemaGenerator {
 
+    /**
+     * The wire type of an array of each boxed type (STD-008 sec.17.2). The names say
+     * what the array holds, not which Java class holds it.
+     */
+    private static final Map<Class<?>, String> BOXED_ARRAY_TYPES = Map.of(
+            Boolean.class, "array:nullable:boolean",
+            Byte.class, "array:nullable:byte",
+            Short.class, "array:nullable:short",
+            Integer.class, "array:nullable:int",
+            Long.class, "array:nullable:long",
+            Float.class, "array:nullable:float",
+            Double.class, "array:nullable:double",
+            Character.class, "array:nullable:char");
+
     private SchemaGenerator() {
         throw new AssertionError("no instances");
     }
@@ -492,7 +506,10 @@ public final class SchemaGenerator {
      *   <tr><td>any enum type</td><td>{@code "enum"} (the constant's name; no class name)</td></tr>
      *   <tr><td>{@code T[]} (not {@code byte[]})</td>
      *       <td>{@code "array:<componentWireType>"} for single-dim arrays;
-     *           multi-dim and array-of-byte rejected with {@link DerException}</td></tr>
+     *           multi-dim rejected with {@link DerException}</td></tr>
+     *   <tr><td>an array of a boxed type, e.g. {@code Integer[]} or {@code Byte[]}</td>
+     *       <td>{@code "array:nullable:<primitive name>"}, e.g.
+     *           {@code "array:nullable:int"} for {@code Integer[]}</td></tr>
      * </table>
      *
      * @param javaType  the type reported by {@code SerialForm.getType()}
@@ -527,6 +544,12 @@ public final class SchemaGenerator {
         // byte[] is handled above (OCTET STRING); reaching here means component != byte.
         if (javaType.isArray()) {
             Class<?> componentType = javaType.getComponentType();
+            // Integer[] and int[] are different types to the receiver, and only
+            // Integer[] can hold null.
+            String boxedArray = BOXED_ARRAY_TYPES.get(componentType);
+            if (boxedArray != null) {
+                return boxedArray;
+            }
             String componentWireType = toWireType(componentType, declaring);
             // Reject multi-dimensional arrays (array-of-array)
             if (componentWireType.startsWith("array:")) {

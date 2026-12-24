@@ -98,7 +98,9 @@ public class FilterRejectedException extends Exception {
 
         /**
          * The CEL expression failed static type checking against the template's
-         * schema ({@code VerificationResult.Reason.STATIC_TYPE_MISMATCH}).
+         * schema ({@code VerificationResult.Reason.STATIC_TYPE_MISMATCH}), or
+         * reads a field of it that the server cannot evaluate: a collection, or
+         * an array of anything but booleans, numbers or strings.
          */
         FILTER_TYPE_MISMATCH,
 

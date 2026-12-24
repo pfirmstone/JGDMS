@@ -49,20 +49,21 @@ import org.apache.river.api.io.AtomicSerial.SerialForm;
  *
  * <p><strong>Deriving a {@link VerdictType} from a report.</strong>
  * The {@link VerdictRegistry} derives the aggregate {@link VerdictType} from
- * the submitted report via {@link #deriveVerdictType()}.  The mapping is:
+ * the submitted report via {@link #deriveVerdictType()}.  The rules, their
+ * precedence and the signals that are recorded but not yet aggregated are
+ * stated in that method's javadoc, which is the single statement of the
+ * mapping.  In outline, as built:
  * <ul>
- *   <li>Any {@link ClinitVerdict#BLOCKING}, {@link ClinitVerdict#CYCLE},
- *       or {@link ClinitVerdict#BLOCKING_DECLARED}
- *       result → {@link VerdictType#DANGEROUS}</li>
- *   <li>Any {@link AtomicSerialVerdict} violation
- *       ({@code MISSING_CONSTRUCTOR}, {@code VALIDATION_ORDER},
- *       {@code MISSING_SERIAL_FORM}, {@code MISSING_SERIALIZE},
- *       {@code UNTYPED_GET}) → {@link VerdictType#DANGEROUS}</li>
- *   <li>Any {@link ClinitVerdict#NATIVE_OPACITY} or
- *       {@link AtomicSerialVerdict#NOT_ANNOTATED} → {@link VerdictType#INCONCLUSIVE}</li>
- *   <li>All results {@link ClinitVerdict#CLEAN} and
- *       ({@link AtomicSerialVerdict#COMPLIANT} or
- *       {@link AtomicSerialVerdict#NA}) → {@link VerdictType#SAFE}</li>
+ *   <li>a blocking, cyclic or declared-blocking class initialiser, an
+ *       {@link AtomicSerialVerdict} violation, or a
+ *       {@link ConstrainableProxyVerdict#JAVA_SERIALIZATION} proxy
+ *       → {@link VerdictType#NON_COMPLIANT};</li>
+ *   <li>otherwise a {@link ClinitVerdict#NATIVE_OPACITY},
+ *       {@link ClinitVerdict#BLOCKING_GUARDED} or
+ *       {@link AtomicSerialVerdict#NOT_ANNOTATED} class, or a
+ *       {@link java.net.SocketPermission} in {@code META-INF/PERMISSIONS.LIST}
+ *       → {@link VerdictType#INCONCLUSIVE};</li>
+ *   <li>otherwise → {@link VerdictType#COMPLIANT}.</li>
  * </ul>
  *
  * <p>Note: this report is submitted to the {@link VerdictRegistry} via
@@ -526,7 +527,7 @@ public final class JarAnalysisReport {
      * <ol>
      *   <li>Any {@link ClinitVerdict#BLOCKING}, {@link ClinitVerdict#CYCLE},
      *       or {@link ClinitVerdict#BLOCKING_DECLARED}
-     *       → {@link VerdictType#DANGEROUS}.
+     *       → {@link VerdictType#NON_COMPLIANT}.
      *       {@code BLOCKING_DECLARED} is dangerous because the JAR's
      *       {@code META-INF/PERMISSIONS.LIST} declares the permission that
      *       guards the blocking path, signalling that the permission is
@@ -535,22 +536,22 @@ public final class JarAnalysisReport {
      *   <li>Any {@link AtomicSerialVerdict} of {@code MISSING_CONSTRUCTOR},
      *       {@code VALIDATION_ORDER}, {@code MISSING_SERIAL_FORM},
      *       {@code MISSING_SERIALIZE}, or {@code UNTYPED_GET}
-     *       → {@link VerdictType#DANGEROUS}</li>
+     *       → {@link VerdictType#NON_COMPLIANT}</li>
      *   <li>Any {@link ConstrainableProxyVerdict#JAVA_SERIALIZATION} — a smart
      *       proxy that implements {@code java.io.Serializable}, an unvalidated
      *       deserialization path with no legitimate use on the wire
-     *       → {@link VerdictType#DANGEROUS}</li>
+     *       → {@link VerdictType#NON_COMPLIANT}</li>
      *   <li>Any {@link ClinitVerdict#NATIVE_OPACITY},
      *       {@link ClinitVerdict#BLOCKING_GUARDED}, or
      *       {@link AtomicSerialVerdict#NOT_ANNOTATED}
-     *       → {@link VerdictType#INCONCLUSIVE} (unless a DANGEROUS signal was
+     *       → {@link VerdictType#INCONCLUSIVE} (unless a NON_COMPLIANT signal was
      *       already found). {@code BLOCKING_GUARDED} is inconclusive because
      *       the blocking path is only reachable when the caller holds the
      *       guarding permission; a policy that denies that permission prevents
      *       the block.</li>
      *   <li>The JAR's {@code META-INF/PERMISSIONS.LIST} requests a raw network
      *       connection ({@link java.net.SocketPermission})
-     *       → {@link VerdictType#INCONCLUSIVE} (unless a DANGEROUS signal was
+     *       → {@link VerdictType#INCONCLUSIVE} (unless a NON_COMPLIANT signal was
      *       already found).  All JGDMS remote communication goes through JERI,
      *       whose endpoint (platform code) holds the {@code SocketPermission}
      *       under {@code doPrivileged}; a downloaded proxy JAR that asks to open
@@ -559,9 +560,13 @@ public final class JarAnalysisReport {
      *       constrainable proxy</em>, because a proper proxy leaves the transport
      *       to JERI and would not need the permission itself.  This is not proof
      *       of malice (a <em>trusted</em> codebase may have a legitimate reason,
-     *       e.g. an embedded-device integration), so it is not {@code DANGEROUS};
-     *       but it is not confirmed safe either and needs a trust decision.</li>
-     *   <li>Otherwise → {@link VerdictType#SAFE}</li>
+     *       e.g. an embedded-device integration), so it is not {@code NON_COMPLIANT};
+     *       but it is not confirmed COMPLIANT either and needs a trust decision.</li>
+     *   <li>Otherwise → {@link VerdictType#COMPLIANT}.  This includes a class whose
+     *       {@link ConstrainableProxyVerdict} is {@code NON_CONSTRAINABLE},
+     *       {@code SETCONSTRAINTS_MISSING}, {@code CONSTRAINTS_NOT_APPLIED} or
+     *       {@code UNREADABLE}: those four are recorded but not yet aggregated
+     *       (commit 199a11f69).</li>
      * </ol>
      *
      * @return the aggregate verdict; never {@code null}
@@ -573,7 +578,7 @@ public final class JarAnalysisReport {
             if (cv == ClinitVerdict.BLOCKING
                     || cv == ClinitVerdict.CYCLE
                     || cv == ClinitVerdict.BLOCKING_DECLARED) {
-                return VerdictType.DANGEROUS;
+                return VerdictType.NON_COMPLIANT;
             }
             AtomicSerialVerdict av = r.getAtomicVerdict();
             if (av == AtomicSerialVerdict.MISSING_CONSTRUCTOR
@@ -581,13 +586,13 @@ public final class JarAnalysisReport {
                     || av == AtomicSerialVerdict.MISSING_SERIAL_FORM
                     || av == AtomicSerialVerdict.MISSING_SERIALIZE
                     || av == AtomicSerialVerdict.UNTYPED_GET) {
-                return VerdictType.DANGEROUS;
+                return VerdictType.NON_COMPLIANT;
             }
             // A smart proxy that implements java.io.Serializable is an
             // unvalidated deserialization path (readObject/default) with no
             // legitimate use on the wire — dangerous outright.
             if (r.getConstrainableProxyVerdict() == ConstrainableProxyVerdict.JAVA_SERIALIZATION) {
-                return VerdictType.DANGEROUS;
+                return VerdictType.NON_COMPLIANT;
             }
             if (cv == ClinitVerdict.NATIVE_OPACITY
                     || cv == ClinitVerdict.BLOCKING_GUARDED
@@ -597,11 +602,11 @@ public final class JarAnalysisReport {
         }
         // A JAR that asks to open its own network connection is talking to the
         // network outside JERI (which normally owns socket access).  Legitimate
-        // for a trusted codebase, so not DANGEROUS — but never confirmed safe.
+        // for a trusted codebase, so not NON_COMPLIANT — but never confirmed COMPLIANT.
         if (requestsRawNetworkConnection()) {
             inconclusive = true;
         }
-        return inconclusive ? VerdictType.INCONCLUSIVE : VerdictType.SAFE;
+        return inconclusive ? VerdictType.INCONCLUSIVE : VerdictType.COMPLIANT;
     }
 
     /**

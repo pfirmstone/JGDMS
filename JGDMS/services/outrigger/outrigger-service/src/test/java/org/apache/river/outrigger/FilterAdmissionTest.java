@@ -68,10 +68,26 @@ public class FilterAdmissionTest {
         public Other(String z) { this.z = z; }
     }
 
-    private static ExprNode fieldRef(String name) {
+    /** Fields the server can read beside two it cannot. */
+    public static class Tagged implements Entry {
+        public String name;
+        public String[] roles;
+        public byte[] digest;
+        public List<String> aliases;
+        public java.util.PriorityQueue<String> pending;
+        public Thread.State[] states;
+        public Tagged() {}
+    }
+
+    private static ExprNode.FieldRef fieldRef(String name) {
         return new ExprNode.FieldRef(
                 Collections.<ExprNode.SelectorStep>singletonList(
                         new ExprNode.SelectorStep.Unqual(name)));
+    }
+
+    private static ExprNode adminIn(String field) {
+        return new ExprNode.In(new ExprNode.LitString("admin"),
+                new ExprNode.InListOperand.FieldList(fieldRef(field)));
     }
 
     private static byte[] envelopeOfPredicate(ExprNode node) throws Exception {
@@ -195,6 +211,61 @@ public class FilterAdmissionTest {
                 new ExprNode.Gt(fieldRef("a"), new ExprNode.LitInt(5)));
         assertRejected(FilterRejectedException.Reason.FILTER_TYPE_MISMATCH,
                 () -> FilterAdmission.admit(env, tmpl(new Doc("x", "y"))));
+    }
+
+    @Test
+    public void rejectsMembershipTestOnACollectionField() throws Exception {
+        byte[] env = envelopeOfPredicate(adminIn("aliases"));
+        try {
+            FilterAdmission.admit(env, tmpl(new Tagged()));
+            fail("a filter on a collection field was admitted; it could never match");
+        } catch (FilterRejectedException e) {
+            assertEquals(FilterRejectedException.Reason.FILTER_TYPE_MISMATCH, e.reason());
+            assertTrue(e.getMessage(), e.getMessage().contains("'aliases'"));
+        }
+    }
+
+    @Test
+    public void rejectsMembershipTestOnABagField() throws Exception {
+        byte[] env = envelopeOfPredicate(adminIn("pending"));
+        assertRejected(FilterRejectedException.Reason.FILTER_TYPE_MISMATCH,
+                () -> FilterAdmission.admit(env, tmpl(new Tagged())));
+    }
+
+    @Test
+    public void rejectsPresenceTestOnAnEnumArrayField() throws Exception {
+        byte[] env = envelopeOfPredicate(new ExprNode.Has(fieldRef("states")));
+        assertRejected(FilterRejectedException.Reason.FILTER_TYPE_MISMATCH,
+                () -> FilterAdmission.admit(env, tmpl(new Tagged())));
+    }
+
+    @Test
+    public void rejectsUnreadableFieldNamedOnlyInABranchNeverTaken() throws Exception {
+        // The projection decodes every field the expression names, taken or not.
+        byte[] env = envelopeOfPredicate(
+                new ExprNode.Or(new ExprNode.LitBool(true), adminIn("aliases")));
+        assertRejected(FilterRejectedException.Reason.FILTER_TYPE_MISMATCH,
+                () -> FilterAdmission.admit(env, tmpl(new Tagged())));
+    }
+
+    @Test
+    public void admitsMembershipTestOnAStringArrayField() throws Exception {
+        byte[] env = envelopeOfPredicate(adminIn("roles"));
+        assertNotNull(FilterAdmission.admit(env, tmpl(new Tagged())));
+    }
+
+    @Test
+    public void admitsFilterOnAnotherFieldOfAnEntryWithAList() throws Exception {
+        byte[] env = envelopeOfPredicate(
+                new ExprNode.Eq(fieldRef("name"), new ExprNode.LitString("x")));
+        assertNotNull(FilterAdmission.admit(env, tmpl(new Tagged())));
+    }
+
+    @Test
+    public void admitsFilterOnAByteArrayField() throws Exception {
+        // byte[] is a scalar to CEL, and the server can read it.
+        byte[] env = envelopeOfPredicate(new ExprNode.Has(fieldRef("digest")));
+        assertNotNull(FilterAdmission.admit(env, tmpl(new Tagged())));
     }
 
     @Test

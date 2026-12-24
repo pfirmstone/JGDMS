@@ -81,7 +81,7 @@ import org.apache.river.start.lifecycle.LifeCycle;
  *       {@link CrashReport} verification</li>
  *   <li>{@code phoenixSigAlgorithm} ({@link String}) — JCA algorithm used by Phoenix</li>
  *   <li>{@code quorumMinimum} ({@code int}, default {@code 1}) — minimum independent
- *       SAFE verdicts before a SAFE {@link RegistryVerdict} is issued</li>
+ *       COMPLIANT verdicts before a COMPLIANT {@link RegistryVerdict} is issued</li>
  *   <li>{@code persistenceEnabled} ({@code boolean}, default {@code true}) — whether to
  *       persist state via {@link org.apache.river.reliableLog.ReliableLog}</li>
  *   <li>{@code logDir} ({@link String}, default {@code ${java.io.tmpdir}/jgdms-verdict-registry/})
@@ -306,7 +306,7 @@ public class ActivatableVerdictRegistryImpl
         /** JCA algorithm name used by Phoenix to sign {@link CrashReport} objects. */
         public final String phoenixSigAlgorithm;
 
-        /** Minimum independent SAFE verdicts required before issuing a SAFE result. */
+        /** Minimum independent COMPLIANT verdicts required before issuing a COMPLIANT result. */
         public final int quorumMinimum;
 
         /**

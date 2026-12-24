@@ -60,22 +60,22 @@ import org.apache.river.api.security.AdvisoryPermissionParser;
  *       {@link RegistryVerdict#verifySignature}).  This function does
  *       <em>not</em> re-verify the signature; a forged verdict must be rejected
  *       before it reaches here.</li>
- *   <li>A {@code DANGEROUS} verdict has <b>already been refused</b> upstream —
+ *   <li>A {@code NON_COMPLIANT} verdict has <b>already been refused</b> upstream —
  *       the codebase never loads, so this function is never legitimately called
- *       for one.  Invoking it with a {@code DANGEROUS} verdict is a caller bug
+ *       for one.  Invoking it with a {@code NON_COMPLIANT} verdict is a caller bug
  *       and fails fast (see {@link #computeSubProcessCeiling}).</li>
  * </ul>
  *
  * <h2>Mapping policy (the security decision)</h2>
  * <dl>
- *   <dt>{@link VerdictType#SAFE}</dt>
+ *   <dt>{@link VerdictType#COMPLIANT}</dt>
  *   <dd>The ceiling is the JAR's own declared needs (from {@code
  *       PERMISSIONS.LIST}), <b>bounded by the {@link GrantPermission} the
  *       orchestrating party itself holds</b>.  A declared permission is admitted
  *       <em>only if</em> the caller's own {@code GrantPermission} authorises
  *       granting it (i.e. {@code callerGrantCeiling.implies(new
  *       GrantPermission(p))}); anything the caller could not itself grant is
- *       silently dropped.  A SAFE verdict therefore never lets a proxy obtain
+ *       silently dropped.  A COMPLIANT verdict therefore never lets a proxy obtain
  *       more authority than the granting party already holds, regardless of what
  *       the verdict or a crafted {@code PERMISSIONS.LIST} claims.  Grant-meta and
  *       all-authority permissions ({@link GrantPermission},
@@ -85,16 +85,16 @@ import org.apache.river.api.security.AdvisoryPermissionParser;
  *       {@code ProxyPolicyGenerator}.</dd>
  *
  *   <dt>{@link VerdictType#INCONCLUSIVE}</dt>
- *   <dd>A strictly narrower ceiling than SAFE, gated exactly as the existing
+ *   <dd>A strictly narrower ceiling than COMPLIANT, gated exactly as the existing
  *       {@code net.jini.loader.pref.INCONCLUSIVEPermit} concept gates
  *       <em>loading</em> an INCONCLUSIVE JAR: an explicit, per-content-hash,
  *       auditable tolerance must be present, and absent it the result is
  *       <b>fail-closed</b>.  When the caller does not hold the tolerance for
  *       this {@code contentHash} ({@code inconclusiveToleranceGranted == false}),
  *       the ceiling is <b>empty</b> — the proxy may load (INCONCLUSIVE is not
- *       refused like DANGEROUS) but receives <em>zero</em> dynamically-granted
+ *       refused like NON_COMPLIANT) but receives <em>zero</em> dynamically-granted
  *       authority.  When the tolerance <em>is</em> held, the ceiling is the same
- *       caller-bounded, meta-excluded computation as SAFE.  The extra
+ *       caller-bounded, meta-excluded computation as COMPLIANT.  The extra
  *       per-hash tolerance gate <em>is</em> the narrowing, mirroring
  *       INCONCLUSIVEPermit's philosophy rather than inventing a separate
  *       permission-filtering scheme.  Because platform code cannot depend on the
@@ -105,7 +105,7 @@ import org.apache.river.api.security.AdvisoryPermissionParser;
  *       form) and pass {@code false} on any {@code SecurityException} — never a
  *       hard-coded {@code true}.</dd>
  *
- *   <dt>{@link VerdictType#DANGEROUS}</dt>
+ *   <dt>{@link VerdictType#NON_COMPLIANT}</dt>
  *   <dd>Out of scope: refused upstream before any ceiling is computed.  Passing
  *       one here throws {@link IllegalStateException} (defensive fail-fast, not a
  *       real path).</dd>
@@ -145,7 +145,7 @@ public final class VerdictPermissionMapper {
      *
      * @param verdict                     the (already signature-verified)
      *        authoritative verdict for the JAR; must be non-null and must be
-     *        {@link VerdictType#SAFE} or {@link VerdictType#INCONCLUSIVE}
+     *        {@link VerdictType#COMPLIANT} or {@link VerdictType#INCONCLUSIVE}
      * @param contentHash                 lower-case SHA-256 hex digest of the
      *        JAR the ceiling is being computed for; must be non-null and
      *        non-empty (used for the INCONCLUSIVE tolerance semantics and for
@@ -159,7 +159,7 @@ public final class VerdictPermissionMapper {
      *        authority, so the ceiling is empty
      * @param inconclusiveToleranceGranted whether the orchestrator holds an
      *        {@code INCONCLUSIVEPermit} for this {@code contentHash} (or the
-     *        wildcard form).  Ignored for a SAFE verdict.  For an INCONCLUSIVE
+     *        wildcard form).  Ignored for a COMPLIANT verdict.  For an INCONCLUSIVE
      *        verdict, {@code false} yields an empty ceiling (fail-closed).  MUST
      *        be sourced from a real permit check, never hard-coded {@code true}
      * @return a fresh, de-duplicated array of the permissions the subprocess may
@@ -167,7 +167,7 @@ public final class VerdictPermissionMapper {
      * @throws IllegalArgumentException if {@code verdict} is null, {@code
      *         contentHash} is null/empty
      * @throws IllegalStateException    if the verdict is {@link
-     *         VerdictType#DANGEROUS} (must have been refused upstream) or is an
+     *         VerdictType#NON_COMPLIANT} (must have been refused upstream) or is an
      *         unrecognised verdict type (fail-closed)
      */
     public static Permission[] computeSubProcessCeiling(
@@ -189,24 +189,25 @@ public final class VerdictPermissionMapper {
             throw new IllegalStateException("verdict type must not be null");
         }
         switch (type) {
-            case SAFE:
+            case COMPLIANT:
                 return boundedCeiling(declaredNeeds, callerGrantCeiling);
             case INCONCLUSIVE:
                 if (!inconclusiveToleranceGranted) {
                     // No INCONCLUSIVEPermit for this hash: zero ceiling.  The
                     // proxy may load, but receives no dynamically-granted
-                    // authority.  This is the strict narrowing relative to SAFE.
+                    // authority.  This is the strict narrowing relative to COMPLIANT.
                     return EMPTY;
                 }
                 return boundedCeiling(declaredNeeds, callerGrantCeiling);
-            case DANGEROUS:
-                // Must never reach here: a DANGEROUS verdict is refused upstream
+            case NON_COMPLIANT:
+                // Must never reach here: a NON_COMPLIANT verdict is refused upstream
                 // before any codebase loads.  Fail fast rather than silently
                 // compute a ceiling for a codebase that should not run at all.
-                throw new IllegalStateException(
-                        "DANGEROUS verdict must be refused upstream; "
-                        + "computeSubProcessCeiling must not be called for it "
-                        + "(contentHash=" + contentHash + ")");
+                throw new IllegalStateException(new StringBuilder(128)
+                        .append("NON_COMPLIANT verdict must be refused upstream; ")
+                        .append("computeSubProcessCeiling must not be called for it ")
+                        .append("(contentHash=").append(contentHash).append(')')
+                        .toString());
             default:
                 // A transitional/unexpected VerdictType value (e.g. a future
                 // enum constant): fail closed rather than default to a broad
@@ -217,7 +218,7 @@ public final class VerdictPermissionMapper {
     }
 
     /**
-     * The SAFE / INCONCLUSIVE-tolerated computation: declared needs, minus
+     * The COMPLIANT / INCONCLUSIVE-tolerated computation: declared needs, minus
      * grant-meta / all-authority permissions, bounded by what the caller's own
      * {@link GrantPermission} authorises granting.
      */

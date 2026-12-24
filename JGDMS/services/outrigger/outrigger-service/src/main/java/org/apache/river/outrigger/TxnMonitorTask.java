@@ -26,7 +26,6 @@ import org.apache.river.thread.wakeup.WakeupManager;
 import java.io.IOException;
 import java.rmi.RemoteException;
 import java.rmi.UnmarshalException;
-import java.rmi.NoSuchObjectException;
 import java.security.AccessControlContext;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
@@ -158,7 +157,8 @@ class TxnMonitorTask extends RetryTask
 
     /**
      * The maximum number of failures allowed in a row before we simply
-     * give up on the transaction and consider it aborted.
+     * give up on an active transaction and consider it aborted.
+     * Failures never abort a prepared transaction.
      */
     private static final int	MAX_FAILURES = 3;
 
@@ -416,7 +416,6 @@ class TxnMonitorTask extends RetryTask
 	    } catch (PrivilegedActionException ex) {
 		Exception e = ex.getException();
 		if (e instanceof TransactionException) throw (TransactionException) e;
-		if (e instanceof NoSuchObjectException) throw (NoSuchObjectException) e;
 		if (e instanceof RemoteException) throw (RemoteException) e;
 		if (e instanceof SecurityException) throw (SecurityException) e;
 		if (e instanceof RuntimeException) throw (RuntimeException) e;
@@ -428,31 +427,12 @@ class TxnMonitorTask extends RetryTask
 		    "calling getState on " + tr + ", dropping transaction " +
 		    tr.id, e);
 	    trState = ABORTED;
-	} catch (NoSuchObjectException e) {
-	    /* It would be epsilon better to to give up immediately
-	     * if we get a NoSuchObjectException and we are in the
-	     * active state, however, the code to do this would
-	     * be very complicated since we need to hold a lock to
-	     * while reading and acting on the state.
-	     */
-	    if (failCnt.incrementAndGet() >= MAX_FAILURES) {
-		if (logger.isLoggable(Level.INFO)) {
-		    logger.log(Level.INFO, "Got NoSuchObjectException when " +
-			"calling getState on " + tr + ", this was the " +
-			failCnt + " RemoteException, dropping transaction" +
-			tr.id, e);
-		}
-		trState = ABORTED;
-	    } else {
-		if (logger.isLoggable(Levels.FAILED)) {
-		    logger.log(Levels.FAILED, "Got NoSuchObjectException " +
-			"when calling getState on " + tr + ", failCount = " +
-			failCnt + ", will retry", e);
-		}
-		mustQuery = true;      // keep on trying
-		return false;	       // try again next time
-	    }
 	} catch (RemoteException e) {
+	    /* NoSuchObjectException belongs here too: it says the
+	     * manager's object is not there, not how the transaction
+	     * ended. Ruled 2026-12-14: a prepared transaction is not
+	     * aborted for it.
+	     */
 	    if (failCnt.incrementAndGet() >= MAX_FAILURES) {
 		/* abort if we are not prepared and not already 
 		 * aborted. If prepared retry, otherwise
@@ -461,6 +441,16 @@ class TxnMonitorTask extends RetryTask
 		 * transaction.
 		 */
 		synchronized (txn) {
+		    /* abort() waits for the operations under the
+		     * transaction, and waiting releases this monitor, so
+		     * a prepare from the manager could get in between
+		     * the check and the abort. Wait first, then read the
+		     * state: with no operation left, abort() keeps the
+		     * monitor throughout.
+		     */
+		    if (txn.getState() == ACTIVE)
+			txn.makeInactive();
+
 		    switch (txn.getState()) {
 		      case ACTIVE:
 			// Safe to abort, give up
@@ -494,6 +484,7 @@ class TxnMonitorTask extends RetryTask
 			return false;
 	 	      case ABORTED:
 		      case COMMITTED:
+		      case NOTCHANGED:
 			// done
 			return true;
 		      default:

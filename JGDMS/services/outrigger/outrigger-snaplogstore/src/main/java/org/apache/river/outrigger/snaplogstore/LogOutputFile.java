@@ -18,7 +18,9 @@ package org.apache.river.outrigger.snaplogstore;
 import java.io.IOException;
 import java.util.Observable;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -54,8 +56,22 @@ public class LogOutputFile implements LogOps {
 		    false
 	    ),
 	    new ThreadPoolExecutor.AbortPolicy()
-	);
-	
+	) {
+	    // submit() keeps a task's failure in a Future that nothing reads.
+	    @Override
+	    protected void afterExecute(Runnable task, Throwable thrown) {
+		try {
+		    ((Future<?>) task).get();
+		} catch (ExecutionException e) {
+		    logger.log(Level.SEVERE,
+			"Unexpected failure while persisting Space data",
+			e.getCause());
+		} catch (InterruptedException e) {
+		    Thread.currentThread().interrupt();
+		}
+	    }
+	};
+
     }
 
     @Override

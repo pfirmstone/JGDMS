@@ -1884,6 +1884,10 @@ public final class ObjectCodec {
             } else if (componentWT.equals("java.lang.Class")) {
                 // Class element: DER NULL if null, else UTF8String of the class name
                 if (elem == null) enc.nul(); else enc.utf8(((Class<?>) elem).getName());
+            } else if (componentWT.startsWith("nullable:")) {
+                // Boxed element: DER NULL if null, else as an element of the primitive array
+                encodeValueTo(elem, componentWT.substring("nullable:".length()),
+                        elemFieldName, depth, enc);
             } else {
                 // Primitive or enum element: delegate to encodeValue.
                 // For enum elements the componentWT is "enum:<class>", which encodeEnum handles.
