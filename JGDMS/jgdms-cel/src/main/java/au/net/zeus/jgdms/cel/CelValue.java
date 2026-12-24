@@ -19,6 +19,7 @@ package au.net.zeus.jgdms.cel;
 
 import au.net.zeus.jgdms.cel.eval.CandidateProjection;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -28,14 +29,15 @@ import java.util.List;
  * (see {@link EvalOutcome}) -- never anything else.
  * <p>
  * {@code double} values ({@link DoubleV}) are stored as the exact IEEE-754
- * binary64 bit pattern; record-generated {@code equals}/{@code hashCode} for
- * a {@code double} component compare bit patterns (via {@code
- * Double.doubleToLongBits}), which is exactly the granularity STD-011 §4.3.4
- * and §13's byte-exact conformance assertions need (NaN payloads and signed
- * zero are distinguished, matching the standard's own equality semantics for
- * checking results -- language-level {@code ==}/{@code !=} on {@code double}
- * is implemented separately in the evaluator per §4.3.3/§4.3.4, and MUST NOT
- * be confused with this Java-level {@code equals}).
+ * binary64 bit pattern. Record-generated {@code equals}/{@code hashCode} for
+ * a {@code double} component go through {@code Double.compare}, which
+ * distinguishes signed zero but collapses every NaN payload into one
+ * (measured: {@code ListVNaNPayloadBoundaryTest.recordEqualsCannotSeeNaNPayload}).
+ * A check of §4.3.4 canonicalization must therefore read
+ * {@code Double.doubleToRawLongBits}, not {@code equals}. Language-level
+ * {@code ==}/{@code !=} on {@code double} is implemented separately in the
+ * evaluator per §4.3.3/§4.3.4, and MUST NOT be confused with this Java-level
+ * {@code equals}.
  */
 public sealed interface CelValue {
 
@@ -100,7 +102,8 @@ public sealed interface CelValue {
 
         @Override
         public String toString() {
-            return "BytesV[" + value.length + " bytes]";
+            return new StringBuilder("BytesV[").append(value.length)
+                .append(" bytes]").toString();
         }
     }
 
@@ -123,6 +126,51 @@ public sealed interface CelValue {
             elements = List.copyOf(elements);
         }
         @Override public CelType type() { return CelType.LIST; }
+
+        /**
+         * Returns this list, or a copy whose NaN elements are the canonical
+         * quiet NaN, for a {@code list<double>} leaving the evaluator
+         * (STD-011 §4.3.4: "a double" leaving at a boundary, with no
+         * exemption for one inside a list; §9.1's bit-for-bit clause would
+         * fail between evaluators that disagreed). Non-NaN elements keep
+         * their exact bits. Never mutates; returns {@code this} when no
+         * element changes.
+         * <p>
+         * The evaluators call this once, on the value the evaluation returns
+         * (D-354), not at every node or field load: no operator reads a NaN's
+         * payload, so a list's bits matter only where it leaves, and a scan
+         * per field reference is O(n) work the cost model does not charge.
+         * <p>
+         * The scan reads each element's class and never {@code elementType}:
+         * the constructor does not check that the elements match the tag, so
+         * a tag-keyed shortcut would let a NaN payload out inside a list
+         * tagged with another type (review of D-354, 2026-12-23). The cost is
+         * one pass over a list result per evaluation.
+         * <p>
+         * The scan is one level deep, on purpose. This record's contract
+         * makes every element a scalar (§4.7), and the constructor does not
+         * check it. A projection that put a list inside a list would break
+         * that contract, and the inner list's doubles would leave unscanned.
+         * Recursing was rejected (second review of D-354, 2026-12-23): the
+         * depth would be whatever the projection built, with no ceiling in
+         * this module. If nested lists are ever projected (§4.7 allows a
+         * projection to carry them for {@code has()}), reject them in the
+         * constructor or bound the descent before relying on this method.
+         */
+        public ListV canonicalizedForResultBoundary() {
+            List<CelValue> copy = null;
+            for (int i = 0, n = elements.size(); i < n; i++) {
+                CelValue element = elements.get(i);
+                if (element instanceof DoubleV d) {
+                    DoubleV canonical = d.canonicalizedForResultBoundary();
+                    if (canonical != d) {
+                        if (copy == null) copy = new ArrayList<>(elements);
+                        copy.set(i, canonical);
+                    }
+                }
+            }
+            return copy == null ? this : new ListV(elementType, copy);
+        }
     }
 
     /**

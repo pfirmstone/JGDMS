@@ -123,7 +123,7 @@ public final class CompiledExpression {
      * Design section 9 item 16 accepted "the last record's values", which was narrower than this.
      * <p>
      * <b>Isolation.</b> No stale value is ever visible to a later record: every slot is stamped with the
-     * epoch of the record that wrote it, and {@code evaluate} advances the epoch at its entry, so a slot
+     * epoch of the record that wrote it, and {@code evaluate} advances the epoch before it runs the graph (an undecodable candidate returns earlier and writes nothing), so a slot
      * not written by the current record reads as empty (STD-011 section 9.6).
      * <p>
      * The thread that first calls {@link #evaluate} becomes the owner and any other thread trips an
@@ -146,6 +146,10 @@ public final class CompiledExpression {
          */
         public EvalOutcome evaluate(CandidateProjection candidate) {
             assert onOwnerThread() : "a CompiledExpression.Session is not thread-safe: one thread per Session";
+            if (candidate.isUndecodable()) {
+                // D-355: STD-011 §8.1 item 2, "for the whole evaluation", as the walker does.
+                return ERRORS[CelError.CANDIDATE_UNDECODABLE.ordinal()];
+            }
             Frame f = frame;
             f.epoch++; // at ENTRY: see Frame.epoch
             f.candidate = candidate;
@@ -199,7 +203,8 @@ public final class CompiledExpression {
             case CompiledNodes.DOUBLE -> new EvalOutcome.Value(new CelValue.DoubleV(Double.longBitsToDouble(f.bits)));
             case CompiledNodes.NULL -> NULL;
             case CompiledNodes.ERROR -> ERRORS[((CelError) f.ref).ordinal()];
-            default -> new EvalOutcome.Value((CelValue) f.ref); // STRING, BYTES, LIST, OBJECT: the original instance
+            case CompiledNodes.LIST -> new EvalOutcome.Value(((CelValue.ListV) f.ref).canonicalizedForResultBoundary()); // D-354: once, at the result
+            default -> new EvalOutcome.Value((CelValue) f.ref); // STRING, BYTES, OBJECT: the original instance
         };
     }
 }

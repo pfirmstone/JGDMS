@@ -51,7 +51,9 @@ import static au.net.zeus.jgdms.cel.testsupport.Msg.msg;
  * element type, element count, each element's runtime class and its bits; an exception by class and message;
  * and a result that is a projection-owned string, bytes, list or object must be the projection's own INSTANCE
  * (design section 3.3), while a result that is a literal or a computed value is compared by content, because the
- * compiled evaluator is free to hold its literals pre-built.
+ * compiled evaluator is free to hold its literals pre-built. Since D-354 (2026-12-23) a field list that held a
+ * non-canonical NaN is such a computed value: each evaluator returns its own canonical copy, so the instance rule
+ * does not apply to it and the raw-bit comparison does.
  * <p>
  * <b>Trace rule</b> (section 9 item 8). With sharing off the compiled trace must be IDENTICAL to the walker's.
  * With sharing on it must be a SUBSEQUENCE of the walker's with the same first-occurrence order: a merged node

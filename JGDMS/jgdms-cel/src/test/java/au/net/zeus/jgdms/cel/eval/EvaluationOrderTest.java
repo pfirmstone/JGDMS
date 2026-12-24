@@ -334,10 +334,15 @@ class EvaluationOrderTest {
         assertError(CelError.TYPE_MISMATCH, provided.evaluate(new ExprNode.Eq(f("l"), f("o")), candidate));
     }
 
+    /**
+     * STD-011 §8.1 item 2: an undecodable candidate yields {@code CANDIDATE_UNDECODABLE} "for the whole
+     * evaluation", so an expression that reads no field errors too. Until D-355 (2026-12-23) this test
+     * pinned the opposite (the error came only at a field reference, §15 item 9).
+     */
     @Test
-    void undecodableRoot_isNotAskedAboutByAnExpressionThatReadsNoField() {
-        EvalOutcome outcome = provided.evaluate(new ExprNode.Add(i(1), i(2)), FakeCandidateProjection.undecodable());
-        assertEquals(EvalOutcome.of(new CelValue.IntV(3)), outcome);
+    void undecodableRoot_errorsEvenForAnExpressionThatReadsNoField() {
+        assertError(CelError.CANDIDATE_UNDECODABLE,
+                provided.evaluate(new ExprNode.Add(i(1), i(2)), FakeCandidateProjection.undecodable()));
         assertError(CelError.CANDIDATE_UNDECODABLE, provided.evaluate(f("x"), FakeCandidateProjection.undecodable()));
     }
 
@@ -381,20 +386,19 @@ class EvaluationOrderTest {
     }
 
     /**
-     * RECORDED WALKER BEHAVIOUR, not an endorsement: a {@code ListV} field's elements are not canonicalised
-     * (the walker canonicalises only a top-level DoubleV), which may breach §4.3.4 / §9.1. The compiled
-     * evaluator reproduces it, and the question goes to the operator as a spec or defect question (design
-     * section 9 item 19). If the walker is fixed, this test changes with it.
+     * STD-011 §4.3.4: a {@code list<double>} field's NaN elements leave the evaluator canonical. Until D-354
+     * (2026-12-23) this test recorded the walker keeping the payload (design section 9 item 19, "if the walker
+     * is fixed, this test changes with it"); both evaluators now canonicalise once, on the returned value.
      */
     @Test
-    void listFieldElements_keepANonCanonicalNaNPayload_asTheWalkerDoes() {
+    void listFieldElements_leaveWithTheCanonicalNaN() {
         long payload = 0x7FF8000000000001L;
         CelValue.ListV items = new CelValue.ListV(CelType.DOUBLE,
                 List.of(new CelValue.DoubleV(Double.longBitsToDouble(payload))));
         CandidateProjection candidate = FakeCandidateProjection.builder().field("C", "l", items).build();
         CelValue.ListV result = (CelValue.ListV) assertInstanceOf(EvalOutcome.Value.class,
                 provided.evaluate(f("l"), candidate)).value();
-        assertEquals(payload, Double.doubleToRawLongBits(((CelValue.DoubleV) result.elements().get(0)).value()));
-        assertTrue(Double.isNaN(((CelValue.DoubleV) result.elements().get(0)).value()));
+        assertEquals(0x7FF8000000000000L,
+                Double.doubleToRawLongBits(((CelValue.DoubleV) result.elements().get(0)).value()));
     }
 }
